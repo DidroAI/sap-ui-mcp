@@ -23,6 +23,7 @@ import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type Normali
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { judgedAgain } from "../late-change.js";
 import { sapWindowHeadless } from "../browser/launch.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { namesNoSession, Registry } from "../core/registry.js";
@@ -35,7 +36,7 @@ import { cancelPopup, detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
-import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
+import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions, type VerifySend } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
 import { OData } from "./odata.js";
 
@@ -178,16 +179,6 @@ function ledgerOfScript(env: Record<string, string | undefined> | undefined): Le
   ledger?.hideEnv(process.env);
   return ledger;
 }
-/**
- * Where a Fiori view is: its app and page (the header's app, the PAGE line) and its popups (each POPUP line, with its
- * id and title). A field redrawn or a value come in leaves it; another page, a popup opened or closed does not.
- */
-/** A launchpad view with a Web GUI or Web Dynpro app in its frame (fiori/driver.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
-const IN_FRAME = /^WEB(?:GUI|DYNPRO) FRAME\b/m;
-export function fioriPlace(view: string): string {
-  const lines = view.split("\n");
-  return [lines[0]?.split(/ {2}/)[1] ?? "", ...lines.filter((l) => l.startsWith("PAGE ") || l.startsWith("POPUP "))].join("\n");
-}
 
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
 export function withPollMs<T extends ConnectOptions>(options: T, pollMs: number): T {
@@ -215,7 +206,7 @@ const SAYABLE = new Set(["do", "id", "button", "node", "row", "col", "to", "how"
  * An action as the test wrote it, without what it types: sap.key(11), sap.set("ctxtVBAK-VBELN"). The runner puts it in
  * its reports, which mask a secret-looking field only when SAP_MASK_FIELDS lists it.
  */
-function sentText(a: Action): string {
+export function sentText(a: Action): string {
   // A command's parameters are typed values too: "/*XK03 RF02K-LIFNR=...".
   if (a.do === "okcode") return callOf({ do: "okcode", value: String(a.value ?? "").trim().split(/\s/)[0] ?? "" });
   const typed = Object.keys(a).some((k) => a[k] !== undefined && !SAYABLE.has(k) && !(k === "key" && a.do === "key"));
@@ -547,8 +538,22 @@ export class Sap {
     const d = await this.driver();
     const screen = await readSettled(() => d.look({ compact: false }), 15_000, this.pollMs);
     this.heard(screen);
+    this.unanswered = stillWorking(screen.text);
     this.verifier?.observedScreen(screen);
     return screen;
+  }
+
+  /** An action was sent, and no whole screen read since says SAP is done with it. */
+  private unanswered = false;
+
+  /**
+   * Is SAP done with the last action sent? Reads the screen only when none was read since. False when it is still
+   * working at the end of the wait (15 s).
+   * @experimental
+   */
+  async settled(): Promise<boolean> {
+    if (this.unanswered) await this.screen();
+    return !this.unanswered;
   }
 
   /** A screen read after `unheard`: SAP's answer to it, when SAP is done with it. A message that says it saved makes it `mayHaveWritten`. */
@@ -625,7 +630,7 @@ export class Sap {
   /** What the verifier runs actions and reads screens with. */
   private readonly host: VerifyHost = {
     landingTimeout: () => this.timeout,
-    perform: (a, rated) => this.perform(a, rated),
+    perform: (a, rated, onSend) => this.perform(a, rated, false, onSend),
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
@@ -659,8 +664,8 @@ export class Sap {
     }
   }
 
-  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. `noWrite`: refused when it may write, with writes on too (reset). */
-  private async perform(asked: NormalizedAction, rated?: Assessment, noWrite = false): Promise<Performed> {
+  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. `noWrite`: refused when it may write, with writes on too (reset). `onSend`: called right before it is sent. */
+  private async perform(asked: NormalizedAction, rated?: Assessment, noWrite = false, onSend?: VerifySend): Promise<Performed> {
     let action = asked;
     const field = commandFieldRefusal(action);
     if (field) {
@@ -735,35 +740,6 @@ export class Sap {
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);
     const t0 = Date.now();
-    /**
-     * A Fiori page that changed after the judgement on the same page (the same app page, the same popups): the late
-     * answer to the step before (SAP-207: MD-01's Create Organization dialog redrew a field from an OData request the
-     * app sent after the wait had ended). The action is judged again, once, on a read that holds still, and runs only
-     * if the guard lets it run there too, on the same control, with no more risk. The new view, or undefined: refused
-     * as before. Not on the other surfaces, nor on a Web GUI or Web Dynpro app in the launchpad (its WEBGUI FRAME or
-     * WEBDYNPRO FRAME line; the PAGE line stays while its dynpro or popup changes): there the same dynpro can come back
-     * with F8 as Post.
-     */
-    const judgeAgain = async (now: string): Promise<string | undefined> => {
-      if (rated || info.surface !== "fiori" || IN_FRAME.test(judged) || IN_FRAME.test(now) || fioriPlace(judged) !== fioriPlace(now)) return undefined;
-      let view = now;
-      for (let i = 0; i < 8; i++) {
-        await new Promise((r) => setTimeout(r, this.pollMs ?? 250));
-        const next = await driver.look({ compact: true });
-        if (next === view) break;
-        view = next;
-        if (i === 7) return undefined;
-      }
-      if (stillWorking(view) || IN_FRAME.test(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
-      // The session as it is after the wait: its system says the write setting (SAP_WRITE_SYSTEMS).
-      const after = policyOn(this.policy, await driver.refresh());
-      if (after.write !== policy.write) return undefined;
-      const again = await driver.assess(action, { writes: after.write });
-      const rank = { read: 0, navigate: 1, commit: 2 } as const;
-      if (rank[again.risk] > rank[assessment.risk] || !decide(after, action, again).run) return undefined;
-      if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
-      return view;
-    };
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
     const run = async () => {
@@ -771,7 +747,8 @@ export class Sap {
       let now = await driver.look({ compact: true, fresh: true });
       let moved = sinceJudged(judged, now)?.why;
       if (moved === "screen") {
-        const view = await judgeAgain(now);
+        // A Fiori page redrawn late is judged again, once (late-change.ts); never a repair's own rating.
+        const view = rated ? undefined : await judgedAgain({ driver, policy: this.policy, info, action, assessment, judged, look: () => driver.look({ compact: true }), pollMs: this.pollMs }, now);
         if (view !== undefined) {
           judged = view;
           now = await driver.look({ compact: true, fresh: true });
@@ -786,7 +763,9 @@ export class Sap {
       const call = sentText(action);
       // A changed Fiori draft is on the server at once: it counts too, as in the ledger (ledger.ts mayHaveWritten).
       if (assessment.risk === "commit" || assessment.changesDraft) this.mayHaveWritten ??= call;
+      onSend?.(assessment.risk, parseScreen(judged));
       this.inFlight = call;
+      this.unanswered = true;
       try {
         return await driver.act(acting);
       } finally {
@@ -797,6 +776,7 @@ export class Sap {
     // A Fiori handle the test wrote stays in the recording as written (`named`); the whole id is the step's target.
     const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run, assessment.named ? action.id : undefined) : await run();
     const seen = this.recorder?.last;
+    if (seen?.after && !stillWorking(seen.after.text)) this.unanswered = false;
     // Rated no write: SAP's answer may still say it saved (the Enter that acknowledges a Save's warning posts). The trace's
     // read after the act says it now; without a trace, the next read does (`heard`), at the latest close().
     if (assessment.risk !== "commit" && !assessment.changesDraft) {
@@ -903,17 +883,23 @@ export class Sap {
    * Saves (key 11, through the guard: refused unless writes are allowed).
    * With `acceptWarnings`, while SAP answers with a warning (W) in the status
    * bar, presses Enter, as a user acknowledges it, at most `max` times (3);
-   * a warning still there after that throws. Returns the status bar.
+   * a warning still there after that throws. Returns the status bar. Throws
+   * when SAP does not answer: whether it saved is then not known.
    */
   async save(options: { acceptWarnings?: boolean; max?: number } = {}): Promise<StatusState> {
     await this.key(11);
     // With acceptWarnings, a warning is a branch the code expects.
     const read = () => (options.acceptWarnings ? this.asks(() => this.status().state()) : this.status().state());
-    let st = await read();
+    const answer = async () => {
+      const now = await read();
+      if (now.working) throw new Error("save: SAP is still working on it (waited 15 s), so whether it saved is not known: look at the screen until SAP is done, then check in SAP before saving again");
+      return now;
+    };
+    let st = await answer();
     const max = options.max ?? 3;
     for (let i = 0; options.acceptWarnings && st.type === "W" && i < max; i++) {
       await this.key(0);
-      st = await read();
+      st = await answer();
     }
     if (options.acceptWarnings && st.type === "W") throw new Error(`save: SAP still answers with a warning after ${max} Enter: ${st.text}`);
     return st;

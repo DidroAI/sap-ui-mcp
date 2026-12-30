@@ -464,7 +464,7 @@ describe("the SDK: sap.grid(id).row({ ... })", () => {
     const full = [`${GRID}  grid  3 rows; columns: ${cols}`, row(0), row(1), row(2)].join("\n");
     const asked: unknown[] = [];
     // A read of rows answers every column (core/rows.ts); without, the compact view.
-    const sap = { look: async (o: { rows?: unknown }) => (asked.push(o.rows), o.rows ? full : compact(full)) } as unknown as Sap;
+    const sap = { settled: async () => true, look: async (o: { rows?: unknown }) => (asked.push(o.rows), o.rows ? full : compact(full)) } as unknown as Sap;
     const row1 = new GridLocator(sap, GRID).row({ C0: "v1_0" });
     expect(await row1.cell("C18")).toBe("v1_18");
     expect(await row1.cell("C4")).toBe("");

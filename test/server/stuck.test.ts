@@ -77,6 +77,21 @@ describe("a Web GUI page that stays locked", () => {
     expect(surface.acts()).toEqual([]);
   });
 
+  test("an action that ran and whose screen could not be read, alone or in a batch, counts: the tab does not answer", async () => {
+    for (const args of [{ do: "key", key: "Enter" }, { actions: [{ do: "key", key: "Enter" }, { do: "key", key: "F8" }] }]) {
+      const { s, call, later } = await session();
+      await call("sap_look");
+      let gone = false;
+      s.onAct = () => void (gone = true);
+      s.failLook = () => (gone ? new TabFrozen(Date.now() - 30_000) : undefined);
+      expect((await call("sap_act", args)).text).toContain("t ran, but the screen after it could not be read (The tab does not answer");
+      await later();
+      expect((await call("sap_look")).text).not.toMatch(STOP);
+      await later();
+      expect((await call("sap_look")).text).toMatch(STOP);
+    }
+  });
+
   test("a batch, sap_use and a look answered as a diff count too", async () => {
     const { surface, s, call, later } = await session();
     await call("sap_look");

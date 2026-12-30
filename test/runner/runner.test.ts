@@ -285,21 +285,22 @@ describe("a run that may have written is not run again (SAP-41, 2026-12-06)", ()
         const d = await super.open();
         const act = d.act.bind(d);
         d.act = async (a) => {
-          if (a.do === "okcode" && a.value === "/nZA03") await new Promise((r) => setTimeout(r, 600));
+          if (a.do === "okcode" && a.value === "/nZA03") await new Promise((r) => setTimeout(r, 3000));
           return act(a);
         };
         return d;
       }
     }
     const dir = await project({
-      "sap.config.json": JSON.stringify({ timeout: 200 }),
+      // Long enough that the action is sent before it ends, on a slow machine too.
+      "sap.config.json": JSON.stringify({ timeout: 1500 }),
       "a.sap.ts": `${head}test("slow", async ({ sap }) => { await sap.okcode("/nZA03"); });`,
     });
     const r = await runTests({ config: await configFor(dir), surfaces: [new SlowSap()], retries: 2 });
     const t = r.tests[0];
     expect(t?.status).toBe("failed");
     expect(t?.attempts.length).toBe(1);
-    expect(t?.error?.message).toContain("Test timeout of 200 ms exceeded");
+    expect(t?.error?.message).toContain("Test timeout of 1500 ms exceeded");
     expect(t?.error?.message).toContain('Not retried: it timed out while SAP was still working on sap.okcode("/nZA03"), which may still finish.');
   });
 });

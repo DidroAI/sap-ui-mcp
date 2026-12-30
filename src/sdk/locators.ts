@@ -7,7 +7,7 @@ import { masker } from "../core/mask.js";
 import { MAX_READ_ROWS } from "../core/reads.js";
 import { SEARCH_ROWS } from "../core/rowsearch.js";
 import type { Action } from "../core/types.js";
-import { type Control, editableOf, isWindowId, locate, type ParsedScreen } from "../record/screen.js";
+import { type Control, editableOf, isWindowId, locate, type ParsedScreen, stillWorking } from "../record/screen.js";
 import type { Sap } from "./session.js";
 
 /** What a control looks like now; `found` false when it is not on the screen. */
@@ -28,9 +28,19 @@ export interface ControlState {
    * @experimental
    */
   rest?: string;
+  /**
+   * SAP was still working on a step when the wait for it was over: the screen read is the one from before that step,
+   * so what is on the screen, and `value`, is not known.
+   * @experimental
+   */
+  working?: true;
 }
 
-function stateOf(c: Control | undefined, id: string): ControlState {
+/** What a reader says when SAP was still working at the end of its wait. */
+export const WORKING = "SAP is still working on a step sent before, so the screen is the one from before it: look again in a moment";
+
+function stateOf(c: Control | undefined, id: string, working = false): ControlState {
+  if (working) return { found: !!c, id: c?.id ?? id, ...(c ? { type: c.type, label: c.label, rest: c.rest } : {}), loaded: false, working };
   if (!c) return { found: false, id };
   if (c.notLoaded) return { found: true, id: c.id, type: c.type, label: c.label, loaded: false, rest: c.rest };
   const editable = editableOf(c);
@@ -77,7 +87,7 @@ export class ControlLocator {
    * @experimental
    */
   on(screen: ParsedScreen): ControlState {
-    return stateOf(locate(screen, this.id)?.control, this.id);
+    return stateOf(locate(screen, this.id)?.control, this.id, stillWorking(screen.text));
   }
 
   async state(): Promise<ControlState> {
@@ -87,6 +97,7 @@ export class ControlLocator {
   /** The state once the control's data has come: read again while it has not, up to the session's timeout; then an Error. */
   private async loadedState(): Promise<ControlState> {
     const s = await whenLoaded(() => this.state(), this.sap.timeout);
+    if (s.working) throw new Error(`${this} could not be read: ${WORKING}.`);
     if (s.loaded === false) throw new Error(`${this} is on the screen, but its value has not loaded yet (waited ${this.sap.timeout} ms): ${notLoadedTodo(s.rest ?? "")}.`);
     return s;
   }
@@ -140,6 +151,11 @@ export interface GridState {
   text: string;
   /** False when its rows have not come yet (a Fiori table still loading, or in a section the page has not loaded): `rows` and `total` say nothing. */
   loaded?: false;
+  /**
+   * SAP was still working on a step when the wait for it was over: nothing was read, and `found` says nothing.
+   * @experimental
+   */
+  working?: true;
 }
 
 /** A Fiori table whose rows have not come (fiori/ui5.ts tableLoad): on its head, or as a read of its rows' note. */
@@ -364,6 +380,8 @@ export class GridLocator {
    * screen is `found: false`; any other failure (Drift, a closed session) throws: it says nothing about the grid.
    */
   async state(range?: { from: number; to: number }): Promise<GridState> {
+    // The control read alone does not say that SAP is still working: the screen does.
+    if (!(await this.sap.settled())) return { found: false, id: this.id, columns: [], titles: [], rows: [], text: "", loaded: false, working: true };
     return parseGrid(await this.text(range), this.id);
   }
 
@@ -379,6 +397,7 @@ export class GridLocator {
   /** The state once its rows have come: read again while they have not, up to the session's timeout; then an Error. */
   private async loadedState(range?: { from: number; to: number }): Promise<GridState> {
     const g = await whenLoaded(() => this.state(range), this.sap.timeout);
+    if (g.working) throw new Error(`${this} could not be read: ${WORKING}.`);
     if (g.loaded === false) throw new Error(`${this} is on the screen, but its rows have not loaded yet (waited ${this.sap.timeout} ms): ${notLoadedTodo(g.text)}.`);
     return g;
   }
@@ -641,6 +660,11 @@ export interface StatusState {
   /** S success, I information, W warning, E error, A abort; undefined when the view does not say. */
   type?: string;
   text: string;
+  /**
+   * SAP was still working on a step when the wait for it was over: the message is the one from before that step.
+   * @experimental
+   */
+  working?: true;
 }
 
 export class StatusLocator {
@@ -653,7 +677,7 @@ export class StatusLocator {
 
   /** @experimental */
   on(screen: ParsedScreen): StatusState {
-    return { ...(screen.status?.type ? { type: screen.status.type } : {}), text: screen.status?.text ?? "" };
+    return { ...(screen.status?.type ? { type: screen.status.type } : {}), text: screen.status?.text ?? "", ...(stillWorking(screen.text) ? { working: true } : {}) };
   }
 
   async state(): Promise<StatusState> {
