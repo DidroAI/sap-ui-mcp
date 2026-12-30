@@ -330,8 +330,8 @@ const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?
  * or after a noun of payroll is no verb ("Pay Scale Details", "Base Pay Overview").
  */
 const CHANGES_RE = oneOf(
-  "purge|overwrite|maintain(?!\\s+(?:the\\s+)?(?:(?:display|selection|list)\\s+)?(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|(?<!(?:sick|base|basic|total|gross|net|overtime|holiday|vacation|severance)\\s)pay(?!\\s+(?:component|element|rate|scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
-    "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:(?:les?|la)\\s+)?(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobrescribir|mantener(?!\\s+(?:(?:el|las?|los)\\s+)?(?:layouts?|variantes?|disposición|disposiciones)(?![\\p{L}\\p{N}]))|pagar|liquidar|revocar",
+  "purge|overwrite|void|maintain(?!\\s+(?:the\\s+)?(?:(?:display|selection|list)\\s+)?(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|(?<!(?:sick|base|basic|total|gross|net|overtime|holiday|vacation|severance)\\s)pay(?!\\s+(?:component|element|rate|scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
+    "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|auszahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:(?:les?|la)\\s+)?(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobre?escribir|mantener(?!\\s+(?:(?:el|las?|los)\\s+)?(?:layouts?|variantes?|disposición|disposiciones)(?![\\p{L}\\p{N}]))|pagar|liquidar|revocar",
 );
 /** "Selektion zahlen": the verb is the last word in small letters; "Zahlen" names figures. */
 const PAYS_LAST_RE = /(?<=\s)zahlen$/u;
@@ -339,8 +339,10 @@ const PAYS_LAST_RE = /(?<=\s)zahlen$/u;
 const MAINTAINS_RE = oneOf("maintain|pflegen|gérer|mantener");
 /** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. "Empty" also names what is empty ("Hide Empty Columns"). */
 const TAKES_BACK_RE = oneOf(
-  "reset|undo|clear|wipe|erase|(?<!(?:show|hide|display)\\s)empty(?!\\s+(?:columns?|rows?|lines?|fields?|cells?|values?)(?![\\p{L}\\p{N}]))|restore|revert|roll\\s*back|reopen|recall|zurücksetzen|rücksetzen|wiederherstellen|wiedereröffnen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+à\\s+zéro|défaire|vider|rétablir|restaurer|rouvrir|restablecer|restaurar|reabrir|reinicializar|deshacer|vaciar",
+  "reset|undo|clear|wipe|erase|(?<!(?:show|hide|display)\\s)empty(?!\\s+(?:columns?|rows?|lines?|fields?|cells?|values?)(?![\\p{L}\\p{N}]))|restore|revert|roll\\s*back|reopen|recall|initiali[sz]e|zurücksetzen|resetten|initialisieren|aufheben|rücksetzen|wiederherstellen|wiedereröffnen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+(?:[\\p{L}'’-]+\\s+){0,6}?à\\s+zéro|initialiser|défaire|vider|rétablir|restaurer|rouvrir|restablecer|restaurar|reabrir|reinicializar|inicializar|reponer|revertir|deshacer|vaciar",
 );
+/** The same said with a noun that leads the label ("Remise à zéro du statut"); after another word it only names what is shown ("Historique de réinitialisation"). */
+const TAKING_BACK_RE = /^(?:remise\s+à\s+zéro|réinitialisation|rétablissement|reinicio|reinicialización|restablecimiento|(?:zurück|rück)setzung)\s+(?:d['’]|(?:de|du|des|del|der|von|vom)(?![\p{L}\p{N}]))/iu;
 /** Safe words that name the view: "Reset Filter", "Undo Sorting of Selection Fields", "Clear Selection". */
 const VIEW_ROWS = ["filter", "sort", "list layout", "selection criteria and variants", "choose or select", "find", "totals", "list columns", "expand or collapse"];
 const VIEW_NOUN = `(?:${wordsOf(...VIEW_ROWS).join("|")}|sorting|sortierung|suche|recherche|búsqueda|clasificación)`;
@@ -367,7 +369,7 @@ export function changesWhatItNames(t: string): string | undefined {
   if (onlyShows(t)) return undefined;
   const changes = changeVerb(t);
   if (changes) return changes;
-  const back = TAKES_BACK_RE.exec(t)?.[0];
+  const back = (TAKES_BACK_RE.exec(t) ?? TAKING_BACK_RE.exec(t))?.[0];
   return back && !(VIEW_NOUN_RE.test(t) && !RECORD_NOUN_RE.test(t.replace(RECORD_OF_VIEW_RE, " "))) ? back : undefined;
 }
 /** changesWhatItNames where the text need hold no safe word, beside an id or a function code: "Clear" alone changes nothing in SAP. */
@@ -377,7 +379,7 @@ export const changesRecord = (t: string): string | undefined => changeVerb(t) ??
  * "Druckparameter". On a selection screen such a button opens the setting.
  */
 export const namesSetting = (t: string): boolean =>
-  /^(?:printer|(?:output|print|execution|run)\s+(?:format|options?|parameters?|settings?)|start\s+(?:date|time)|(?:ausgabe|druck|ausführungs)(?:format|optionen|parameter|einstellungen)|start(?:datum|zeit|uhrzeit)|(?:format|options?|paramètres?)\s+(?:d['’]\s*(?:impression|édition|exécution)|de\s+sortie)|(?:formato|opciones|parámetros)\s+de\s+(?:salida|impresión|ejecución))[\s.…]*$/iu.test(t.trim());
+  /^(?:(?:default\s+)?printer|drucker|imprimante|impresora|output\s+(?:fields?|control)|startwerte|(?:output|print|execution|run)\s+(?:format|options?|parameters?|settings?)|start\s+(?:date|time)|(?:ausgabe|druck|ausführungs)(?:format|optionen|parameter|einstellungen)|start(?:datum|zeit|uhrzeit)|(?:format|options?|paramètres?)\s+(?:d['’]\s*(?:impression|édition|exécution)|de\s+sortie)|(?:formato|opciones|parámetros)\s+de\s+(?:salida|impresión|ejecución))[\s.…]*$/iu.test(t.trim());
 /** "Maintain Selections", the whole label: on a selection screen it opens the criteria. */
 export const maintainsSelection = (t: string): boolean => /^(?:maintain\s+(?:selections?|selection\s+criteria)|(?:selektion(?:en)?|selektionskriterien)\s+pflegen|gérer\s+(?:les?\s+|la\s+)?(?:critères\s+de\s+)?sélections?|mantener\s+(?:l[ao]s?\s+)?(?:criterios\s+de\s+)?selecci(?:ón|ones))[\s.…]*$/iu.test(t.trim());
 

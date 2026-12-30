@@ -1480,11 +1480,11 @@ const TEST_OFF_AFTER_RE = new RegExp(`^${TEST_TAIL}[\\s:=]+${TEST_OFF}[\\s.]*$`,
 const NO_TEST_NEAR_RE = new RegExp(`(?<![\\p{L}\\p{N}])${NO_TEST}$`, "iu");
 /** ...and that say it is not wanted or is left out: "is not required", "umgehen". */
 const NOT_WANTED =
-  "(?:(?:is|was|ist|wird|est|está|è)\\s+)?(?:not|nicht|non|no|não|niet)\\s+(?:required|requested|needed|necessary|wanted|selected|chosen|set|ticked|possible|erforderlich|nötig|notwendig|gewünscht|gewählt|ausgewählt|markiert|möglich|requise?|nécessaire|souhaitée?|sélectionnée?|requerid[oa]|necesari[oa]|desead[oa]|seleccionad[oa])|umgehen|übergehen|abbrechen|beenden|verlassen";
+  "(?:(?:is|was|ist|wird|est|está|è)\\s+)?(?:not|nicht|non|no|não|niet)\\s+(?:required|requested|needed|necessary|wanted|selected|chosen|set|ticked|possible|erforderlich|nötig|notwendig|gewünscht|gewählt|ausgewählt|markiert|möglich|requise?|nécessaire|souhaitée?|sélectionnée?|requerid[oa]|necesari[oa]|desead[oa]|seleccionad[oa])|(?:(?:is|ist)\\s+)?(?:no\\s+longer|nicht\\s+mehr)\\s+(?:active|aktiv)|umgehen|übergehen|abbrechen|beenden|verlassen";
 const TEST_OFF_NEAR_RE = new RegExp(`^${TEST_TAIL}(?:[\\s:=,(–-]+(?:${TEST_OFF}|${NOT_WANTED}|no|nein|non|não|nee)|\\s*[:=(]\\s*[n0])[\\s.)]*$`, "iu");
-/** A label that leaves the test run out or only says there was none before: "Bypass test run", "Exit test mode", "Without prior test run". */
+/** A label that leaves the test run out or only says there was none before: "Bypass test run", "Exit test mode", "Update instead of test run", "Without prior test run". */
 const LEAVES_TEST_RE = new RegExp(
-  `^[^\\p{L}\\p{N}]*(?:please\\s+)?(?:bypass|cancel|exit|leave|end|stop|quit|avoid|ignore|quitter|annuler|ignorer|contourner|salir|cancelar|evitar|ignorar)\\s+(?:${SMALL})*$|(?<![\\p{L}\\p{N}])(?:no|not|without|ohne|nicht|kein(?:e|en|em|er)?|sans|sin)\\s+(?:${SMALL})*(?:longer|more|any\\s+more|prior|previous|preceding|mehr|länger|vorherige[nrsm]?|vorige[nrsm]?|previ[oa])\\s+(?:${SMALL})*$`,
+  `^[^\\p{L}\\p{N}]*(?:please\\s+)?(?:bypass|cancel|exit|leave|end|stop|quit|avoid|ignore|prevent|deselect|quitter|annuler|ignorer|contourner|salir|cancelar|evitar|ignorar)\\s+(?:${SMALL})*$|(?<![\\p{L}\\p{N}])(?:no|not|without|ohne|nicht|kein(?:e|en|em|er)?|sans|sin)\\s+(?:${SMALL})*(?:longer|more|any\\s+more|prior|previous|preceding|mehr|länger|vorherige[nrsm]?|vorige[nrsm]?|previ[oa])\\s+(?:${SMALL})*$|(?<![\\p{L}\\p{N}])(?:instead\\s+of|rather\\s+than|(?:an)?statt|anstelle|au\\s+lieu|hors|en\\s+(?:lugar|vez)\\s+de)\\s+(?:(?:von|eines?|einer)\\s+)?(?:${SMALL})*$`,
   "iu",
 );
 /** A run that is not to be done and up to five words more before the test words: "Do not run postings in test mode". */
