@@ -15,11 +15,12 @@ import { ui5Look } from "../../src/fiori/ui5.js";
 import { Ledger } from "../../src/ledger.js";
 import { captureValue } from "../../src/record/checks.js";
 import { checksCommand } from "../../src/record/cli.js";
-import { exportTest } from "../../src/record/export/index.js";
+import { exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
 import { actionWith, FORMAT, inputsOf, maskTest, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
 import { proposalText } from "../../src/record/propose.js";
 import { Recorder, recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { parseScreen } from "../../src/record/screen.js";
+import { writeErrorContext } from "../../src/runner/error-context.js";
 import { workflowEnv } from "../../src/runner/isolated-workflow.js";
 import { identity, sameIdentity } from "../../src/sdk/lock.js";
 import { connect } from "../../src/sdk/index.js";
@@ -107,6 +108,33 @@ describe("the order of the sinks", () => {
     await s.call("sap_act", { action: { do: "set", id: "ctxtVBAK-KUNNR", value: "OTHER-99" } });
     expect(JSON.stringify(s.panel)).toContain(MASKED);
     expect(JSON.stringify(s.panel)).not.toMatch(/Miller|OTHER-99/);
+  });
+});
+
+describe("a listed text editor of many lines", () => {
+  const E = "wnd[0]/usr/cntlREMARK/shellcont/shell";
+  const view = (lines: string[]) =>
+    [HEAD, 'WINDOW wnd[0]  "Change Order: Remarks"', `${E}  text-editor  ${lines.length} lines`, ...lines.map((l, i) => `  line ${i + 1}: ${l}`), `wnd[0]/sbar  status  S: Remark "${lines[0]}" taken over`].join("\n");
+  const was = ["Prefers calls before noon", "Qx", "Pays by cheque only"];
+  const typed = ["Prefers letters to calls", "Qz", "Pays in cash and never by card"];
+
+  test("its lines, read or typed, are in no answer, ledger, panel, recording, export or error context", async () => {
+    const s = await serverOn("REMARK", view(was), { after: view(typed) });
+    await s.call("sap_record", { op: "start", name: "remark" });
+    await s.call("sap_look", {});
+    await s.call("sap_look", { full: true });
+    expect((await s.call("sap_act", { action: { do: "set", id: "cntlREMARK/shell", value: typed.join("\n") } })).error).toBe(false);
+    await s.call("sap_look", { query: "Pays" });
+    await s.call("sap_history", {});
+    await s.call("sap_record", { op: "code" });
+    expect((await s.call("sap_record", { op: "stop" })).error).toBe(false);
+    for (const to of TARGET_NAMES) await s.call("sap_record", { op: "export", name: "remark", to, replace: true });
+    const context = join(s.dir, "error-context.md");
+    await writeErrorContext(context, { title: "remark", where: "check", error: `line 3 is not "${typed[2]}"`, screen: view(typed), next: [] });
+    const said = { answers: s.said.join("\n"), panel: JSON.stringify(s.panel), files: await s.files("."), context: await readFile(context, "utf8") };
+    expect(said.answers).toContain(`  line 2: ${MASKED}`);
+    expect(said.context).toContain(`  line 2: ${MASKED}`);
+    for (const [sink, text] of Object.entries(said)) expect({ sink, shown: /calls before|cheque|letters|in cash|\bQ[xz]\b/.exec(text)?.[0] }).toEqual({ sink, shown: undefined });
   });
 });
 

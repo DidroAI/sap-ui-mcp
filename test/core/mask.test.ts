@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { compact } from "../../src/core/compact.js";
+import { diffViews } from "../../src/core/diff.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { asSource, MASKED, Masker, idNames, masker, maskResult, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
@@ -19,6 +20,7 @@ import { orderItems, purchaseOrder } from "../diag/scenarios.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { poGeneral, soList } from "../fixtures/fiori-views.js";
 import { screen } from "../sapgui/fixtures.js";
+import { editorLines } from "../../src/webgui/reader.js";
 import { WDA_OVP_VIEW } from "../helpers/webdynpro-fixtures.js";
 
 afterEach(() => resetMasker());
@@ -183,6 +185,88 @@ describe("Web GUI views (the shared full format)", () => {
       const short = k.text(compact(full));
       expect(short).not.toMatch(/61\.234,56|5\.102,88|250,00/);
     }
+  });
+});
+
+describe("a text editor", () => {
+  const E = "wnd[0]/usr/cntlREMARK/shellcont/shell";
+  const LONG = ["Prefers calls before noon", "", "  Pays  by cheque only", "ab"];
+  const HEAD = ["TRANSACTION ZT01  PROGRAM ZREMARK  SCREEN 100", 'WINDOW wnd[0]  "Remarks"'];
+  const OTHER = 'wnd[0]/usr/txtZT-INFO  field  Info = "Pays by cheque only"  (edit)';
+  const numbered = (lines: string[]) => lines.map((l, i) => `  line ${i + 1}: ${l}`);
+  const long = (lines = LONG) => [...HEAD, "wnd[0]/usr/lblREMARK  label  Internal remark", `${E}  text-editor  ${lines.length} lines  (read-only)`, ...numbered(lines), OTHER].join("\n");
+  const SHOWN = /calls before noon|cheque|line \d+: (?!\[masked\])/;
+
+  test("the numbered lines go, by its id, its handle, its container or its label, in the full and the compact view; their text goes elsewhere too", () => {
+    for (const entry of [E, "cntlREMARK/shell", "cntlREMARK", "REMARK", "rem*", "Internal remark"]) {
+      for (const view of [long(), compact(long())]) {
+        const k = m(entry);
+        const out = k.text(view);
+        expect({ entry, shown: SHOWN.exec(out)?.[0] }).toEqual({ entry, shown: undefined });
+        expect(out).toContain("shell  text-editor  4 lines  (read-only)");
+        expect(out).toContain(`Info = "${MASKED}"  (edit)`);
+        expect(k.text("Note: Prefers calls before noon.")).toBe(`Note: ${MASKED}.`);
+      }
+    }
+    expect(m("cntlOTHER/shell", "shell").text(long()).split("\n").length).toBe(long().split("\n").length);
+    expect(m("cntlOTHER/shell", "Remarks").text(long())).toBe(long());
+  });
+
+  test("an editor seen under a listed label is known by its id again, and no other editor is", () => {
+    const k = m("Internal remark");
+    k.learnView(long());
+    expect(k.action({ do: "set", id: "cntlREMARK/shell", value: "new" }).value).toBe(MASKED);
+    expect(k.action({ do: "set", id: "cntlOTHER/shell", value: "new" }).value).toBe("new");
+  });
+
+  test("some of its lines: a read of rows, a diff, a cut view", () => {
+    const block = [HEAD[0], HEAD[1], `${E}  text-editor  4 lines  (read-only)`, ...numbered(LONG)].join("\n");
+    expect(m("REMARK").text(editorLines(block, long(), 3, 4))).not.toMatch(SHOWN);
+    const lines = Array.from({ length: 12 }, (_, i) => `Remark no ${i + 1}`);
+    const one = diffViews(long(lines), long(lines.with(4, "xy"))).text;
+    expect(one).toContain("line 5: xy");
+    expect(m("REMARK").text(one)).not.toMatch(/xy|Remark no/);
+    const most = diffViews(long(lines), long(lines.map((l) => `${l} b`))).text;
+    expect(most).toContain("    line 5: Remark no 5 b");
+    expect(m("REMARK").text(most)).not.toMatch(/Remark no/);
+    const many = Array.from({ length: 300 }, (_, i) => `Remark no ${i + 1}`);
+    const cut = m("REMARK").text(compact(long(many)));
+    expect(cut).not.toMatch(/Remark no/);
+    expect(cut).toContain('"rows":"51-250"');
+  });
+
+  test("a short text on one line: each of its lines is hidden elsewhere, also in a text on one line", () => {
+    const k = m("REMARK");
+    expect(k.text(`cntlREMARK/shell  text-editor  "Prefers calls\\nPays "late""  (read-only)`)).toBe(`cntlREMARK/shell  text-editor  "${MASKED}"  (read-only)`);
+    expect(k.text('cntlOTHER/shell  text-editor  "Mr. X\\nPays "late"\\nPrefers calls"')).toBe(`cntlOTHER/shell  text-editor  "Mr. X\\n${MASKED}\\n${MASKED}"`);
+  });
+
+  test("what the agent types into it is hidden line by line, however a view or a refusal writes it", () => {
+    const k = m("REMARK");
+    const value = "Prefers calls\nPays  by cheque only, never by card or transfer";
+    expect(k.json({ action: { do: "set", id: "cntlREMARK/shell", value }, note: "SAP says: Prefers calls" })).toEqual({ action: { do: "set", id: "cntlREMARK/shell", value: MASKED }, note: `SAP says: ${MASKED}` });
+    expect(k.text("Pays by cheque only, never by card or transfer")).toBe(MASKED);
+    expect(k.text("A | Prefers calls Pays by cheque only, never by card or transfer | B")).toBe(`A | ${MASKED} | B`);
+    // The guard's hand-over quotes the start of the value only.
+    expect(k.text(`Ask the user to fill in "Remark" (cntlREMARK/shell) with ${JSON.stringify(value.slice(0, 40))} in their SAP tab`)).toBe(`Ask the user to fill in "Remark" (cntlREMARK/shell) with "${MASKED}" in their SAP tab`);
+    expect(k.text('fill in "Info" (txtZT-INFO) with "abc"')).toBe('fill in "Info" (txtZT-INFO) with "abc"');
+  });
+
+  test("SAP GUI's text and ABAP editors, and DIAG's in both views", () => {
+    for (const line of ['cntlREMARK/shell  text-editor  "Prefers calls"', 'r8  text-editor REMARK (shell 105) (read-only)  "Prefers \\"calls\\""', 'text-editor REMARK (shell 105)  "Prefers calls"']) {
+      const out = m("REMARK").text(line);
+      expect(out).not.toContain("Prefers");
+      expect(out).toContain("text-editor");
+    }
+    expect(m("shell 8").text('shell 8  text-editor  "Prefers calls"  (read-only)')).toBe(`shell 8  text-editor  "${MASKED}"  (read-only)`);
+    expect(m("Internal remark").text('r4  Internal remark\nr5  text-editor (shell 8)  "Prefers calls"')).toBe(`r4  Internal remark\nr5  text-editor (shell 8)  "${MASKED}"`);
+    expect(m("REMARK").text("cntlREMARK/shell  abap-editor  40 lines, cursor 17:1; lines 17 to 18 of 40\n  line 17: DATA x.\n  line 18: y = 2.\n  ... 22 more lines (shown: 17 to 18; scroll for the others)")).toBe(
+      `cntlREMARK/shell  abap-editor  40 lines, cursor 17:1; lines 17 to 18 of 40\n  line 17: ${MASKED}\n  line 18: ${MASKED}\n  ... 22 more lines (shown: 17 to 18; scroll for the others)`,
+    );
+  });
+
+  test("a Web Dynpro text area whose value goes on over lines, as an earlier version wrote it", () => {
+    expect(m("Remark").text('wd01  field  Remark = "Prefers calls\nab\nor mail"  (edit)\nwd02  field  Info = "ab"  (edit)')).toBe(`wd01  field  Remark = "${MASKED}"\n${MASKED}\n${MASKED}"  (edit)\nwd02  field  Info = "ab"  (edit)`);
   });
 });
 
