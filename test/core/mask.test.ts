@@ -265,6 +265,33 @@ describe("a text editor", () => {
     );
   });
 
+  test("only the lines under an editor's head are its lines: a line of code, a tree's node and an editor that is not listed keep their own rules", () => {
+    expect(m("PA0008-BETRG").text('  error: no such field\n  line 5: await sap.set("ctxtPA0008-BETRG", "5120");')).toBe(`  error: no such field\n  line 5: await sap.set("ctxtPA0008-BETRG", "${MASKED}");`);
+    expect(m("PA0008-BETRG").text('cntlCODE/shell  abap-editor  1 lines\n  line 1: sap.set("ctxtPA0008-BETRG", "5120");')).not.toContain("5120");
+    const tree = "cntlT/shell  tree  3 nodes; columns: Text | Salary\n  line 5: x | 312000  {node 5}";
+    for (const before of ["", "cntlOTHER/shell  text-editor  1 lines\n  line 1: x\n"]) expect(m("Salary").text(before + tree)).toBe(`${before}${tree.replace("312000", MASKED)}`);
+  });
+
+  test("a long text pushes out no field's value, and lines that start alike are masked fast", () => {
+    const k = m("REMARK", "Salary");
+    const lines = Array.from({ length: 6000 }, (_, i) => `Remark  number ${i + 1}`);
+    const view = ['txtSALARY  field  Salary = "812345"  (edit)', `${E}  text-editor  ${lines.length} lines`, ...numbered(lines), "sbar  status  S: 812345 taken, Remark number 5999 kept"].join("\n");
+    const from = performance.now();
+    const out = [k.text(view), k.text(view)];
+    expect(performance.now() - from).toBeLessThan(1500);
+    for (const o of out) expect(o.split("\n").at(-1)).toBe(`sbar  status  S: ${MASKED} taken, ${MASKED} kept`);
+    // A line that is a field's value too is kept as one.
+    const both = m("REMARK", "Salary");
+    both.text(`${E}  text-editor  1 lines\n  line 1: 712345\ntxtSALARY  field  Salary = "712345"`);
+    both.text([`${E}  text-editor  ${lines.length} lines`, ...numbered(lines)].join("\n"));
+    expect(both.text("712345")).toBe(MASKED);
+  });
+
+  test("an editor or a screen's header after a listed value cut short keeps its line", () => {
+    for (const next of ['cntlX/shell  text-editor  "visible"', 'r8  text-editor X (shell 105)  "visible"', "TRANSACTION ZT01  PROGRAM ZREMARK  SCREEN 100"])
+      expect(m("Remark").text(`wd01  field  Remark = "cut text...\n${next}`)).toBe(`wd01  field  Remark = "${MASKED}"\n${next}`);
+  });
+
   test("a Web Dynpro text area whose value goes on over lines, as an earlier version wrote it", () => {
     expect(m("Remark").text('wd01  field  Remark = "Prefers calls\nab\nor mail"  (edit)\nwd02  field  Info = "ab"  (edit)')).toBe(`wd01  field  Remark = "${MASKED}"\n${MASKED}\n${MASKED}"  (edit)\nwd02  field  Info = "ab"  (edit)`);
   });

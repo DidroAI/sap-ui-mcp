@@ -25,7 +25,7 @@ import { workflowEnv } from "../../src/runner/isolated-workflow.js";
 import { identity, sameIdentity } from "../../src/sdk/lock.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
-import { FakeSurface } from "../helpers/fakes.js";
+import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
@@ -135,6 +135,20 @@ describe("a listed text editor of many lines", () => {
     expect(said.answers).toContain(`  line 2: ${MASKED}`);
     expect(said.context).toContain(`  line 2: ${MASKED}`);
     for (const [sink, text] of Object.entries(said)) expect({ sink, shown: /calls before|cheque|letters|in cash|\bQ[xz]\b/.exec(text)?.[0] }).toEqual({ sink, shown: undefined });
+  });
+
+  test("one listed by its label is hidden when the first read is of the editor alone; one that is not listed is shown", async () => {
+    const alone = (rows: string) => [HEAD, 'WINDOW wnd[0]  "Change Order: Remarks"', `${E}  text-editor  3 lines`, rows].join("\n");
+    const whole = view(was).replace(`${E}  text`, `wnd[0]/usr/lblREMARK  label  Internal remark\n${E}  text`);
+    for (const [list, shown] of [["Internal remark", false], ["Salary", true]] as const) {
+      for (const rows of [undefined, "0-1"]) {
+        const s = await serverOn(list, whole);
+        (s.surface.sessions[0] as FakeSession).lookId = () => alone("  line 1: Prefers calls before noon\n  line 2: Qx");
+        const r = await s.call("sap_look", { id: "cntlREMARK/shell", ...(rows ? { rows } : {}) });
+        expect({ list, rows, error: r.error, shown: /calls before|Qx/.test(r.text) }).toEqual({ list, rows, error: false, shown });
+        expect(r.text).toContain("  line 2: ");
+      }
+    }
   });
 });
 

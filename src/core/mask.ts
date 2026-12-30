@@ -191,8 +191,10 @@ export class Masker {
   /** Fiori charts seen, by id: does their data have a listed property? */
   private readonly charts = new Map<string, boolean>();
   private readonly learned = new Set<string>();
-  /** The learned values by their first 3 characters, longest first: one look per word start, however many there are. */
-  private readonly byStart = new Map<string, string[]>();
+  /** The lines learned of texts of several lines, apart: a long text pushes out no field's value. */
+  private readonly learnedLines = new Set<string>();
+  /** Every learned value by its first 3 characters, then by its length, longest first: one look per length, however many there are. */
+  private readonly byStart = new Map<string, { length: number; values: Set<string> }[]>();
   /** The table, grid or tree last seen per id: a diff answer gives rows without their head, or says "as before". */
   private readonly tables = new Map<string, Table>();
   /** The columns of a Fiori row, by its id: a diff answer gives the row alone. */
@@ -290,28 +292,42 @@ export class Masker {
    * it is hidden so, now or before; false when it is hidden in its own field and column only, if at all.
    */
   learn(value: unknown): boolean {
+    return this.learnIn(this.learned, value);
+  }
+
+  private learnIn(store: Set<string>, value: unknown): boolean {
     if (!this.on || typeof value !== "string") return false;
     const v = value.trim();
     if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return false;
-    if (this.learned.has(v)) return true;
+    if (this.learned.has(v) || store.has(v)) return true;
     if (isUnit(v)) return false;
-    this.learned.add(v);
-    const start = v.slice(0, LEARN_MIN);
-    this.byStart.set(start, [...(this.byStart.get(start) ?? []), v].sort((a, b) => b.length - a.length));
-    if (this.learned.size > LEARN_MAX) this.forget(this.learned.values().next().value as string);
+    // A line of a text that is a field's value too is kept as that.
+    if (!this.learnedLines.delete(v)) this.index(v);
+    store.add(v);
+    if (store.size > LEARN_MAX) this.forget(store, store.values().next().value as string);
     // "Example Supplies Ltd (SUPP-01)", as Fiori writes a text with its key: each stands alone elsewhere.
     const both = /^(\S.*\S) \(([^()]+)\)$/.exec(v);
-    if (both) (this.learn(both[1]), this.learn(both[2]));
-    this.learn(amountOf(v));
+    if (both) (this.learnIn(store, both[1]), this.learnIn(store, both[2]));
+    this.learnIn(store, amountOf(v));
     return true;
   }
 
-  /** A text of several lines: whole, and each line, as another view shows them (on one line, blanks as one). */
-  private learnText(text: string): void {
-    this.learn(text);
+  private index(v: string): void {
+    const start = v.slice(0, LEARN_MIN);
+    const lengths = this.byStart.get(start) ?? [];
+    const same = lengths.find((l) => l.length === v.length);
+    if (same) return void same.values.add(v);
+    this.byStart.set(start, [...lengths, { length: v.length, values: new Set([v]) }].sort((a, b) => b.length - a.length));
+  }
+
+  /**
+   * A text of several lines: whole, and each line, as another view shows them (on one line, blanks as one). `part`: it
+   * is a part of such a text, though it is one line.
+   */
+  private learnText(text: string, part = false): void {
     const lines = text.split(/\r\n?|\n/);
-    if (lines.length > 1) this.learn(oneBlank(text));
-    for (const l of lines) (this.learn(l), this.learn(oneBlank(l)));
+    const store = part || lines.length > 1 ? this.learnedLines : this.learned;
+    for (const l of lines.length > 1 ? [text, ...lines] : lines) (this.learnIn(store, l), this.learnIn(store, oneBlank(l)));
   }
 
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */
@@ -320,10 +336,12 @@ export class Masker {
     for (const part of v.split("...")) this.learn(withoutOpenEnd(part.replace(/^[!(=<>*]+/, "")));
   }
 
-  private forget(v: string): void {
-    this.learned.delete(v);
+  private forget(store: Set<string>, v: string): void {
+    store.delete(v);
     const start = v.slice(0, LEARN_MIN);
-    const left = (this.byStart.get(start) ?? []).filter((x) => x !== v);
+    const lengths = this.byStart.get(start) ?? [];
+    lengths.find((l) => l.length === v.length)?.values.delete(v);
+    const left = lengths.filter((l) => l.values.size);
     if (left.length) this.byStart.set(start, left);
     else this.byStart.delete(start);
   }
@@ -339,7 +357,7 @@ export class Masker {
    * `code`: a text of code, where "_" and "$" join a one-word value without a digit to the word beside it (CODE_WORD).
    */
   private hideLearned(text: string, caption = false, spare = true, code = false): string {
-    if (!this.learned.size || text.length < LEARN_MIN) return text;
+    if (!this.byStart.size || text.length < LEARN_MIN || text === MASKED) return text;
     let out = "";
     let from = 0;
     let places: [number, number][] | undefined;
@@ -348,10 +366,16 @@ export class Masker {
       if (!known) continue;
       // "\\n" written as two characters (an editor's text on one line, a string of code) ends a line: its "n" is no letter.
       const before = i > 1 && /^\\[nrt]$/.test(text.slice(i - 2, i)) ? "" : i > 0 ? charBefore(text, i) : "";
-      const v = known.find((x) => {
+      if (WORD.test(before)) continue;
+      let v: string | undefined;
+      for (const { length, values } of known) {
+        const x = text.slice(i, i + length);
+        if (!values.has(x)) continue;
         const word = code && !/[\d\s]/.test(x) ? CODE_WORD : WORD;
-        return !word.test(before) && text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x));
-      });
+        if (word.test(before) || word.test(charAt(text, i + length)) || (caption && !/[\d\s]/.test(x))) continue;
+        v = x;
+        break;
+      }
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
       places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
@@ -520,7 +544,7 @@ export class Masker {
   /** Is this number a learned value, as its text would be? One of 1 or 2 digits is not hidden outside its field. */
   private hidesNumber(v: number): boolean {
     const digits = String(Math.abs(v));
-    return Number.isFinite(v) && digits.replace(/\D/g, "").length >= LEARN_MIN && (this.learned.has(digits) || this.learned.has(String(v)));
+    return Number.isFinite(v) && digits.replace(/\D/g, "").length >= LEARN_MIN && [digits, String(v)].some((x) => this.learned.has(x) || this.learnedLines.has(x));
   }
 
   /**
@@ -647,6 +671,8 @@ export class Masker {
     d.look = async (options) => {
       const v = await look(options);
       this.learnView(v);
+      // An editor's label is on the line before it, which a look at the editor alone leaves out: the whole view has it.
+      if (options.id && v.split("\n").some((l) => this.editorHead(l, "")?.listed === false)) this.learnView(await look({ compact: false, keep: true }));
       return v;
     };
     return d;
@@ -667,15 +693,16 @@ export class Masker {
     // A listed field's value that goes on in the next line (a text area as Web Dynpro's view wrote it once).
     let goesOn = false;
     return text.split("\n").map((line) => {
-      const numbered = EDITOR_LINE.exec(line);
+      // Only under an editor's head: a tree's node or a line of code may read the same.
+      const numbered = editor && EDITOR_LINE.exec(line);
       if (numbered) {
         const [, lead = "", body = ""] = numbered;
-        if (editor?.listed) this.learnText(body);
-        return [raw(lead), val(editor?.listed ? MASKED : body)];
+        if (editor?.listed) this.learnText(body, true);
+        return [raw(lead), val(editor?.listed ? MASKED : this.typedCalls(body))];
       }
       if (goesOn && !this.startsLine(line)) {
         const end = line.indexOf('"');
-        this.learnText(end < 0 ? line : line.slice(0, end));
+        this.learnText(end < 0 ? line : line.slice(0, end), true);
         goesOn = end < 0;
         return [val(`${MASKED}${end < 0 ? "" : line.slice(end)}`)];
       }
@@ -692,6 +719,7 @@ export class Masker {
       const head = this.tableHead(line, table);
       if (head) {
         table = head.table;
+        editor = undefined;
         return head.parts;
       }
       const row = this.row(line, table);
@@ -712,7 +740,7 @@ export class Masker {
   /** Does this line start a control or a window of its own? */
   private startsLine(line: string): boolean {
     const type = GUI_LINE.exec(line)?.[3] ?? "";
-    return CAPTION.has(type) || NO_VALUE.has(type) || VALUE.has(type) || /^(?:[+~=-] )?(?:WINDOW|SECTION|NOTE) /.test(line);
+    return CAPTION.has(type) || NO_VALUE.has(type) || VALUE.has(type) || EDITOR_HEAD.test(line) || DIAG_EDITOR.test(line) || /^(?:[+~=-] )?(?:(?:WINDOW|SECTION|NOTE) |TRANSACTION \S*  PROGRAM )/.test(line);
   }
 
   /**
@@ -734,8 +762,8 @@ export class Masker {
     if (!listed || !body.startsWith('"')) return { listed, parts: [raw(lead), val(body)] };
     const end = body.lastIndexOf('"');
     const text = body.slice(1, end > 0 ? end : undefined);
-    this.learn(text);
-    this.learnText(text.replace(/\\(["n])/g, (_, c: string) => (c === "n" ? "\n" : c)));
+    this.learnText(text, true);
+    this.learnText(text.replace(/\\(["n])/g, (_, c: string) => (c === "n" ? "\n" : c)), true);
     return { listed, parts: [raw(lead), val(`"${MASKED}"${end > 0 ? body.slice(end + 1) : ""}`)] };
   }
 
