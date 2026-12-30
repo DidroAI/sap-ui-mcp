@@ -42,7 +42,7 @@ const CALL_OPTS = { timeout: 120_000 };
 // Exercise the execution worker from the installed artifact, including the saved
 // module's SDK import. A synthetic surface keeps this runnable on every CI host.
 async function runSavedLookup() {
-  const { createServer } = await import(pathToFileURL(join(dirname(server), "server.js")).href);
+  const { createServer } = await import(pathToFileURL(join(dirname(server), "mcp", "server.js")).href);
   const { policyFromEnv } = await import(pathToFileURL(join(dirname(server), "core/guard.js")).href);
   const info = { id: "fixture", surface: "webgui", system: "TEST", title: "Display" };
   const screen = "Display order 000042";
