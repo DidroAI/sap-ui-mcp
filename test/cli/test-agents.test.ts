@@ -375,8 +375,8 @@ describe("install --skills: Claude Code's subagents", () => {
 
   test("install and init refuse an option they do not have, with exit 2, and write nothing", () => {
     const run = (...args: string[]) => spawnSync(process.execPath, [join(ROOT, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: "" }, encoding: "utf8", timeout: 30_000 });
-    // .bun is Bun's own cache, not the command's.
-    const made = () => [cwd, home].flatMap((d) => readdirSync(d)).filter((f) => f !== ".bun");
+    // .bun is Bun's own cache and Library macOS's own folder, not the command's.
+    const made = () => [cwd, home].flatMap((d) => readdirSync(d)).filter((f) => f !== ".bun" && f !== "Library");
     expect(made()).toEqual([]);
     for (const [args, said] of [
       [["install", "--skills", "--dryrun"], "Unknown option --dryrun: did you mean --dry-run?"],
