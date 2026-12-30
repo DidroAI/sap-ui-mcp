@@ -7,6 +7,7 @@ import { ActionError, type Action, type Assessment, type Driver, type SessionInf
 import { parseTest } from "../../src/record/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, policyOf, Refused } from "../../src/sdk/index.js";
 import { withPollMs } from "../../src/sdk/session.js";
+import { onFakeClock } from "../helpers/advancing-fake-clock.js";
 import { FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -529,6 +530,55 @@ describe("an action sent while SAP is still working on a step before it (review 
       setSystemTime();
     }
     bunExpect(fake.posted).toBe(false);
+    await sap.close();
+  });
+});
+
+describe("a screen SAP is still working on when the wait is over", () => {
+  test("no check passes on it, negated or not, and no value is read from it; once SAP is done they do", async () => {
+    const fake = new FakeSap();
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "on", timeout: 20 }, 5));
+    await sap.okcode("/nZA03");
+    await sap.set("ctxtZORD-VBELN", "5000");
+    await sap.key(0);
+    await sap.select("tabpT\\02");
+    // Nothing was sent since the last read of the whole screen: the table is read at once.
+    await expect(sap.grid("tblITEMS")).toBeVisible();
+    fake.lag = Number.POSITIVE_INFINITY;
+    await sap.select("tabpT\\02");
+    const field = () => sap.field("ZORD-KUNNR");
+    const checks: [string, () => Promise<unknown>][] = [
+      ["value", () => expect(field()).toHaveValue("2200")],
+      ["not value", () => expect(field()).not.toHaveValue("1")],
+      ["visible", () => expect(field()).toBeVisible()],
+      ["not visible", () => expect(sap.field("NOPE")).not.toBeVisible()],
+      ["status", () => expect(sap.status()).toBeEmpty()],
+      ["not status", () => expect(sap.status()).not.toBeError()],
+      ["title", () => expect(sap).toHaveTitle(/5000/)],
+      ["not transaction", () => expect(sap).not.toHaveTransaction("ZA01")],
+      ["rows", () => expect(sap.grid("tblITEMS")).toBeVisible()],
+      ["not rows", () => expect(sap.grid("tblITEMS")).not.toContainText("77")],
+      ["read value", () => field().value()],
+    ];
+    for (const [name, check] of checks) {
+      const said = await onFakeClock(() => check().then(() => "passed", (e: Error) => e.message));
+      bunExpect([name, said]).toEqual([name, bunExpect.stringContaining("SAP is still working on a step sent before")]);
+    }
+    fake.lag = 0;
+    fake.done();
+    for (const [name, check] of checks) bunExpect([name, await check().then(() => "passed", (e: Error) => e.message)]).toEqual([name, "passed"]);
+    await sap.close();
+  });
+
+  test("save() with no answer from SAP throws, and says that whether it saved is not known", async () => {
+    const fake = new FakeSap();
+    const sap = await connect(withPollMs({ surfaces: [fake], write: "on" }, 5));
+    await sap.okcode("/nZA01");
+    await sap.set("ctxtZORD-KUNNR", "2200");
+    await sap.key(0);
+    fake.lag = Number.POSITIVE_INFINITY;
+    await bunExpect(onFakeClock(() => sap.save())).rejects.toThrow("save: SAP is still working on it (waited 15 s), so whether it saved is not known");
+    bunExpect(sap.mayHaveWritten).toBe("sap.key(11)");
     await sap.close();
   });
 });

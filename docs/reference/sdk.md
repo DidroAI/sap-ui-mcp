@@ -120,7 +120,7 @@ the action, as `sap_act` takes them ([Actions reference](actions.md)).
 | `focus(id, more?)` | puts the cursor on a control |
 | `scroll(id, to, more?)` | scrolls a grid, table control, tree or list to a row, or to `"next"`, `"prev"`, `"first"`, `"last"` |
 | `open(app, { config, key }?)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`), and with `key` one object of it in display mode (`{ key: "4711" }`). Web Dynpro: opens an application by its name (`"/SCMTMS/FRE_ORDER"`) at its first screen, with `config` its configuration; Fiori opens it so too, and Web GUI in a new tab (a name that may be a transaction code there by its address or with `config`). Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
-| `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error` |
+| `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error`. So does a save SAP has not answered after 15 s: whether it saved is then not known |
 | `dismissInfo()` | confirms the popup in front when it only informs (text and Continue, no question, no input), by the rule a replay uses. `true` when it confirmed one; `false`, pressing nothing, when there is no popup or it asks something |
 
 An action throws `Refused` when the guard says no: a write with `write: "off"`, a log off
@@ -141,6 +141,7 @@ answers otherwise than the lock says.
 | Member | Returns | Does |
 | --- | --- | --- |
 | `step(name, fn)` | what `fn` returns | runs `fn` as one named step. Its actions carry the name in the trace and in `history`; an error thrown inside ends with `(in step "name")`. Steps nest |
+| `settled()` | `Promise<boolean>` | is SAP done with the last action sent? Reads the screen only when none was read since; `false` when SAP is still working after 15 s |
 | `asks(fn)` | what `fn` returns | runs `fn` as a question about the screen. In verified mode, a landing other than the lock's is then a branch the code handles, not drift. `at`, `popup`, `dismissInfo`, `exists()` and `save({ acceptWarnings })` ask this way |
 | `code()` | `string[]` | the script so far, one SDK line per action: `await sap.okcode("/nVA03");` |
 | `draft(name?)` | string | the actions so far as a whole `*.sap.ts` test file. Default name `"recorded"` |
@@ -340,6 +341,9 @@ expect(await sap.field("ctxtKUAGV-KUNNR").value()).toMatch(/^\d+$/);
 A text argument is a string or a regular expression, except where the table says string. A
 string must equal the whole value (both trimmed) for the `toHave...` matchers, and be part
 of it for the `toContain...` ones.
+
+While SAP still works on a step (each read waits for it, at most 15 s), the screen is the one
+from before that step: no matcher passes on it, negated or not, `toBeVisible` neither.
 
 ### Controls: `expect(sap.field(id))`
 
@@ -578,8 +582,8 @@ its declaration says `@experimental`, which your editor shows. A test pins the s
 | Part | Stable | Experimental |
 | --- | --- | --- |
 | Connecting | `connect`, `ConnectOptions` | the `verify`, `env` and `surfaces` options |
-| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
-| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest` |
+| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `settled`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
+| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest`, `working` on the three states |
 | Assertions | `expect` with every matcher on this page, `ExpectOptions` | `ExpectError.parts` |
 | Errors | `Refused`, `ActionError`, `ExpectError`: their class and `name` | `Refused.prepared`, `Drift`, `AppsListed` (a Fiori `open` by words that lists apps), `ObjectNotShown` (a Fiori `open` of an object's address that shows SAP's message page instead), `NotAsRecalled` (the screen is not the read an action was judged on; nothing was sent), `NotRun` (SAP moved, or a person recorded in the tab acted, after the action was judged; nothing was sent) |
 | Tests | `test` with `only`, `skip`, `describe` (`only`, `skip`, `serial`), `beforeEach`, `afterEach`, `use`, `setTimeout`, `info`; `Fixtures`, `TestInfo`, `TestDetails`, `TestFn`, `HookFn` | the runner as a library: `runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`, `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers |

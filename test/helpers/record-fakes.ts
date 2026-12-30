@@ -74,6 +74,10 @@ export class FakeSap implements Surface {
   /** After an action, this many looks still show the screen from before it, with the note that SAP is still working. */
   lag = 0;
   private stale: { view: string; left: number } | undefined;
+  /** SAP is done with the step `lag` holds back: the next look shows where it led. */
+  done(): void {
+    this.stale = undefined;
+  }
   /** ZA01: a quantity above this shows the availability control screen after Enter. */
   available = Number.POSITIVE_INFINITY;
   /** ZA01: Save first answers with this warning in the status bar and saves nothing; the Enter that acknowledges it saves. */

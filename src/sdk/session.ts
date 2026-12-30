@@ -547,8 +547,22 @@ export class Sap {
     const d = await this.driver();
     const screen = await readSettled(() => d.look({ compact: false }), 15_000, this.pollMs);
     this.heard(screen);
+    this.unanswered = stillWorking(screen.text);
     this.verifier?.observedScreen(screen);
     return screen;
+  }
+
+  /** An action was sent, and no whole screen read since says SAP is done with it. */
+  private unanswered = false;
+
+  /**
+   * Is SAP done with the last action sent? Reads the screen only when none was read since. False when it is still
+   * working at the end of the wait (15 s).
+   * @experimental
+   */
+  async settled(): Promise<boolean> {
+    if (this.unanswered) await this.screen();
+    return !this.unanswered;
   }
 
   /** A screen read after `unheard`: SAP's answer to it, when SAP is done with it. A message that says it saved makes it `mayHaveWritten`. */
@@ -787,6 +801,7 @@ export class Sap {
       // A changed Fiori draft is on the server at once: it counts too, as in the ledger (ledger.ts mayHaveWritten).
       if (assessment.risk === "commit" || assessment.changesDraft) this.mayHaveWritten ??= call;
       this.inFlight = call;
+      this.unanswered = true;
       try {
         return await driver.act(acting);
       } finally {
@@ -797,6 +812,7 @@ export class Sap {
     // A Fiori handle the test wrote stays in the recording as written (`named`); the whole id is the step's target.
     const note = this.recorder ? await this.recorder.act(driver, acting, assessment.risk, run, assessment.named ? action.id : undefined) : await run();
     const seen = this.recorder?.last;
+    if (seen?.after && !stillWorking(seen.after.text)) this.unanswered = false;
     // Rated no write: SAP's answer may still say it saved (the Enter that acknowledges a Save's warning posts). The trace's
     // read after the act says it now; without a trace, the next read does (`heard`), at the latest close().
     if (assessment.risk !== "commit" && !assessment.changesDraft) {
@@ -903,17 +919,23 @@ export class Sap {
    * Saves (key 11, through the guard: refused unless writes are allowed).
    * With `acceptWarnings`, while SAP answers with a warning (W) in the status
    * bar, presses Enter, as a user acknowledges it, at most `max` times (3);
-   * a warning still there after that throws. Returns the status bar.
+   * a warning still there after that throws. Returns the status bar. Throws
+   * when SAP does not answer: whether it saved is then not known.
    */
   async save(options: { acceptWarnings?: boolean; max?: number } = {}): Promise<StatusState> {
     await this.key(11);
     // With acceptWarnings, a warning is a branch the code expects.
     const read = () => (options.acceptWarnings ? this.asks(() => this.status().state()) : this.status().state());
-    let st = await read();
+    const answer = async () => {
+      const now = await read();
+      if (now.working) throw new Error("save: SAP is still working on it (waited 15 s), so whether it saved is not known: look at the screen until SAP is done, then check in SAP before saving again");
+      return now;
+    };
+    let st = await answer();
     const max = options.max ?? 3;
     for (let i = 0; options.acceptWarnings && st.type === "W" && i < max; i++) {
       await this.key(0);
-      st = await read();
+      st = await answer();
     }
     if (options.acceptWarnings && st.type === "W") throw new Error(`save: SAP still answers with a warning after ${max} Enter: ${st.text}`);
     return st;
