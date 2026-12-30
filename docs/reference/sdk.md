@@ -432,7 +432,7 @@ replay goes on. A step the guard refuses is never repaired.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `variables` | none | values for the recording's variables |
-| `fallback` | none | `(drift) => repair or undefined`, called only on drift. `drift` holds `test`, `step` (from 1), `recorded`, `phase`, `failures`, `screen`, `remaining`, `attempt`, `variables`. `undefined` gives up |
+| `fallback` | none | `(drift) => repair or undefined`, called only on drift. `drift` holds `test`, `step` (from 1), `recorded`, `phase`, `failures`, `screen`, `remaining`, `attempt`, `variables`, and `mayHaveWritten` when the step was sent and may have written: only a repair `after` it, or a capture, is then allowed. `undefined` gives up |
 | `maxRepairs` | `5` | at most this many fallback calls in one run, and 2 per step |
 | `save` | `false` | write the repaired recording back: `true` for the file it was read from, or a path. Only when the run passed with a repair |
 | `screens` | `"strict"` | `"strict"`: another program or screen number after a step fails it; `"loose"`: it is a warning |
@@ -460,7 +460,7 @@ type.
 
 A repair is `{ why, place, actions }`: why, in one sentence; `place` `"before"`, `"instead"`
 or `"after"` the action that drifted; and the actions, as `sap_act` takes them. It runs
-under the repair rules: at most 4 actions, no write the action does not make, no leaving the
+under the repair rules: at most 4 actions, no write the action does not make, no write sent twice, no leaving the
 transaction, no value that is in neither the lock, the params nor the screen. A repair that
 works is saved in the lock and applied with no model the next time the same drift shows. The
 code is never changed: `patches` proposes the change for a person to review.

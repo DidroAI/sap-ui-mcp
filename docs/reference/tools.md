@@ -551,7 +551,7 @@ lists as `sap_act`.
 | `variables` | object of strings | no | values for the test's variables, such as `{"order": "4711"}` |
 | `screens` | `strict`, `loose` | no | `loose`: landing on another screen than recorded is a note, not a failure |
 | `choices` | `stop`, `continue` | no | a screen with a choice the recording does not have (availability control). `stop` (default): the step fails and names the ways on. `continue`: press its neutral Continue and say so |
-| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is. Without `variables`: with the variables the last run of this recording on this session (and system) in this server ended with; when it kept none (it restarted, or the run was on another session), the answer asks for `variables` again, which the failed run's `Variables` line lists |
+| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is. Without `variables`: with the variables the last run of this recording on this session (and system) in this server ended with; when it kept none (it restarted, or the run was on another session), the answer asks for `variables` again, which the failed run's `Variables` line lists. Refused when it would send a step again that the last run sent and that may have written (known while the server runs) |
 | `verify` | boolean | no | with `from`: the user did that step (they saved after a PREPARED run). It is not sent; its screen, checks and captures are judged, and the steps after it run. On Fiori, once the save's toast is gone, it cannot see the save: the CLI's `replay --verify` reads it by OData |
 | `repair` | object | no | with `from`: a repair for that one step (below) |
 | `format` | `text`, `json` | no | `json`: the result as data |
@@ -577,7 +577,8 @@ lists as `sap_act`.
   already ran. They are not run again.
 - `capture`: `var`, `from` (`status`, `field`, `title`), `id` for a field,
   `pattern`.
-- Refused: a write the recorded step does not have, leaving the
+- Refused: a write the recorded step does not have, `before` or `instead` of
+  a step that was sent and may have written, leaving the
   transaction, a typed value that is neither in the recording nor on the
   screen.
 

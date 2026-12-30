@@ -26,7 +26,7 @@ import { atomicWrite, exists, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, inputsOf, type Step, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
-import { receiptWriter } from "./receipts.js";
+import { receiptWriter, revisionOf } from "./receipts.js";
 import { repairSchema } from "./repair.js";
 import { type StepResult, realVariablesOf, replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
@@ -95,7 +95,7 @@ export function nextText(failed: StepResult, recorded?: Step, wrote: number[] = 
     return `Step ${n} may have written: it led where it was recorded to, and its checks failed. Do not send it again.${capture} in SAP whether it saved, and change the test.${earlier}`;
   }
   if (failed.mayHaveWritten)
-    return `Step ${n} may have written: check in SAP whether it saved. If it did, put the session on the screen step ${n} led to and call sap_replay {"from":${n},"verify":true}; never "from":${n} alone.${earlier}`;
+    return `Step ${n} may have written: check in SAP whether it saved. If it did, put the session on the screen step ${n} led to and call sap_replay {"from":${n},"verify":true}; never "from":${n} alone. If it did not, do that step by hand first (sap_act), then the same.${earlier}`;
   if (failed.phase === "refused") return `The guard refused step ${n}: change the test or leave that step to the person.${earlier}`;
   if (recorded?.unmapped && !recorded.action) return `To go on: sap_replay with "from":${n + 1} once that part is done by hand.${earlier}`;
   return `${goOnText(n)}${earlier}`;
@@ -126,9 +126,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
   /**
    * Each recording's last replay on each session in this server: the variables it ended with, for a resume ("from")
    * without "variables". By session, system and client: a resume never goes on with another session's values, its
-   * secrets least of all.
+   * secrets least of all. `sent`: the steps it and the resumed runs since sent that may have written, for this content
+   * of the recording (`revision`): a resume does not send them again.
    */
-  const kept = new Map<string, Record<string, string>>();
+  const kept = new Map<string, { variables: Record<string, string>; revision: string; sent: number[] }>();
   const keptKey = (info: SessionInfo, path: string) => JSON.stringify([info.id, info.system ?? "", info.client ?? "", path]);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
@@ -350,7 +351,10 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           const { driver, info } = await registry.session(at);
           const key = keptKey(info, path);
           // A resume goes on with what the last run on this session ended with (inputs and captures), unless "variables" says otherwise.
-          const ended = a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length ? kept.get(key) : undefined;
+          const ended = a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length ? kept.get(key)?.variables : undefined;
+          const revision = revisionOf(test);
+          const before = a.from !== undefined ? kept.get(key) : undefined;
+          const sent = before?.revision === revision ? before.sent : [];
           // Only the test's own: the file may have changed since.
           const resumed = ended && Object.fromEntries(Object.entries(ended).filter(([k]) => k in test.variables));
           if (a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length && !resumed)
@@ -360,11 +364,11 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           const ledger = ledgerOf(driver);
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
           ledger?.hide(variables ?? {});
-          const r = await replay(driver, policy, test, { ...(variables ? { variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
+          const r = await replay(driver, policy, test, { ...(variables ? { variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from, sent } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
           // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end. A verify run ends a PREPARED one.
           await receipt(path, test, r, { from: a.from, repair: a.repair, verify: a.verify }, writesOn(policy, driver.info));
           const real = realVariablesOf(r);
-          if (real && !r.aborted) kept.set(key, real);
+          if (real && !r.aborted) kept.set(key, { variables: real, revision, sent: [...new Set([...sent, ...r.steps.filter((s) => s.mayHaveWritten).map((s) => s.n)])] });
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const wrote = failed ? r.steps.filter((s) => s.mayHaveWritten && s.n !== failed.n).map((s) => s.n) : [];

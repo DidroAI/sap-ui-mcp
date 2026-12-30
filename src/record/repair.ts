@@ -18,6 +18,9 @@
  *     before it), Enter or a confirming button there counts as that write.
  *     So it is refused on any step that is not that write, and before the
  *     recorded write (the write would run twice);
+ *   - no write sent twice: a step that was sent and may have written takes no
+ *     "before" and no "instead", and after it a write is only what SAP still
+ *     asks for (a warning, a popup) or a save it refused with an error;
  *   - no leaving: an okcode that opens a transaction or ends the session is
  *     refused;
  *   - no invented data: a typed value is in the recording or on the screen;
@@ -100,14 +103,18 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** One token of letters and digits, at least one digit: a document number, not an amount or a sentence. */
 const TOKEN = /^(?=.*\d)[A-Za-z0-9]+$/;
 
-/** Why the repair cannot be tried at all, before anything runs. */
-export function repairRefusal(step: Step, repair: Repair, test: SapTest): string | undefined {
+/**
+ * Why the repair cannot be tried at all, before anything runs. `sent`: an earlier try at this step sent it and it may
+ * have written, so nothing sends it again.
+ */
+export function repairRefusal(step: Step, repair: Repair, test: SapTest, sent = false): string | undefined {
   const n = repair.actions?.length ?? 0;
   if (repair.capture && n) return "a repair is either actions or a capture, not both";
   if (!repair.capture && !n) return "a repair needs actions or a capture";
   if (n > MAX_REPAIR_ACTIONS) return `a repair is at most ${MAX_REPAIR_ACTIONS} actions (got ${n}): a step that needs more has changed too much, record it again`;
   if (n && !repair.place) return 'a repair with actions says "place": before (then the recorded action runs), instead (they replace it) or after (it already ran)';
   if (n && repair.place === "instead" && !step.action) return "this step has no action to replace";
+  if (sent && n && repair.place !== "after") return `this step was sent and may have written to SAP, and "${repair.place}" would send it again: only "after" (what SAP still asks for) or a capture goes on from it. Check in SAP whether it saved`;
   if (repair.earlier?.length && !repair.capture && repair.place !== "after") return 'actions of an earlier try ("earlier") go with place "after": they ran after the recorded action';
   if (repair.capture) {
     if (step.risk !== "commit") return "a capture is for a number SAP makes when it saves: this step does not write, so a different value here is a different result, not a new number";
@@ -189,6 +196,8 @@ export async function runRepairActions(
   const steps: Step[] = [];
   const did: string[] = [];
   let commits = 0;
+  // SAP answered the step with an error: its write was refused, and may be sent once more after what the error asks for.
+  const refusedBySap = /^[EA]$/.test(screen.status?.type ?? "");
   for (const raw of repair.actions ?? []) {
     let action: NormalizedAction;
     try {
@@ -218,6 +227,8 @@ export async function runRepairActions(
     if (assessment.risk === "commit") {
       if (step.risk !== "commit") throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}), and the recorded step does not write: a repair adds no write`);
       if (repair.place === "before") throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}) and the recorded write would run after it: use "instead" or "after"`);
+      if (repair.place === "after" && !refusedBySap && writeInFlight(step, previous, screen) !== "this")
+        throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}), and the recorded write already ran: SAP shows no question, warning or error that it waits on, so this could write twice. Check in SAP whether it saved`);
       if (commits++) throw new RepairRefused("a repair holds at most one action that may write");
     }
     const before = screen;

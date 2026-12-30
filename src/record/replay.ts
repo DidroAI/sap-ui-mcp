@@ -59,6 +59,12 @@ export interface ReplayOptions {
   /** A repair for step `from` (see repair.ts). */
   repair?: Repair;
   /**
+   * With `from`: the steps an earlier run sent that may have written (its `mayHaveWritten`). None is sent again: the run
+   * stops before it starts when it would, and a repair "before" or "instead" of one is refused. `verify`, a repair
+   * "after" and a capture go on from such a step.
+   */
+  sent?: number[];
+  /**
    * With `from`: that step was done by hand (the person saved after a PREPARED run). Its action is not sent; the
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
    */
@@ -594,6 +600,9 @@ const damagedText = (r: StepResult) =>
     ? "The step may have written to SAP: check there whether it saved before running anything again"
     : "Look at the screen (sap_look), then run the replay again from this step");
 
+/** What the drivers say of a control that is not on the screen (webgui/controls.ts noControlAct): nothing was sent. */
+const NO_CONTROL = /^no control\b/i;
+
 /** At most this many unrecorded windows are answered after one step (VA02 shows two Information popups in a row). */
 const MAX_DETOURS = 5;
 
@@ -638,6 +647,13 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   if (options.verify && options.from === undefined) return finish('"verify" needs "from", the step the person did by hand (the PREPARED step)');
   if (options.verify && options.repair) return finish('"verify" and "repair" do not go together: verify judges the step the person did, a repair changes it');
   if (!Number.isInteger(from) || from < 1 || from > test.steps.length) return finish(`"from" is a step of the test, 1 to ${test.steps.length} (got ${from})`);
+  // A write is not sent twice. Step `from` itself is not sent by a verify; a repair of it is judged by its rules (repair.ts).
+  const sent = new Set(resumed ? options.sent : []);
+  const twice = [...sent].filter((n) => n > from || (n === from && !options.verify && !options.repair)).sort((x, y) => x - y);
+  if (twice.length)
+    return finish(
+      `step ${twice.join(", ")} was sent by the run before and may have written: this would send it again, so nothing was sent. Check in SAP whether it saved. If it did, go on after it: "from":${twice.at(-1)} with "verify", on the screen it led to. If it did not, do that step by hand first (sap_act), then the same. A run from the start, without "from", sends every step again`,
+    );
   if (resumed) result.from = from;
   // SAP GUI (scripting) and Web GUI name a screen's controls alike: a recording of one replays on the other
   // (an imported SAP GUI script in Web GUI). Fiori, and SAP GUI read through DIAG, have ids of their own.
@@ -824,7 +840,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     // The step the person did by hand (verify): not sent again, judged where it led.
     const byHand = options.verify === true && i === from - 1;
     const onWrite = () => void (r.mayHaveWritten = true);
-    if (byHand) onWrite();
+    // Sent by the run before, too: what this run finds does not make it unsent.
+    if (byHand || (i === from - 1 && sent.has(from))) onWrite();
     const fresh = opensFresh && i === 0;
     let phase: Phase = "act";
     let added: Step[] = [];
@@ -836,7 +853,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       let runs = !byHand;
       if (repair) {
         r.repair = { why: repair.why, outcome: "refused", did: [], ...(repair.place ? { place: repair.place } : {}) };
-        const no = repairRefusal(step, repair, test);
+        const no = repairRefusal(step, repair, test, sent.has(from));
         if (no) throw new RepairRefused(no);
         // A screen whose ways on decide what is saved is the person's to answer, as in a replay without a repair.
         const open = detour(screen);
@@ -938,7 +955,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (runs) {
           const a0 = Date.now();
           const prior = screen.status;
+          const wrote = r.mayHaveWritten;
           await guarded(driver, policy, seen, action, undefined, step, onWrite, fresh).catch((e) => {
+            // Its control is not on the screen: nothing was sent, so the step is still to do.
+            if (!wrote && e instanceof ActionError && NO_CONTROL.test(e.message)) delete r.mayHaveWritten;
             // Not opened (unsaved input, a refusal): the page is still the user's, and is not left either.
             if (fresh) stays = true;
             throw e;

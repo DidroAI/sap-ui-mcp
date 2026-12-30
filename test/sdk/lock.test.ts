@@ -2,7 +2,7 @@
 import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, parseTest, type SapTest } from "../../src/record/format.js";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, type ReplayDrift, runVerified, type Sap } from "../../src/sdk/index.js";
 import { configFor } from "../../src/runner/config.js";
 import { runTests } from "../../src/runner/run.js";
@@ -290,6 +290,37 @@ describe("runVerified of a recording: the cache, and the fallback at drift", () 
     const r2 = await runVerified(sap2, file, { fallback: () => { throw new Error("must not be called"); } });
     bunExpect(r2.passed).toBe(true);
     bunExpect(r2.fallbacks).toBe(0);
+  });
+
+  test("a save that ran and drifted: the fallback is told it may have written, and no repair of it saves again", async () => {
+    const fake = new FakeSap();
+    const at = { format: FORMAT, name: "create", recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui" }, start: {}, variables: {} } as const;
+    const t: SapTest = {
+      ...at,
+      steps: [
+        { action: { do: "okcode", value: "/nZA01" } },
+        { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" } },
+        { action: { do: "key", key: 0 } },
+        { action: { do: "key", key: 11 }, risk: "commit", expect: [{ check: "status", op: "equals", value: "Order 4999 has been saved" }] },
+      ],
+    };
+    const orders = fake.orders.size;
+    const sap = await connect({ surfaces: [fake], write: "on" });
+    const seen: ReplayDrift[] = [];
+    const r = await runVerified(sap, t, {
+      fallback: (d) => {
+        seen.push(d);
+        return { why: "save it", actions: [{ do: "key", key: 11 }], place: d.attempt ? "before" : "instead" };
+      },
+    });
+    bunExpect(r.passed).toBe(false);
+    bunExpect(seen.map((d) => [d.step, d.phase, d.mayHaveWritten, d.attempt])).toEqual([
+      [4, "check", true, 0],
+      [4, bunExpect.any(String), true, 1],
+    ]);
+    bunExpect(seen[1]?.failures[0]).toContain("this step was sent and may have written to SAP");
+    bunExpect(fake.orders.size).toBe(orders + 1);
+    await sap.close();
   });
 
   test("no fallback, or a fallback that gives up: the run fails at the drifting step", async () => {

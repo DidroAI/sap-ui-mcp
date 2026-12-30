@@ -46,6 +46,11 @@ export interface ReplayDrift {
   recorded: Step;
   /** act: its control is not there; landing: it led elsewhere; check: a check failed. */
   phase: Phase;
+  /**
+   * The step was sent and may have written. A repair "before" or "instead" is refused, as it would send the write
+   * again: only "after" (what SAP still asks for) or a capture. Return undefined when it is not clear whether SAP saved.
+   */
+  mayHaveWritten?: true;
   failures: string[];
   /** The screen now, compact, as an agent reads it. */
   screen: string;
@@ -254,6 +259,7 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
       step: bad.n,
       recorded: test.steps[bad.n - 1] as Step,
       phase: bad.phase ?? "landing",
+      ...(bad.mayHaveWritten ? { mayHaveWritten: true as const } : {}),
       failures: bad.failures,
       screen: r.screen ?? "",
       remaining: test.steps.slice(bad.n),
@@ -261,7 +267,7 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
       variables: r.variables,
     });
     if (!repair) break;
-    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair });
+    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair, ...(bad.mayHaveWritten ? { sent: [bad.n] } : {}) });
     out.runs.push(r);
     if (r.proposal) {
       out.changes.push(...r.proposal.changes);

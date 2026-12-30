@@ -8,7 +8,7 @@ import { parseTest, type SapTest, serializeTest } from "../../src/record/format.
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { confirms, writeInFlight } from "../../src/record/repair.js";
-import { replay, resultText, type StepResult } from "../../src/record/replay.js";
+import { replay, type ReplayOptions, resultText, type StepResult } from "../../src/record/replay.js";
 import { nextText } from "../../src/record/tools.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { createServer } from "../../src/server.js";
@@ -349,6 +349,50 @@ describe("what a repair may not do", () => {
     expect(c.sap.next).toBe(5002);
   });
 
+  test("a step that was sent and may have written: nothing sends it again, a repair after it neither; a save SAP refused with an error may be sent once more", async () => {
+    const c = await recordCreate();
+    const save = { why: "x", actions: [{ do: "key", key: 11 }] };
+    // The save ran and its check failed (another order number).
+    const first = await replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false });
+    expect(first.steps[4]).toMatchObject({ outcome: "fail", phase: "check", mayHaveWritten: true });
+    const orders = c.sap.orders.size;
+    c.sap.acts = [];
+    const next = (o: ReplayOptions) => replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false, sent: [5], ...o });
+    for (const place of ["before", "instead"] as const) {
+      const r = await next({ from: 5, repair: { ...save, place } });
+      expect(r.steps[0]?.failures[0]).toContain(`the repair was refused: this step was sent and may have written to SAP, and "${place}" would send it again`);
+      // Still so for the try after it.
+      expect(r.steps[0]?.mayHaveWritten).toBe(true);
+    }
+    expect((await next({ from: 5, repair: { ...save, place: "after" } })).steps[0]?.failures[0]).toContain("the recorded write already ran");
+    // A plain resume, at it or before it, and a verify of a step before it.
+    for (const o of [{ from: 5 }, { from: 4 }, { from: 4, verify: true }]) expect((await next(o)).aborted).toStartWith("step 5 was sent by the run before and may have written");
+    expect(c.sap.acts).toEqual([]);
+    expect(c.sap.orders.size).toBe(orders);
+    // SAP answered the save with an error: it did not save, and the repair's save is the step's.
+    for (const step of c.test.steps.slice(0, 4)) await c.sap.driver().act(normalizeAction(step.action as Record<string, unknown>));
+    c.sap.status = "E: Enter a quantity";
+    const again = await next({ from: 5, repair: { ...save, place: "after" } });
+    expect(again.steps[0]?.repair?.did).toEqual(['{"do":"key","key":11}']);
+    expect(c.sap.orders.size).toBe(orders + 1);
+  });
+
+  test("a write whose button is not on the screen was not sent: it does not count as written, and a repair stands in for it", async () => {
+    const c = await recordCreate();
+    // Web GUI rates a press it cannot find as a write, and says so when it is sent.
+    const moved = structuredClone(c.test);
+    moved.steps[4] = { action: { do: "press", id: "wnd[0]/usr/btnPOST" }, risk: "commit" };
+    const d = c.sap.driver();
+    const assess = d.assess;
+    d.assess = async (a, o) => (a.do === "press" ? { risk: "commit", reason: "not on the screen" } : assess(a, o));
+    const orders = c.sap.orders.size;
+    const r = await replay(d, c.policy, moved, { leaveOnFailure: false });
+    expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "act" });
+    expect(r.steps[4]?.mayHaveWritten).toBeUndefined();
+    await replay(d, c.policy, moved, { from: 5, leaveOnFailure: false, repair: { why: "the button moved", place: "instead", actions: [{ do: "key", key: 11 }] } });
+    expect(c.sap.orders.size).toBe(orders + 1);
+  });
+
   test("a popup SAP raises at a write: its confirming button is the write, its Cancel is not", async () => {
     const screen = parseScreen(
       ['TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 200', 'WINDOW wnd[0]  "Create Order: Overview"', 'WINDOW wnd[1]  "Save incomplete document"', "wnd[1]/usr/btnSPOP-OPTION1  button  Save", "wnd[1]/usr/btnSPOP-OPTION2  button  Edit", "wnd[1]/tbar[0]/btn[12]  button  Cancel (Escape)"].join("\n"),
@@ -488,9 +532,26 @@ describe("sap_replay with from, repair and format json", () => {
     expect(c.sap.orders.size).toBe(orders + 1);
   });
 
+  test("a resume in the same server does not send a save again, whatever the call asks; a run from the start is a new run", async () => {
+    const c = await recordCreate();
+    const orders = c.sap.orders.size;
+    await c.call("sap_replay", { name: "create" });
+    expect(c.sap.orders.size).toBe(orders + 1);
+    const repair = (place: string) => ({ why: "save again", place, actions: [{ do: "key", key: 11 }] });
+    // The refusals in between do not make the server forget it.
+    for (const more of [{ from: 5 }, { from: 5, repair: repair("instead") }, { from: 5, repair: repair("before") }, { from: 5, repair: repair("after") }, { from: 3 }, { from: 5 }]) {
+      const r = await c.call("sap_replay", { name: "create", ...more });
+      expect(r.error).toBe(true);
+      expect(r.text).toMatch(/was sent (by the run before )?and may have written|the recorded write already ran/);
+    }
+    expect(c.sap.orders.size).toBe(orders + 1);
+    await c.call("sap_replay", { name: "create" });
+    expect(c.sap.orders.size).toBe(orders + 2);
+  });
+
   test("a step that may have written and did not land: verify, never \"from\":N alone", () => {
     const failed = (more: Partial<StepResult>): StepResult => ({ n: 5, outcome: "fail", ms: 0, failures: ["x"], warnings: [], passed: [], mayHaveWritten: true, ...more });
-    expect(nextText(failed({ phase: "landing" }))).toBe('Step 5 may have written: check in SAP whether it saved. If it did, put the session on the screen step 5 led to and call sap_replay {"from":5,"verify":true}; never "from":5 alone.');
+    expect(nextText(failed({ phase: "landing" }))).toBe('Step 5 may have written: check in SAP whether it saved. If it did, put the session on the screen step 5 led to and call sap_replay {"from":5,"verify":true}; never "from":5 alone. If it did not, do that step by hand first (sap_act), then the same.');
     // A refusal in the same step after its own write (a detour refused after the save): the write comes first.
     expect(nextText(failed({ phase: "refused" }))).toStartWith("Step 5 may have written: check in SAP whether it saved.");
     // Its check failed, and the step is no recorded write (a detour wrote): no capture repair, which only a write takes.
