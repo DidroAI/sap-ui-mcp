@@ -588,6 +588,50 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await refusal(actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "Net", value: "5" }))).toContain('"Net" fits several columns');
   });
 
+  test("a grid column while others are scrolled out of view: a part of a title is refused, for grid and set; a number is no part of a title, and its column is said", async () => {
+    await open();
+    /** The grid with these columns; those without a title have no header drawn. Each cell takes input. */
+    const grid = (cols: [string, string?][]) =>
+      P().evaluate((c) => {
+        const g = document.getElementById("grid#9") as HTMLElement;
+        const G = "wnd[0]/usr/cntlRESULT/shell";
+        g.setAttribute("lsdata", `{29:{ColumnIDs:[${c.map((x) => `'${x[0]}'`).join(",")}],ModalNo:0,SID:'${G}',Type:'GuiGridView'}}`);
+        g.removeAttribute("data-ls");
+        const th = c.map((x, i) => (x[1] ? `<th lsmatrixrowindex="0" lsmatrixcolindex="${i + 1}" onclick="window.header='${x[0]}'" lsdata="{17:{ModalNo:0,SID:'${G}/col${x[0]}',Type:'GuiTableColumn'}}">${x[1]}</th>` : "")).join("");
+        const td = c.map((x, i) => `<td lsmatrixrowindex="1" lsmatrixcolindex="${i + 1}" ondblclick="window.opened='${x[0]}'"><input id="in${x[0]}" value="v${i}" style="width:40px"></td>`).join("");
+        g.innerHTML = `<thead><tr>${th}</tr></thead><tbody><tr>${td}</tr></tbody>`;
+        (window as unknown as { opened?: string | undefined }).opened = undefined;
+      }, cols as [string, string][]);
+    const G = "wnd[0]/usr/cntlRESULT/shell";
+    const double = (col: string) => actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col, how: "double" }).then((said) => said.split("\n")[0]);
+    const values = () => P().evaluate(() => Array.from(document.querySelectorAll("[id='grid#9'] input")).map((e) => (e as HTMLInputElement).value));
+
+    // ZP's whole title is "Price", which the page does not say.
+    await grid([["ZQ", "Quantity"], ["ZN", "Net price"], ["ZP"]]);
+    const why = `"Price" is only a part of a column title in ${G} (ZN=Net price), and the titles of columns out of view are not known (ZP). Give "col" as the id of the one meant`;
+    expect(await refusal(double("Price"))).toContain(why);
+    expect(await inPage<string | undefined>("window.opened")).toBeUndefined();
+    expect(await refusal(actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "Price", value: "5" }))).toContain(why);
+    expect(await values()).toEqual(["v0", "v1", "v2"]);
+    expect(await double("Net price")).toBe("grid double row 0 column Net price");
+    expect(await inPage<string>("window.opened")).toBe("ZN");
+    expect(await actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "ZP", value: "5" })).toContain("set row 0 column ZP");
+    expect(await values()).toEqual(["v0", "v1", "5"]);
+
+    await grid([["ZS", "Street 5"], ["ZN", "Net price"]]);
+    expect(await refusal(double("5"))).toBe(`no column 5 in ${G}: its columns are ZS=Street 5, ZN=Net price`);
+    expect(await inPage<string | undefined>("window.opened")).toBeUndefined();
+
+    // Titles that are numbers: the title while it is drawn, else the place, which the answer names.
+    await grid([["ZM", "Material"], ["D1", "1"], ["D2", "2"]]);
+    await double("1");
+    expect(await inPage<string>("window.opened")).toBe("D1");
+    await grid([["ZM", "Material"], ["D0"], ["D1"]]);
+    expect(await double("1")).toBe("grid double row 0 column 1 (D0)");
+    expect(await actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "1", value: "7" })).toContain("set row 0 column 1 (D0) of");
+    expect(await actRaw(S(), { do: "grid", id: "cntlRESULT/shell", col: "0", how: "select" })).toStartWith("grid selected column 0 (ZM)");
+  });
+
   test("a tree node is clicked on its text, not on the empty element before it, and the view marks it", async () => {
     await open();
     // Every click that reaches the tree, and whether the browser made it (a click of the mouse) or a script did.

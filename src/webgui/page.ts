@@ -1944,7 +1944,8 @@ export function markControl(ident: string): MarkedControl | string {
  * A row of a smart table (grid, tree, value-help list) and one of its cells,
  * marked for Playwright; with a column and no row or node, the column's
  * header. A node is named by its key, or by its line (trees.ts nodeByText
- * finds a text's). A column the table does not have, or a name several columns fit, is said, not guessed.
+ * finds a text's). A column the table does not have, or a name several columns fit, is said, not guessed. A column
+ * taken by its number has its id noted on the cell marked (markedColumn).
  */
 export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; line?: number | undefined; col?: string | number | undefined; dbl?: boolean | undefined }, match = matchNamed): string {
   // Web GUI of S/4HANA 2025 breaks String.prototype.matchAll (as Web GUI breaks trim): loop with exec.
@@ -1957,8 +1958,10 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     for (let m = g.exec(text); m; m = g.exec(text)) out.push(m);
     return out;
   };
-  for (const e of Array.from(document.querySelectorAll("[data-sap-act]")))
+  for (const e of Array.from(document.querySelectorAll("[data-sap-act],[data-sap-col]"))) {
     e.removeAttribute("data-sap-act");
+    e.removeAttribute("data-sap-col");
+  }
   const sidOf = (el: Element) => {
     const ls = el.getAttribute("data-ls") ?? "";
     return (
@@ -2018,7 +2021,8 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     rowIdx = own ? Number(own.getAttribute("lsmatrixrowindex")) : Number(tr.getAttribute("iidx")) + 1;
   } else rowIdx = Number(a.row ?? 0) + 1;
   // The column `col` names: by its id (VBELN), its title, its number counted from 0, or a part of its title that no
-  // other column has.
+  // other column has. A number is never a part of a title ("5" is not "Street 5"), and a part is no name while a
+  // column scrolled out of view, whose title is not known, may have it as its whole title.
   const colIds = (/ColumnI[dD]s:\[([^\]]*)\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "")
     .split(",")
     .filter(Boolean)
@@ -2046,13 +2050,24 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     if (drawn) drawn.key = id;
     else columns.push({ key: id, texts: [], ci: i + 1 });
   });
-  const column = (col: string): { th: Element | undefined; ci: number; several?: string } => {
+  const column = (col: string): { th: Element | undefined; ci: number; numbered?: boolean; why?: string } => {
     let m = match(columns, col, "text");
-    const n = /^\d+$/.test(col) && (!colIds.length || Number(col) < colIds.length) ? Number(col) + 1 : NaN;
-    if (!m.hits.length && !Number.isNaN(n)) return { th: thAt(n), ci: n };
-    if (!m.hits.length) m = match(columns, col);
+    if (!m.hits.length && /^\s*\d+\s*$/.test(col)) {
+      const n = !colIds.length || Number(col) < colIds.length ? Number(col) + 1 : NaN;
+      return { th: thAt(n), ci: n, numbered: true };
+    }
+    if (!m.hits.length) {
+      m = match(columns, col);
+      const unknown = columns.filter((c) => !c.texts.length).map((c) => c.key);
+      if (m.hits.length && unknown.length) {
+        const fits = m.hits.slice(0, 8).map((i) => `${columns[i]?.key}=${(columns[i]?.texts[0] ?? "").replace(/\s+/g, " ")}`);
+        const more = (all: number) => (all > 8 ? ", ..." : "");
+        const why = `"${col}" is only a part of a column title in ${sidOf(root)} (${fits.join(", ")}${more(m.hits.length)}), and the titles of columns out of view are not known (${unknown.slice(0, 8).join(", ")}${more(unknown.length)}). Give "col" as the id of the one meant; {"do":"scroll","id":"${sidOf(root)}","to":"right"} shows more titles`;
+        return { th: undefined, ci: NaN, why };
+      }
+    }
     const ci = m.hits.length === 1 ? (columns[m.hits[0] as number]?.ci ?? NaN) : NaN;
-    return { th: thAt(ci), ci, ...(m.several ? { several: m.several } : {}) };
+    return { th: thAt(ci), ci, ...(m.several ? { why: `"${col}" fits several columns of ${sidOf(root)}: ${m.several}. Give "col" as the id of the one meant` } : {}) };
   };
   // Each column with its title, as the view's line writes it (P2P-01: "col":"WERKS" was answered with bare ids, and the
   // next call was a look for "Plant"). A column scrolled out of view has no header drawn: its id alone.
@@ -2076,13 +2091,15 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     }
   }
   const named = a.col !== undefined && a.col !== "" ? column(String(a.col)) : undefined;
-  if (named?.several) return `"${a.col}" fits several columns of ${sidOf(root)}: ${named.several}. Give "col" as the id of the one meant`;
+  if (named?.why) return named.why;
   if (named && Number.isNaN(named.ci)) return noColumn(String(a.col));
+  const numbered = (named?.numbered && colIds[named.ci - 1]) || "";
   // A column without a row or a node: the column itself, by its header.
   if (named && a.row === undefined && a.node === undefined) {
     const r = named.th?.getBoundingClientRect();
     if (!named.th || !r || r.width <= 0 || r.height <= 0) return `the header of column ${a.col} is not on screen`;
     named.th.setAttribute("data-sap-act", "cell");
+    if (numbered) named.th.setAttribute("data-sap-col", numbered);
     return "ok";
   }
   // Only rows that are drawn: Web GUI keeps rows it scrolled away from in the page, without a size.
@@ -2123,6 +2140,7 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
         (td as HTMLElement).innerText.replace(/\s/g, ""),
     ) ?? inRow[0];
   cell!.setAttribute("data-sap-act", "cell");
+  if (numbered) cell!.setAttribute("data-sap-col", numbered);
   // Hierarchy cell: the expander icon and the node text.
   const hic = inRow.find((td) => td.getAttribute("subct") === "HIC");
   // The icon itself where the page marks it (its class, its aria state), else what runs the expand or collapse
@@ -2147,6 +2165,11 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
 }
 
 carriesMatcher(markRow);
+
+/** The id of the column markRow just took by its number, for the answer; "" when it was named otherwise. */
+export function markedColumn(): string {
+  return document.querySelector("[data-sap-act='cell'][data-sap-col]")?.getAttribute("data-sap-col") ?? "";
+}
 
 /** A node of a tree as the page holds it (treeRows). */
 export interface TreeRow {

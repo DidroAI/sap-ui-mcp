@@ -42,7 +42,7 @@ import { nodeByText, showChildren, treeNode, walkPath } from "./trees.js";
 import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
-import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
+import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markedColumn, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, closestTo, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { endedText, frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, SessionEnded, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
@@ -989,6 +989,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         if (before?.state === "?" && !(await session.answer(f.locator("[data-sap-act='expander']").count())))
           throw new ActionError(`node ${node}: this page shows neither its expand state nor an expander to click. Double-click it ({"do":"tree","id":"${id}","node":"${node}","how":"double"}), or select it and use the screen's Expand button.`);
       }
+      const byNumber = r === "ok" ? await numberedColumn(session, a.col) : "";
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
       const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node), line).catch(() => undefined) : undefined;
       // The screen as it is now, read anew, but for which node is selected (the double-click selects it).
@@ -1013,9 +1014,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         else if (how === "context") await cell.click({ button: "right", timeout: 5000 });
         else await cell.click({ timeout: 5000 }).catch(unlessSent(session, sent0, () => cell.dispatchEvent("click")));
       }, 1200);
-      if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
+      if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}${byNumber}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
       // A column and no row: the column's header was clicked (it selects the column, for the toolbar's sort or total).
-      if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
+      if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}${byNumber}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;
       // A folder that a double-click left as it was, on the same screen (the IMG opens folders only from their
       // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI. The page is let settle
@@ -1054,7 +1055,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       // An expand whose new nodes run past the bottom of the tree: scrolled so that the answer shows them.
       if (a.do === "tree" && how === "expand" && a.node !== undefined) scrolled += await showChildren(session, id, String(a.node)).catch(() => "");
-      return `${a.do} ${how === "cell" ? "cursor on" : how} ${a.node ?? `row ${a.row}`}${a.col !== undefined && a.col !== "" && a.node === undefined ? ` column ${a.col}` : ""}${scrolled}`;
+      return `${a.do} ${how === "cell" ? "cursor on" : how} ${a.node ?? `row ${a.row}`}${a.col !== undefined && a.col !== "" && a.node === undefined ? ` column ${a.col}${byNumber}` : ""}${scrolled}`;
     }
     case "select": {
       if (isMenuPath(id)) {
@@ -1576,6 +1577,13 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
   return `${done} (row ${row} of the list)${scrolled}`;
 }
 
+/** " (<id>)" for a column just marked by its number, so that the answer says which one it was; "" for any other name. */
+async function numberedColumn(session: WebGuiSession, col: Action["col"]): Promise<string> {
+  if (!/^\s*\d+\s*$/.test(String(col ?? ""))) return "";
+  const id = await evalLs(session, markedColumn, undefined).catch(() => "");
+  return id && id !== String(col) ? ` (${id})` : "";
+}
+
 /**
  * Types a value into a cell of a grid: the cell is found as the "grid"
  * action finds it (scrolled to when it is not drawn) and must hold an input
@@ -1596,7 +1604,7 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   if (r !== "ok") throw new ActionError(r);
   const cell = f.locator("[data-sap-act='cell']").first();
   const input = cell.locator("input:not([type=hidden]),textarea").first();
-  const where = `row ${row} column ${a.col} of ${id}`;
+  const where = `row ${row} column ${a.col}${await numberedColumn(session, a.col)} of ${id}`;
   const probe = () =>
     session
       .answer(
