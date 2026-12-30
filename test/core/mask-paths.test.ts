@@ -11,7 +11,6 @@ import { compact } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { MASKED, Masker, masker, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
 import type { Action, Assessment, Driver, ObservedStep, SurfaceName } from "../../src/core/types.js";
-import { ui5Look } from "../../src/fiori/ui5.js";
 import { Ledger } from "../../src/act/ledger.js";
 import { captureValue } from "../../src/record/checks.js";
 import { checksCommand } from "../../src/cli/record.js";
@@ -29,6 +28,7 @@ import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const tmp = tempDirs();
 afterEach(() => resetMasker());

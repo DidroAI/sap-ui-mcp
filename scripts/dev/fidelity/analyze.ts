@@ -24,7 +24,6 @@ import {
 } from "../../../src/core/words.js";
 import { vkeyNumber } from "../../../src/sapgui/keys.js";
 import { assessAction, type AssessContext } from "../../../src/webgui/assess.js";
-import type { MenuEntry } from "../../../src/webgui/page.js";
 import { canCountTokens, countTokens, tokenModel } from "../tokens.js";
 import type {
   Anomaly,
@@ -38,6 +37,7 @@ import type {
   ScreenDomain,
   ScreenRecord,
 } from "./types.js";
+import type { MenuEntry } from "../../../src/webgui/page/menus.js";
 
 const ALL_METHODS: readonly AuditMethod[] = ["webgui", "fiori", "sapgui", "diag"];
 const CLASSIC_METHODS: readonly AuditMethod[] = ["webgui", "sapgui", "diag"];

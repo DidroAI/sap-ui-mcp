@@ -8,8 +8,9 @@ import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { closestText, lastSegment } from "../core/ids.js";
 import { ActionError } from "../core/types.js";
 import { vkey } from "./keys.js";
-import { focusListOwner, listOverMarked, type MarkedControl, markControl, menuRowOpen, normalizeLsdata, openOverlay } from "./page.js";
 import { unlessFrozen, type WebGuiSession } from "./session.js";
+import { focusListOwner, listOverMarked, menuRowOpen, openOverlay } from "./page/menus.js";
+import { type MarkedControl, markControl, normalizeLsdata } from "./page/control.js";
 
 /**
  * How long to wait for the request of a step that always sends one (a

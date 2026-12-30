@@ -18,8 +18,9 @@ import { LOGON_REFUSAL } from "../../src/core/words.js";
 import { Ledger } from "../../src/act/ledger.js";
 import { WHOLE_SCREEN } from "../../src/core/views.js";
 import { recordToolsOn } from "../../src/mcp/record-tools.js";
-import { agentName, createServer, labelOn, recordToolsOff, statusTop, UNCHANGED, withStatus } from "../../src/mcp/server.js";
+import { agentName, createServer, labelOn, statusTop, UNCHANGED, withStatus } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { recordToolsOff } from "../../src/mcp/schema.js";
 
 /** Save (key 11) commits; everything else navigates. */
 const assess = (a: Action): Assessment => (a.do === "key" && a.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: a.do });

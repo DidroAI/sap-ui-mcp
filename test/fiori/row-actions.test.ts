@@ -6,11 +6,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { ui5RowOf, ui5RowOf as ui5RowOfReal } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { ui5Control, ui5InTopPopup, ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, marked, namedModelTreeTable, removePage } from "../helpers/fiori-fixtures.js";
 import { Box, scriptedDriver as driver, launchpadWorld as world } from "../helpers/fiori-tabs.js";
+import { ui5RowOf as ui5RowOfReal, ui5RowOf } from "../../src/fiori/page/rows.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5InTopPopup } from "../../src/fiori/page/popups.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 afterEach(() => removePage());
 

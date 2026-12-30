@@ -22,8 +22,9 @@ import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { webguiSessionOf } from "../../src/webgui/index.js";
 import { controlOfMac, macKey } from "../../src/webgui/keys.js";
 import { shortcutText } from "../../src/webgui/labels.js";
-import { extractFacts, type MenuEntry } from "../../src/webgui/page.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { extractFacts } from "../../src/webgui/page/control.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const key = (k: string | number): Action => normalizeAction({ do: "key", key: k });

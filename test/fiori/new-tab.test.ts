@@ -7,10 +7,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { newTabsNote, tabsOpenedBy } from "../../src/fiori/driver.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { newTabsNote, tabsOpenedBy } from "../../src/fiori/tabs.js";
 
 describe("the answer of an action that opened a tab", () => {
   test("names the new tab and its address without the query; an action that opened none says nothing of it", async () => {

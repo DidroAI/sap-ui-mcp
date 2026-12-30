@@ -8,10 +8,10 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { diffViews } from "../../src/core/diff.js";
-import { ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 afterEach(removePage);
 

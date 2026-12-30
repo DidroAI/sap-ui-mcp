@@ -42,10 +42,15 @@ import { nodeByText, showChildren, treeNode, walkPath } from "./trees.js";
 import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
-import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markedColumn, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, closestTo, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { endedText, frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, SessionEnded, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
+import { clickClientButton, markWindowClose, topWindowOpen } from "./page/popups.js";
+import { extractFacts, type MarkedControl, markControl, markSelector } from "./page/control.js";
+import { extractMenus, menuRowOpen, openOverlay, submenuOpen } from "./page/menus.js";
+import { focusedTreeNode, type TreeRow } from "./page/tree.js";
+import { markedColumn, markRow, scrollControl } from "./page/grid.js";
+import { searchHelps } from "./page/entries.js";
 
 export { nothingSent, vkey } from "./keys.js";
 export { look } from "./screen.js";
@@ -1619,7 +1624,7 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   // A cell SAP marks for input ({2:'EDIT'...}) that draws no input yet: S/4 Web GUI opens a cell's editor on a click
   // only (ME51N items, bench 2026-12-09: 37 sets refused "shows a value only", each a turn; a click on the cell first
   // took every one). Clicked once, as a person would, then typed into.
-  // A checkbox or radio cell is never clicked here: a click would toggle it (page.ts open() has the same rule).
+  // A checkbox or radio cell is never clicked here: a click would toggle it (page/look.ts open() has the same rule).
   const opens = (td: Element) =>
     /^\{2:'EDIT'/.test(td.getAttribute("data-ls") ?? "") &&
     !td.querySelector("[ct^='C_'],[ct^='R_'],[class*='lsCheckBox'],[class*='lsRadioButton'],input[type=checkbox],input[type=radio]");

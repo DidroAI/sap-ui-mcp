@@ -19,9 +19,9 @@ import type { Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js
 import { HostError } from "../../src/sapgui/host.js";
 import { doctor, SCRIPTING_OFF, sapguiSurface } from "../../src/sapgui/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import { FIORI_LOGGED_OFF } from "../../src/fiori/driver.js";
 import { endedView } from "../../src/webgui/index.js";
 import { fakeHost, sessions as guiSessions } from "../sapgui/fixtures.js";
+import { FIORI_LOGGED_OFF } from "../../src/fiori/session.js";
 
 const VA03 = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102  SYSTEM ABA (800)\nWINDOW wnd[0]  "Display Sales Order: Initial Screen"\nwnd[0]/usr/ctxtVBAK-VBELN  field  Order = ""  (edit)';
 const LOGON = 'TRANSACTION   PROGRAM SAPMSYST  SCREEN \nWINDOW wnd[0]  "Logon"\nNOTE this is the SAP logon screen. This server never logs on; log on yourself, then ask again.';

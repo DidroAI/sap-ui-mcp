@@ -6,11 +6,14 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { ui5Control, ui5Idle, ui5Logon, ui5Look } from "../../src/fiori/ui5.js";
 import { extractWdaFacts, type WdaFacts } from "../../src/webdynpro/facts.js";
 import type { WdaPage } from "../../src/webdynpro/page.js";
 import { decide, policyFromEnv, sessionRefusal } from "../../src/core/guard.js";
 import { FakeControl, FakeEl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { ui5Logon } from "../../src/fiori/page/shell.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 afterAll(removePage);
 

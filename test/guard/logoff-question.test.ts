@@ -12,11 +12,11 @@ import type { Action, Assessment } from "../../src/core/types.js";
 import { asksLogoff } from "../../src/core/words.js";
 import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assessWda } from "../../src/webdynpro/assess.js";
 import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
 import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
 
 const on = policyFromEnv({ SAP_WRITE: "on" });
 const allowed = policyFromEnv({ SAP_WRITE: "on", SAP_ALLOW_LOGOFF: "on" });

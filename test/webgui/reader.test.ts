@@ -12,10 +12,12 @@ import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiFocusInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { extractFacts, extractLook, extractMenus, focusedControl, markControl, normalizeLsdata } from "../../src/webgui/page.js";
 import { vkeyNumber } from "../../src/webgui/keys.js";
 import { vkey } from "../../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
+import { extractFacts, focusedControl, markControl, normalizeLsdata } from "../../src/webgui/page/control.js";
+import { extractLook } from "../../src/webgui/page/look.js";
+import { extractMenus } from "../../src/webgui/page/menus.js";
 
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
 

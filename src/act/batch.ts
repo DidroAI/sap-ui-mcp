@@ -456,7 +456,7 @@ const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/
  * compact view writes it ("#tail") or the full one ("id=<full id>"), sent
  * with or without "#", as that tail or as a longer one (the driver finds a
  * control by a tail of its id cut at "--" or "::", or at "-", ":" or "." when
- * 4 characters or more: src/fiori/ui5.ts idsOf). Live 2026-11-23: a
+ * 4 characters or more: src/fiori/page/look.ts idsOf). Live 2026-11-23: a
  * batch stopped after a tile press opened the app, though the next id
  * ("SalesOrder-inner", sent without "#") was on it.
  */
@@ -465,7 +465,7 @@ export function idOn(view: string, id: string): boolean {
   if (!want) return false;
   const fiori = view.startsWith("FIORI");
   const bare = want.replace(/^#/, "").replace(/^id=/, "");
-  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/fiori/ui5.ts idsOf). */
+  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/fiori/page/look.ts idsOf). */
   const tailOf = (x: string, y: string) => x.length > y.length && x.endsWith(y) && (/(--|::)$/.test(x.slice(0, x.length - y.length)) || (y.replace(/^:+/, "").length >= 4 && /[-:.]/.test(x.charAt(x.length - y.length - 1))));
   for (const l of view.split("\n")) {
     const got = lineId(l);

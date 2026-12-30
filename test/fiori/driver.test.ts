@@ -9,8 +9,7 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError, type SessionInfo } from "../../src/core/types.js";
-import { FioriDriver, fioriGridOp, fioriIntentOfOkcode, focusIn, HOME_INTENT, ui5RowOf } from "../../src/fiori/driver.js";
-import { ui5Control, ui5Logon } from "../../src/fiori/ui5.js";
+import { FioriDriver, fioriGridOp } from "../../src/fiori/driver.js";
 import { maskCandidates } from "../../src/browser/mask.js";
 import { createServer } from "../../src/mcp/server.js";
 import { onFakeClock } from "../helpers/advancing-fake-clock.js";
@@ -18,6 +17,11 @@ import { FakeControl, FakeEl, installPage, removePage } from "../helpers/fiori-f
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { fioriIntentOfOkcode, HOME_INTENT } from "../../src/fiori/open.js";
+import { focusIn } from "../../src/fiori/frames.js";
+import { ui5RowOf } from "../../src/fiori/page/rows.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Logon } from "../../src/fiori/page/shell.js";
 
 interface Fake {
   /** What `ui5Logon` answers in each frame. */
@@ -370,7 +374,7 @@ describe("fiori: what SAP GUI actions mean in a Fiori tab", () => {
 describe("fiori driver: a Web GUI frame the launchpad keeps hidden", () => {
   const frame = (answer: boolean | "throws") => ({ frameElement: async () => ({ evaluate: async () => (answer === "throws" ? Promise.reject(new Error("detached")) : answer) }) }) as never;
   test("is not a screen: keys and looks do not go there", async () => {
-    const { frameShown } = await import("../../src/fiori/driver.js");
+    const { frameShown } = await import("../../src/fiori/frames.js");
     expect(await frameShown(frame(false))).toBe(false);
     expect(await frameShown(frame(true))).toBe(true);
     // a frame that cannot say is treated as before

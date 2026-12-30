@@ -21,7 +21,7 @@
  * app is that app's `open`, which a replay starts clean with.
  */
 import type { Action, Assessment, ObservedStep, PersonWatcher } from "../core/types.js";
-import type { ControlFacts } from "./ui5.js";
+import type { ControlFacts } from "./page/types.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: page objects
 type C = any;
@@ -46,7 +46,7 @@ export interface PageEvent {
   popup?: string;
   /** The popup's UI5 class. */
   popupType?: string;
-  /** Where it is (as ui5.ts ui5Control reads it for the Fiori rules), and a link's or tile's address. */
+  /** Where it is (as page/control.ts ui5Control reads it for the Fiori rules), and a link's or tile's address. */
   inFooter?: true;
   inFilterBar?: true;
   inValueHelp?: true;

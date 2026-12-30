@@ -21,13 +21,14 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import type { Driver, SessionInfo, Surface } from "../../src/core/types.js";
 import { actionLabel, inputNotPerformed, inputReached } from "../../src/browser/frozen.js";
-import { FioriDriver, sapRequest } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { connect } from "../../src/sdk/index.js";
 import { ledgerWithTestSurfaces } from "../../src/sdk/session.js";
 import { frozenAt } from "../../src/webgui/session.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 import { tempDirs } from "../helpers/tmp.js";
+import { sapRequest } from "../../src/fiori/requests.js";
 
 const tmp = tempDirs();
 const exe = process.env.SAP_TEST_CHROME;

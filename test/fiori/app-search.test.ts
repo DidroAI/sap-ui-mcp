@@ -13,11 +13,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction, writtenTransactionOf } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { appsText, ui5Apps } from "../../src/fiori/driver.js";
 import { AppsListed } from "../../src/core/types.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { removePage } from "../helpers/fiori-fixtures.js";
+import { appsText } from "../../src/fiori/open.js";
+import { ui5Apps } from "../../src/fiori/page/apps.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 afterEach(removePage);

@@ -19,7 +19,7 @@ import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const RUNS: [string, boolean] = ["navigate", true];

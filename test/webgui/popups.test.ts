@@ -10,11 +10,11 @@ import type { BrowserContext, Page } from "playwright-core";
 import { resolveId } from "../../src/core/ids.js";
 import { ActionError } from "../../src/core/types.js";
 import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { markControl, normalizeLsdata } from "../../src/webgui/page.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup } from "../../src/webgui/popups.js";
 import { act } from "../../src/webgui/reader.js";
 import { WebGuiSession } from "../../src/webgui/session.js";
 import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
+import { markControl, normalizeLsdata } from "../../src/webgui/page/control.js";
 
 const VIEW = [
   "TRANSACTION VL01N  PROGRAM SAPMV50A  SCREEN 1000",

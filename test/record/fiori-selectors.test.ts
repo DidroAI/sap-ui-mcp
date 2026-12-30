@@ -2,7 +2,7 @@
  * SAP-51: Fiori controls whose ids UI5 generates (`__input4`, `__clone1198`, `__dialog2-ok`) and numbers anew on each
  * page load. A replayed step acts on the one control of the recorded type and label in the app on screen, else it
  * fails and says why, sending nothing; a row goes by its cells (SAP-47). What broke live on 2026-12-21 (SAP-50) is
- * named B2, B3... in the test names. The views are written as fiori/ui5.ts writes the full view; synthetic, no SAP data.
+ * named B2, B3... in the test names. The views are written as fiori/page/look.ts writes the full view; synthetic, no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -437,7 +437,7 @@ const SPACE = "Launchpad-openFLPPage";
 
 /**
  * A launchpad spaces page: tiles whose ids UI5 numbers on each load (`__tile247`), each a GenericTile line with its
- * header and subheader, as fiori/ui5.ts writes the full view. Pressing one opens its app. Judged by the real rules.
+ * header and subheader, as fiori/page/look.ts writes the full view. Pressing one opens its app. Judged by the real rules.
  */
 class SpaceFiori implements Surface {
   readonly name = "fiori" as const;

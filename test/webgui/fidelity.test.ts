@@ -14,9 +14,10 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { parseScreen } from "../../src/screen/screen.js";
 import { findControl, parseView } from "../../src/webgui/assess.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { extractFacts, extractMenus } from "../../src/webgui/page.js";
 import { view } from "../../src/webgui/reader.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { extractFacts } from "../../src/webgui/page/control.js";
+import { extractMenus } from "../../src/webgui/page/menus.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

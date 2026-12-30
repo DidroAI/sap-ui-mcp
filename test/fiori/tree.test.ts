@@ -8,10 +8,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { FakeControl, installPage, marked, namedModelTreeTable, removePage } from "../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const EN = { language: "en" };
 const off = policyFromEnv({ SAP_WRITE: "off" });

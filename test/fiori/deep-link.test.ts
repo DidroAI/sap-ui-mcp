@@ -14,11 +14,11 @@ import { normalizeAction, openKey } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
 import { ui5DeepLink, ui5FilterList, ui5ObjectShown } from "../../src/fiori/deeplink.js";
-import { ui5Apps } from "../../src/fiori/driver.js";
 import { callOf } from "../../src/screen/code.js";
 import { assessAction, intentOf, opensEditMode } from "../../src/fiori/risk.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import { ui5Apps } from "../../src/fiori/page/apps.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const g = globalThis as Record<string, unknown>;

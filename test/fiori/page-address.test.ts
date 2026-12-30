@@ -15,10 +15,10 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { ActionError, ObjectNotShown } from "../../src/core/types.js";
 import { addressObject, ui5DeepLink, ui5Landed } from "../../src/fiori/deeplink.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { ui5Look } from "../../src/fiori/ui5.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
 const SET = "C_BusinessPartnerCustomer";

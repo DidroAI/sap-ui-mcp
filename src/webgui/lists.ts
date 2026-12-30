@@ -10,9 +10,12 @@ import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_
 import type { Sideways } from "../core/rows.js";
 import { type Action, ActionError } from "../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
-import { comboEntries, type MarkedControl, markRow, markSelector, nodeLine, type Scrolled, scrollControl } from "./page.js";
 import { freshView, kindIn, look } from "./screen.js";
 import type { WebGuiSession } from "./session.js";
+import { comboEntries } from "./page/entries.js";
+import { type MarkedControl, markSelector } from "./page/control.js";
+import { markRow, type Scrolled, scrollControl } from "./page/grid.js";
+import { nodeLine } from "./page/tree.js";
 
 /** A page function's answer for a row that is not drawn. */
 export const notOnScreen = (r: unknown): boolean => typeof r === "string" && / is not on screen$/.test(r);
@@ -106,7 +109,7 @@ export async function cellIntoView(session: WebGuiSession, id: string): Promise<
  * Scrolls screen row `row` of table control `sid` (its cells' row, from 0)
  * to the top of the page's view when it is outside it; the table itself
  * when the row has no cell. The reader reads only the cells in the page's
- * view (page.ts): XD01's Taxes table, half below the bottom of the page,
+ * view (page/look.ts): XD01's Taxes table, half below the bottom of the page,
  * showed rows 0 to 2 of 13 (bench MD-01, Web GUI ECC, 2026-12-05). True
  * when the page moved. Anything but a table control is left alone.
  */
@@ -375,7 +378,7 @@ export async function chooseEntry(session: WebGuiSession, c: MarkedControl, loc:
   // The answer says what the dropdown shows now, not what was asked for (the screen may have been drawn again).
   const again = await locate(session, c.sid).catch(() => undefined);
   const after = again ? await comboShown(again.loc) : "";
-  // The entry chosen, by its key, for the reader (page.ts) until SAP draws the dropdown again: its text alone may name two.
+  // The entry chosen, by its key, for the reader (page/look.ts) until SAP draws the dropdown again: its text alone may name two.
   const mark = async () => {
     if (again && after)
       await session

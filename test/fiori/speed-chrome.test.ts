@@ -10,10 +10,10 @@ import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { TARGET_ATTR } from "../../src/fiori/ui5.js";
 import { pageWatch, ui5Settle } from "../../src/fiori/watch.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { TARGET_ATTR } from "../../src/fiori/page/types.js";
 
 /** A page with one UI5 Text control whose text is the DOM's; each read of it is counted (window.reads). */
 const PAGE = `<!doctype html><title>Order</title>

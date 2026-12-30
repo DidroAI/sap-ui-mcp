@@ -3,7 +3,7 @@
  *
  * The rule is a table (RULES): the first row that matches the control decides.
  * It reads four things of the control, all found by the in-page reader
- * (ControlFacts in ui5.ts): its id (Fiori elements gives its standard actions
+ * (ControlFacts in page/types.ts): its id (Fiori elements gives its standard actions
  * stable ids), its press handler names, its text, and its button type with
  * where it sits (page footer, dialog, filter bar, value help).
  *
@@ -48,9 +48,9 @@ import { actsIn, changesRecord, exitWord, safeTexts } from "../core/safe-text.js
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
-import type { ControlFacts } from "./ui5.js";
 import { closesView } from "../core/closes-view.js";
 import { keyOf } from "../core/web-keys.js";
+import type { ControlFacts } from "./page/types.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
 export interface RuleContext {
@@ -454,7 +454,7 @@ const NAV_EVENT_WORDS = new Set("smart|semantic|opens|opened|navigated|targets|o
 const NAV_SAYS = new Set("nav|navigate|navigated|navigation|popover|link|links|semantic|target|targets".split("|"));
 /**
  * Is a handler of a smart link's popover, or of a navigation from it, named for that only? A template handler of SAP
- * Fiori elements (V2), known by the template's own map ("fe:onBeforeSemanticObjectLinkNavigationCallback", ui5.ts
+ * Fiori elements (V2), known by the template's own map ("fe:onBeforeSemanticObjectLinkNavigationCallback", page/look.ts
  * navNames): SAP's code for the smart links of its templates, not the app's, unless its name says it writes. Else
  * movesOnly, or its words all of moving and of those events, one of them saying navigation, a popover or its links,
  * and none that writes or acts ("onSmartLinkNavigateAndPost", "onNavigateAndRelease" are not). A handler with no
@@ -472,7 +472,7 @@ function navMovesOnly(handler: string): boolean {
  * A press of a smart link (sap.ui.comp.navpopover.SmartLink, UI5's class) by its id, as UI5 1.122 and later runs it:
  * its own handler (SmartLink.prototype._onLinkPressed, known by what it is) opens its popover of apps; a navigation
  * straight to its one app asks its beforeNavigationCallback, which the driver holds with writes off, so the popover
- * opens instead (ui5.ts ui5HoldDirect). Judged by what else runs: every handler of its popover's events and its
+ * opens instead (page/draft.ts ui5HoldDirect). Judged by what else runs: every handler of its popover's events and its
  * callbacks named for moving or for those events only; and by its own address, if any (the anchor's href is followed
  * unheld): a display app only. The links of the popover are judged by the apps they open
  * (QUICK_VIEW_RULE). By a key, or on an older smart link, its navigation is not held: judged as any control.
@@ -1135,7 +1135,7 @@ export interface KeyContext extends RuleContext {
   unanswered?: number | undefined;
   /** The focus is in a frame this server does not read (a BSP page, a Web Dynpro app not recognised as one): only Tab and Shift+Tab are known to stay in the page, and Back is the launchpad's. */
   unreadFocus?: boolean | undefined;
-  /** The focus is on no SAPUI5 control (ui5.ts ControlResult.foreign): on a page that draws its own content ("all"), or on a button or field of the page's own beside SAPUI5's ("press"). */
+  /** The focus is on no SAPUI5 control (page/types.ts ControlResult.foreign): on a page that draws its own content ("all"), or on a button or field of the page's own beside SAPUI5's ("press"). */
   foreignFocus?: "all" | "press" | undefined;
 }
 
@@ -1406,7 +1406,7 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     // handler runs then, as for check (SAP-193).
     const changes = isField(facts) && (TOGGLE.test(facts.type) || d === "select") ? fieldRuns(facts, false) : undefined;
     if (changes) return { risk: "commit", reason: `${d} on ${label(facts)} runs its handler ${changes}, which says it writes` };
-    // A double click on a link is its press, once (fiori/ui5.ts ui5Control: one click; SAP-219): a link opens with one.
+    // A double click on a link is its press, once (fiori/page/control.ts ui5Control: one click; SAP-219): a link opens with one.
     return pressOf(facts, d === "press" || d === "click" || (d === "dblclick" && isLink(facts)) ? { ...ctx, clicks: true } : ctx);
   }
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };

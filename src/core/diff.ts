@@ -172,7 +172,7 @@ export function sameControl(line: string, acted: string): boolean {
   const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
   if (a === b || part(a, b) || part(b, a)) return true;
   if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
-  // A Fiori handle cut at "-", ":" or "." (src/fiori/ui5.ts idsOf), against the whole id the act ran with.
+  // A Fiori handle cut at "-", ":" or "." (src/fiori/page/look.ts idsOf), against the whole id the act ran with.
   const tail = (x: string, y: string) => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
   if (tail(a, b) || tail(b, a)) return true;
   // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
@@ -351,7 +351,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   // Neither answer sends the agent to look again (bench 2026-12-04: "sap_look shows it" drew a look after most acts).
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
-  // A Fiori line marked off screen (a row the agent holds, kept in the view after it left the viewport: fiori/ui5.ts
+  // A Fiori line marked off screen (a row the agent holds, kept in the view after it left the viewport: fiori/page/look.ts
   // Ui5LookOptions.held) is the same line: a page scroll changes no row.
   const fiori = isFioriView(next);
   const sameHead = (a: string, b: string): boolean => a === b || (fiori && a.replace(MARKED_OFF, "") === b.replace(MARKED_OFF, ""));

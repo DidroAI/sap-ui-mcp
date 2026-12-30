@@ -11,8 +11,8 @@ import { compact } from "../../src/core/compact.js";
 import { cssId, entryFor } from "../../src/webgui/controls.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
 import { entryIndex } from "../../src/webgui/lists.js";
-import { focusListOwner } from "../../src/webgui/page.js";
 import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { focusListOwner } from "../../src/webgui/page/menus.js";
 
 // The entry an action names. A silent wrong choice found by the Haiku benchmark of 2026-11-23 (its item 4), and
 // in the review before 0.7.0.

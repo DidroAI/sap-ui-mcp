@@ -26,7 +26,7 @@ import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const RUNS: [string, boolean] = ["navigate", true];

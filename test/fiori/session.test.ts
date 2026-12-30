@@ -5,8 +5,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import { isLaunchpadUrl, isWebguiUrl } from "../../src/browser/classify.js";
-import { pickEntry, sessionOf } from "../../src/fiori/driver.js";
-import type { Ui5Info } from "../../src/fiori/ui5.js";
+import { pickEntry } from "../../src/fiori/driver.js";
+import { sessionOf } from "../../src/fiori/session.js";
+import type { Ui5Info } from "../../src/fiori/page/shell.js";
 
 const info = (more: Partial<Ui5Info> = {}): Ui5Info => ({ ui5: true, launchpad: true, title: "Manage Things", sources: {}, ...more });
 

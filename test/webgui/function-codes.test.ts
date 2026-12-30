@@ -16,8 +16,8 @@ import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assess } from "../../src/sapgui/assess.js";
 import { assessDiag } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import { screen } from "../sapgui/fixtures.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const allowOn = policyFromEnv({ SAP_ALLOW_TCODES: "VA21", SAP_WRITE: "on" });

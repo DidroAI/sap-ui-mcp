@@ -1,5 +1,5 @@
 /**
- * Reads a native Fiori view back (SAP-230): the full view of the Fiori driver (fiori/ui5.ts ui5Look), one UI5 control
+ * Reads a native Fiori view back (SAP-230): the full view of the Fiori driver (fiori/page/look.ts ui5Look), one UI5 control
  * per line, indented under the control that holds it:
  *
  *   PAGE Manage Sales Orders (#SalesOrder-manageV2&/)
@@ -98,7 +98,7 @@ function read(line: string, window: string, inButton: boolean): Line | undefined
   } else if (TEXT.test(ui5)) type = "text";
   else if (states.startsWith(" columns: ")) type = "table";
   else if (/^ row(?: \d+)?: /.test(states)) type = "row";
-  // Its data has not come (ui5.ts unbound): no value, whatever the line holds.
+  // Its data has not come (page/look.ts unbound): no value, whatever the line holds.
   const notLoaded = NOT_LOADED.test(states);
   return { c: { id, type, rest: after.trim(), label, value: notLoaded && type !== "button" ? "" : value, window, ui5, ...(notLoaded ? { notLoaded } : {}) }, depth: indent.length, props, states };
 }
@@ -201,7 +201,7 @@ export function readFiori(lines: string[], out: ParsedScreen): void {
 }
 
 /**
- * The control an id names in a Fiori view: the whole id, else a tail of it as the driver takes it (ui5.ts idsOf): after
+ * The control an id names in a Fiori view: the whole id, else a tail of it as the driver takes it (page/look.ts idsOf): after
  * "--" or "::" ("~" for an app component's prefix), else cut at "-", ":" or "." with 4 characters or more, labels left
  * out. Several: none.
  */

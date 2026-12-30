@@ -475,7 +475,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
       throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
     out.app = oneSlashName(out.app);
     // A Fiori page's address as the answer wrote it with a part left out ("…": draft keys of an item, a draft's short
-    // guid, a cut end; fiori/ui5.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
+    // guid, a cut end; fiori/page/look.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
     // found", read by the agent as "no such object").
     // An app's title or a name with "…" is no address (no "#", no "&/"): the title search answers it (review of #346).
     const written = (out.app as string).trim();

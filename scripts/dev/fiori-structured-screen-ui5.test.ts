@@ -10,9 +10,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { ui5Look } from "../../src/fiori/ui5.js";
 import { locate, parseScreen } from "../../src/screen/screen.js";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
 

@@ -53,12 +53,15 @@
 import { chromeAttached, chromeDoctor, chromeTabs, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { classify, tabSigns, tabWhere } from "../browser/classify.js";
 import type { DiscoverOptions, Driver, SessionInfo, Surface } from "../core/types.js";
-import { FioriDriver, pageInfo, sessionOf } from "./driver.js";
+import { FioriDriver } from "./driver.js";
 import { isPendingUrl, PendingTab, pendingSession, readPending } from "./pending.js";
 import { frozenAt } from "../webgui/session.js";
+import { pageInfo, sessionOf } from "./session.js";
 
 export { isLaunchpadUrl, isWebguiUrl } from "../browser/classify.js";
-export { FioriDriver, sessionOf, WEBGUI_MARK } from "./driver.js";
+export { FioriDriver } from "./driver.js";
+export { WEBGUI_MARK } from "./frames.js";
+export { sessionOf } from "./session.js";
 export { assessAction, assessControl, RULES } from "./risk.js";
 
 type Env = Record<string, string | undefined>;

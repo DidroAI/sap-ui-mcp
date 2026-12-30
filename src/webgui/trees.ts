@@ -1,6 +1,6 @@
 /**
  * Web GUI trees: a walk down a path of node texts, and what an expand shows
- * (SAP-138). The tree's nodes are read from the page (page.ts treeRows),
+ * (SAP-138). The tree's nodes are read from the page (page/tree.ts treeRows),
  * drawn or not; each step is an action the reader runs as it runs any other.
  */
 import { pathSteps } from "../core/action.js";
@@ -8,8 +8,9 @@ import { matchNamed } from "../core/match.js";
 import { ActionError, type Action } from "../core/types.js";
 import { evalLs } from "./controls.js";
 import { scrollTo } from "./lists.js";
-import { scrollControl, type TreeRead, type TreeRow, treeRows } from "./page.js";
 import type { WebGuiSession } from "./session.js";
+import { scrollControl } from "./page/grid.js";
+import { type TreeRead, type TreeRow, treeRows } from "./page/tree.js";
 
 const norm = (s: string) => s.replace(/[\s ]+/g, " ").trim().toLowerCase();
 

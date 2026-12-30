@@ -91,7 +91,7 @@ in `surfacesFromEnv`.
 | `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
 | `src/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
 | `src/sapgui-diag/`, `src/diag/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
-| `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome |
+| `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself |
 | `src/record/` | record, replay, repair, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
 | `src/mcp/` | the MCP server: its tools, their answers, and the stdio and local Streamable HTTP transports |

@@ -9,9 +9,9 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { dateFormatOf, decimalOf, hasPointOrComma, notationIn, notationNote, withNumbers } from "../../src/core/notation.js";
 import { WHOLE_SCREEN } from "../../src/core/views.js";
-import { notationOfCodes } from "../../src/fiori/driver.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { notationOfCodes } from "../../src/fiori/open.js";
 
 const COMMA = ['wnd[0]/usr/txtNETWR  field  Net value = "1.250,00"  (read-only)', "wnd[0]/usr/tbl  table  rows 3; selected rows 0,7", "  row 0: Item=10; Quantity=1,000"].join("\n");
 const POINT = ["wnd[0]/usr/cntlG/shell  grid  2 rows; columns: A=Amount | B=Curr.", "  row 0: 422.94 | USD", "  row 1: 1,193.50 | USD"].join("\n");

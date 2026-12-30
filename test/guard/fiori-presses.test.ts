@@ -9,8 +9,9 @@ import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { assessAction, assessAction as fioriAction, assessAction as fioriAssess, assessControl } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const EN = { language: "en-US" };

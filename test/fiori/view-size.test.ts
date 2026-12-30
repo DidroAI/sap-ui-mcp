@@ -14,12 +14,13 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { searchView } from "../../src/core/query.js";
 import { cutFull, FULL_CAP } from "../../src/core/reads.js";
 import { viewHandles } from "../../src/fiori/risk.js";
-import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 afterEach(removePage);
 

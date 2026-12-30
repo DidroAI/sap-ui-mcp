@@ -15,9 +15,9 @@
  * wait took by its own timers, so the bounds hold on a loaded machine too.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { ui5Idle } from "../../src/fiori/ui5.js";
 import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;
@@ -29,7 +29,7 @@ afterEach(() => {
   delete g.__sapMcpXhr;
 });
 useFakeClock();
-// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (page/idle.ts inActHold).
 beforeEach(() => {
   delete g.__sapMcpInput;
 });

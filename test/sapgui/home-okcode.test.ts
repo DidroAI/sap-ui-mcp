@@ -18,9 +18,9 @@ import { createServer } from "../../src/mcp/server.js";
 import { FORMAT, type SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { connect } from "../../src/sdk/index.js";
-import { fioriIntentOfOkcode } from "../../src/fiori/driver.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { fakeHost, screen, sessions } from "./fixtures.js";
+import { fioriIntentOfOkcode } from "../../src/fiori/open.js";
 
 async function serve(surfaces: Surface[], env: Record<string, string> = { SAP_WRITE: "off" }) {
   const { server } = createServer({ policy: policyFromEnv(env), surfaces, pollMs: 5 });

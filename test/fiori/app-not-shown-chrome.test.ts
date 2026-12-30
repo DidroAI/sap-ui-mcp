@@ -11,8 +11,10 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { ChromeTab } from "../../src/browser/chrome.js";
-import { blankPageNote, FioriDriver, FRAME_NOT_LOADED, framePointers, notOpened } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { blankPageNote, notOpened } from "../../src/fiori/open.js";
+import { FRAME_NOT_LOADED, framePointers } from "../../src/fiori/frames.js";
 
 const NOTE = "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
 

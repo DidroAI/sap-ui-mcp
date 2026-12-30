@@ -14,8 +14,12 @@ import type { FocusFacts } from "./assess.js";
 import { cssId, evalLs } from "./controls.js";
 import { mergeLabels } from "./field-labels.js";
 import { buttonLine } from "./labels.js";
-import { type ClientPopup, extractClientPopups, extractConnectionLost, extractFacts, extractLook, extractMenus, extractViewer, extractViewerIds, type FocusedControl, focusedControl, type LookResult, type MenuEntry, normalizeLsdata, type PageFacts, viewerFocus } from "./page.js";
 import { extractEnded, SessionEnded, unlessFrozen, type WebGuiSession } from "./session.js";
+import { type ClientPopup, extractClientPopups, extractConnectionLost } from "./page/popups.js";
+import { extractFacts, type FocusedControl, focusedControl, normalizeLsdata, type PageFacts } from "./page/control.js";
+import { extractLook, type LookResult } from "./page/look.js";
+import { extractMenus, type MenuEntry } from "./page/menus.js";
+import { extractViewer, extractViewerIds, viewerFocus } from "./page/viewer.js";
 
 /** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
 const MAX_GRID_ROWS = ROW_CAP;

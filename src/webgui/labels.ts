@@ -4,7 +4,7 @@
  * the guard (assess.ts) finds a button's key with it, so the two cannot
  * read the same line two ways.
  *
- * The page code (page.ts, extractLook) writes a button as its text, then its
+ * The page code (page/look.ts, extractLook) writes a button as its text, then its
  * tooltip in parentheses when the tooltip says more: `Back (F3)` on ECC,
  * where the tooltip starts with the text. Web GUI of S/4HANA 2025 differs
  * (live 2026-11-23, BP, ME2L, VA01):
