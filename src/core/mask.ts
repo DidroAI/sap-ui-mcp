@@ -475,6 +475,7 @@ export class Masker {
    * `action` hides it. A step's `action`, a ledger entry, a lock entry, a test result. What only names a place (a
    * transaction, a program, a system, a SAP GUI id) stays, and a label is a caption. `data`: SAP's data (an OData
    * answer), which names no control or place: every string is a text there, an `id` too (`__metadata.id` holds the key).
+   * A number that is a learned value is MASKED too, but for one that counts or places something (COUNTS).
    */
   json<T>(value: T, data = false): T {
     if (!this.on) return value;
@@ -489,7 +490,9 @@ export class Masker {
       Object.values(o).forEach(learnActions);
     };
     learnActions(value);
-    const walk = (v: unknown, name = ""): unknown => {
+    // `counts`: the number stands under a key of this server that counts or places. `own`: a person or SAP named the keys.
+    const walk = (v: unknown, name = "", counts = false, own = data): unknown => {
+      if (typeof v === "number") return !counts && this.hidesNumber(v) ? MASKED : v;
       if (typeof v === "string") {
         if (data) return this.text(v);
         if (PLACE.has(name) && PLACE_VALUE.test(v)) return v;
@@ -497,7 +500,7 @@ export class Masker {
         return id && GUI_ID.test(v) ? v : id || name === "label" ? this.hideLearned(v, true) : this.text(v);
       }
       if (!v || typeof v !== "object") return v;
-      if (Array.isArray(v)) return v.map((x) => walk(x));
+      if (Array.isArray(v)) return v.map((x) => walk(x, "", counts, own));
       // A Date, a Buffer, a RegExp: as it is (JSON data has none; a run's config has RegExps).
       if (!plain(v)) return v;
       const o = v as Record<string, unknown>;
@@ -506,10 +509,18 @@ export class Masker {
       // Names a person chose (an output called "number") say nothing of what the value is.
       // The label of a cell, a link or a text is the text it shows: a value.
       const shown = typeof o.label === "string" && ((typeof o.id === "string" && CELL_END.test(o.id)) || VALUE_TYPE.test(String(o.type ?? "")));
-      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k);
+      const named = own || NAMED_BY_USER.has(name);
+      // A key's own number (`{"do":"key","key":113}`) says which key it is.
+      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k, !named && (COUNTS.test(k) || (k === "key" && o.do === "key")), named);
       return out;
     };
     return walk(value) as T;
+  }
+
+  /** Is this number a learned value, as its text would be? One of 1 or 2 digits is not hidden outside its field. */
+  private hidesNumber(v: number): boolean {
+    const digits = String(Math.abs(v));
+    return Number.isFinite(v) && digits.replace(/\D/g, "").length >= LEARN_MIN && (this.learned.has(digits) || this.learned.has(String(v)));
   }
 
   /**
@@ -1320,6 +1331,9 @@ const NO_VALUE = new Set(["table", "grid", "tree", "list", "status", "mainwindow
 const VALUE = new Set(["field", "dropdown", "label", "text", "textview", "value"]);
 /** Records whose keys a person or a program named, not this server. */
 const NAMED_BY_USER = new Set(["outputs", "inputs", "variables", "vars", "key"]);
+/** Keys of this server's data whose number counts, places or times something: a row, a step, a duration, a port. */
+const COUNTS =
+  /^(?:n|i|x|y|ms|\w+Ms|rows?|cols?|columns?|lines?|steps?|lastSteps|index|ordinal|level|count|total|ran|passed|failed|skipped|flaky|prepared|verified|unverified|runs|retr(?:y|ies)|attempts?|timed|timeout|to|from|at|since|first|last|visible|width|height|ports?|pid|tabId|vkey|format|version|revision|workers?)$/;
 /** Keys of JSON data that say a place or a kind, never a field's value. */
 const PLACE = new Set(["do", "risk", "outcome", "transaction", "program", "screen", "number", "system", "client", "surface", "method", "at", "type", "format", "write", "via"]);
 const PLACE_VALUE = /^[\w/.:*+-]{0,40}$/;

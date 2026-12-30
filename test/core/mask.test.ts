@@ -365,6 +365,23 @@ describe("JSON and actions", () => {
     expect(e).toEqual({ action: { do: "set", id: "ctxtPA0008-BETRG", value: MASKED }, note: `typed ${MASKED}`, status: { text: `Saved ${MASKED}` } });
   });
 
+  test("a learned value that comes as a number is hidden, not one that counts or places something", () => {
+    const k = m("BETRG");
+    k.learnView('ctxtPA0008-BETRG  field  Amount = "5120"  (edit)');
+    k.learn("812.4");
+    k.learn("12");
+    expect(k.json({ amount: 5120, more: [5120, -5120, 812.4, 51200, 12, Number.NaN], outputs: { total: 5120, order: { rows: 5120 } }, error: { expected: 5120 } })).toEqual({
+      amount: MASKED,
+      more: [MASKED, MASKED, MASKED, 51200, 12, Number.NaN],
+      outputs: { total: MASKED, order: { rows: MASKED } },
+      error: { expected: MASKED },
+    } as never);
+    const places = { ms: 5120, actMs: 5120, rows: [5120, 1], row: 5120, columns: 5120, steps: { passed: 5120, total: 5120 }, n: 5120, at: 5120, ports: [5120], action: { do: "scroll", id: "cntlG/shell", to: 5120 } };
+    expect(k.json(places)).toEqual(places);
+    // SAP's data names its own properties: a count there is a value.
+    expect(k.data({ Amount: "x", rows: 5120, to: [{ at: 5120 }] })).toEqual({ Amount: "x", rows: MASKED, to: [{ at: MASKED }] } as never);
+  });
+
   test("a grid cell typed by its column", () => {
     expect(m("BETRG").action({ do: "set", id: "grid", row: 0, col: "BETRG", value: "12" }).value).toBe(MASKED);
   });
