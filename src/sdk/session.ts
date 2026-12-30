@@ -64,7 +64,7 @@ export function isAt(screen: ParsedScreen, place: Place): boolean {
 const named = new WeakSet<object>();
 
 /** @experimental */
-export const SDK_VERSION = "0.9.2";
+export const SDK_VERSION = "0.9.3";
 
 /**
  * The guard said no: the action did not run. `prepared`: refused only because writes are off, a write the server

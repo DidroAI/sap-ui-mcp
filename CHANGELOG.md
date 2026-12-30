@@ -4,6 +4,58 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## 0.9.3 (2026-12-30)
+
+### Added
+
+- `sap_look` gives the text of a page that runs SAPUI5 but draws its own
+  controls, such as the body of an SAP Analytics Cloud story, or says that
+  there is nothing to read. The text is read-only: it has no ids to act on
+  ([Chrome](docs/guides/chrome.md#limits), #368, #378).
+
+### Changed
+
+- `check` reads its value the same way everywhere: `true`, `"x"`, `"on"`,
+  `"yes"` and `1` tick, `false`, `"off"`, `"no"`, `0` and `""` clear, any
+  other value is refused. Without a value it always ticks; on Fiori it
+  toggled (#377).
+- A column, tree node, dropdown entry or search help is named by its key,
+  its whole text, or a part of it that fits only one. When several fit, the
+  action is refused and names them; before, the first one could be taken. A
+  recording that relied on such a name now stops there (#377).
+- `replay`, `export`, `import`, `checks`, `init` and `install` refuse
+  options they do not have, and accept `--flag=value` (#373).
+- SDK: `sap.save()` throws when SAP has not answered after 15 s. New:
+  `drift.mayHaveWritten` and `Sap.settled()` (experimental) (#373).
+- With writes off, a key is refused when the focus is on something that is no
+  SAPUI5 control, such as the content of a story (#378).
+- The source folders are reordered and the largest files split. The tools,
+  the CLI and the SDK are the same; only a script that loads files inside
+  `dist/` by path has to change (#379, #380, #383 to #385).
+
+### Fixed
+
+- A look at a page that asks its server the same thing again and again, as a
+  story can, no longer waits 15 s: it is taken once nothing has changed for
+  3 s (#368, #382).
+- A replay does not send a step again that was sent and may have written,
+  neither in a repair nor when it resumes. After a restart, and with
+  `--from`, only the failed run's answer says so: check in SAP first (#373).
+- A replay step SAP has not answered after 15 s fails, and nothing is sent
+  after it (#373).
+- `replay --verify` is refused on another system, client or surface than
+  the prepared run's (#373).
+- An action that ran is reported as run when the screen after it cannot be
+  read, and for a write the answer says to look before sending again (#374).
+- An action stays on its session when `sap_use` switches at the same time
+  (#374).
+- The guard reads a button's words before its id or function code in more
+  places, and knows more wordings of test run switches and log-off
+  questions ([Safety](docs/concepts/safety.md), #375).
+- `SAP_MASK_FIELDS` covers text editors of several lines, line by line, and
+  hidden values that come as numbers in data (#376).
+- In SAP GUI, `check` with `"on"`, `"yes"` or `"1"` unticked the box (#377).
+
 ## 0.9.2 (2026-12-28)
 
 ### Added
