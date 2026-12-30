@@ -4,10 +4,11 @@
  * drawn or not; each step is an action the reader runs as it runs any other.
  */
 import { pathSteps } from "../core/action.js";
+import { matchNamed } from "../core/match.js";
 import { ActionError, type Action } from "../core/types.js";
 import { evalLs } from "./controls.js";
 import { scrollTo } from "./lists.js";
-import { type TreeRow, treeRows } from "./page.js";
+import { type TreeRead, type TreeRow, treeRows } from "./page.js";
 import type { WebGuiSession } from "./session.js";
 
 const norm = (s: string) => s.replace(/[\s ]+/g, " ").trim().toLowerCase();
@@ -75,17 +76,38 @@ export function severalFit(text: string, hits: TreeRow[], where: string, unread 
   return `tree path: "${text}" fits ${unread ? "at least " : ""}${hits.length} nodes ${where}: ${list}. ${advice}`;
 }
 
-async function rowsOf(session: WebGuiSession, sid: string): Promise<{ rows: TreeRow[]; total: number; known: boolean; tops?: number[] }> {
+async function rowsOf(session: WebGuiSession, sid: string): Promise<TreeRead> {
   const read = await evalLs(session, treeRows, { sid });
   if (typeof read === "string") throw new ActionError(read);
   return read;
 }
 
-/** Node `node` of tree `sid` (by its key, else its text) as the page holds it now; undefined when the page does not hold it. */
-export async function treeNode(session: WebGuiSession, sid: string, node: string): Promise<TreeRow | undefined> {
+/**
+ * Node `node` of tree `sid` as the page holds it now, by its key; with `line`, the node on that line (one the page gives
+ * no key, nodeByText). Undefined when the page does not hold it.
+ */
+export async function treeNode(session: WebGuiSession, sid: string, node: string, line?: number): Promise<TreeRow | undefined> {
   const { rows } = await rowsOf(session, sid);
   const want = norm(node);
-  return rows.find((r) => norm(r.key) === want) ?? rows.find((r) => want && norm(r.text).startsWith(want.split(" | ")[0] ?? want));
+  return rows.find((r) => (line !== undefined ? r.at === line : norm(r.key) === want));
+}
+
+/**
+ * The node of tree `sid` whose text is `text`, as the view shows it ("Dresden | 1,000": the node's own text comes
+ * first), else the only one whose text starts with it, among the nodes the page holds. Nodes that share the text: the
+ * one on screen, else the first one ("path" tells them apart). Texts that differ are refused, with the nodes that fit.
+ * Undefined when none fits, or when `text` is the key of a node the page holds no row of.
+ */
+export async function nodeByText(session: WebGuiSession, sid: string, text: string): Promise<TreeRow | undefined> {
+  const { rows, keys } = await rowsOf(session, sid);
+  if (keys?.some((k) => norm(k) === norm(text)) && !rows.some((r) => norm(r.key) === norm(text))) return undefined;
+  const named = rows.map((r) => ({ key: r.key, texts: [r.text] }));
+  const whole = matchNamed(named, text, "start");
+  const { hits, several } = whole.hits.length || !text.includes(" | ") ? whole : matchNamed(named, text.split(" | ")[0] ?? "", "start");
+  const fit = hits.map((i) => rows[i] as TreeRow);
+  if (new Set(fit.map((r) => norm(r.text))).size > 1)
+    throw new ActionError(`"${text}" fits ${fit.length} nodes of ${sid}: ${several}. Give the key of the one meant, or its whole text.`);
+  return fit.find((r) => r.drawn) ?? fit[0];
 }
 
 /**
@@ -212,9 +234,9 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
       if (!step.now.some((r) => r.at === hit.at)) await scrollTo(session, sid, hit.at).catch(() => "");
       session.view = undefined;
       if (hit.key) return;
-      // Without a key the page is asked by text, and takes the first line that starts with it.
-      const first = (await rowsOf(session, sid)).rows.find((r) => norm(r.text).startsWith(norm(hit.text)));
-      if (first && first.at !== hit.at) throw new ActionError(`tree path: "${hit.text}" (row ${hit.at}) has no key on this page, and row ${first.at} starts with the same text: it cannot be told apart here. Ask the user to open it.`);
+      // Without a key the node is asked for by its text: another node with that text may be the one taken.
+      const taken = await nodeByText(session, sid, hit.text);
+      if (taken && taken.at !== hit.at) throw new ActionError(`tree path: "${hit.text}" (row ${hit.at}) has no key on this page, and row ${taken.at} starts with the same text: it cannot be told apart here. Ask the user to open it.`);
     };
     if (last && how !== "expand") {
       await shown();

@@ -151,7 +151,7 @@ export async function markScrolled<A, R>(session: WebGuiSession, sid: string, ro
  * is given back when the tree does not know the node or does not scroll.
  */
 export async function nodeIntoView(session: WebGuiSession, sid: string, node: string, target: Parameters<typeof markRow>[0], first: string): Promise<{ r: string; scrolled: string }> {
-  const at = await evalLs(session, nodeLine, { sid, node }).catch(() => "");
+  const at = target.line ?? (await evalLs(session, nodeLine, { sid, node }).catch(() => ""));
   if (typeof at !== "number") return { r: first, scrolled: "" };
   const sc = await scrollTo(session, sid, at).catch(() => "");
   if (typeof sc === "string") return { r: first, scrolled: "" };

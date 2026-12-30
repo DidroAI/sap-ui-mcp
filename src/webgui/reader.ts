@@ -37,7 +37,7 @@ import { assessAction, lineCells, meantAction, noKeyOrButton, parseView, popupBu
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
-import { showChildren, treeNode, walkPath } from "./trees.js";
+import { nodeByText, showChildren, treeNode, walkPath } from "./trees.js";
 import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
@@ -937,8 +937,19 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const f = session.frame;
       // A grid's column by its id or its title, as sap_look's "cols" takes it.
       const col = a.do === "grid" ? (gridColumnId(await freshView(session), id, a.col) as Action["col"]) : a.col;
-      const target = { sid: id, row: a.row, node: a.node, col, dbl: a.do === "tree" && (a.how ?? "double") === "double" };
+      const target: Parameters<typeof markRow>[0] = { sid: id, row: a.row, node: a.node, col, dbl: a.do === "tree" && (a.how ?? "double") === "double" };
       let r = await evalLs(session, markRow, target);
+      // Not a node's key: the node with that text, named by its key from here on (by its line where the page gives none).
+      let line: number | undefined;
+      if (a.do === "tree" && a.node !== undefined && r.startsWith("no node ")) {
+        const text = String(a.node);
+        const named = await nodeByText(session, id, text);
+        if (named?.key && named.key !== text) return appendNote(await run(session, { ...a, node: named.key }), ` ("${clean(text)}" is node ${named.key})`);
+        if (named) {
+          line = target.line = named.at;
+          r = await evalLs(session, markRow, target);
+        }
+      }
       let scrolled = "";
       if (notOnScreen(r) && a.row !== undefined && a.node === undefined) {
         // A row past the end is said so before anything moves.
@@ -954,13 +965,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       let before: TreeRow | undefined;
       if (r === "ok" && a.do === "tree" && (a.how === "expand" || a.how === "collapse") && a.node !== undefined) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        before = await treeNode(session, id, node);
+        before = await treeNode(session, id, node, line);
         // A node whose state the page does not show, and whose next line it does not hold: the expander toggles it, so
         // an expand could close it. The tree is scrolled so that the node is its top line and the line below is read.
         if (before?.state === "?" && !before.shut) {
           const moved = await scrollTo(session, id, before.at).catch(() => "");
           if (typeof moved !== "string") {
-            before = await treeNode(session, id, node);
+            before = await treeNode(session, id, node, line);
             r = await evalLs(session, markRow, target);
             scrolled ||= ` (scrolled ${id}: rows ${moved.first} to ${Math.min(moved.first + moved.visible, moved.total) - 1} of ${moved.total} on screen)`;
           }
@@ -978,7 +989,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
           throw new ActionError(`node ${node}: this page shows neither its expand state nor an expander to click. Double-click it ({"do":"tree","id":"${id}","node":"${node}","how":"double"}), or select it and use the screen's Expand button.`);
       }
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
-      const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node)).catch(() => undefined) : undefined;
+      const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node), line).catch(() => undefined) : undefined;
       // The screen as it is now, read anew, but for which node is selected (the double-click selects it).
       const screenOf = async () => {
         session.view = undefined;
@@ -1016,7 +1027,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const now = busy ? "" : await screenOf();
         const moved = now && seen && screenName(now) !== screenName(seen) ? screenName(now) : "";
         if (moved) return `tree double ${node}: SAP went on to ${moved}${scrolled}`;
-        const after = busy ? undefined : await treeNode(session, id, node).catch(() => undefined);
+        const after = busy ? undefined : await treeNode(session, id, node, line).catch(() => undefined);
         if (after && after.state === folder.state && seen && now === seen) {
           const toggled = await run(session, { do: "tree", id, node, how: folder.state === "+" ? "expand" : "collapse" }).catch(() => "");
           if (toggled) return `tree double ${node}: nothing opened, so its expander was clicked (${toggled})${scrolled}`;
@@ -1025,14 +1036,14 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // What the click did, read from the page again: an expander that did not open the node is said, not claimed.
       if (before && (how === "expand" || how === "collapse")) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        const after = await treeNode(session, id, node).catch(() => undefined);
+        const after = await treeNode(session, id, node, line).catch(() => undefined);
         const want = how === "expand" ? "-" : "+";
         if (after && after.state === before.state && before.state !== "?")
           return `${a.do} clicked the expander of ${node}, but it still reads ${before.state === "+" ? "collapsed" : "expanded"}: look at the screen (a popup or a message may hold it)${scrolled}`;
         if (before.state === "?") {
           // Its new lines may start below the frame: scrolled so that the node is the top line, then read again.
           if (how === "expand") scrolled += await showChildren(session, id, node).catch(() => "");
-          const now = await treeNode(session, id, node).catch(() => undefined);
+          const now = await treeNode(session, id, node, line).catch(() => undefined);
           if (now && now.state !== want) {
             const kids = how === "expand" ? " No nodes show below it, and this page does not show nodes' expand state: it may have none. sap_look shows the tree as it is now." : "";
             return `${a.do} clicked the expander of ${node}${kids}${scrolled}`;

@@ -138,6 +138,35 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
     expect(await logged()).toEqual(["dbl K011"]);
   });
 
+  test("a node by its text: the whole text before one that only starts with it; several are refused by key; the only start is taken", async () => {
+    await show();
+    await leave(0);
+    // Rows 0 to 4 are drawn: the first one's text now starts with the second one's, and two start with "Area".
+    const rename = () => page.evaluate(() => {
+      const t = (i: number, s: string) => ((document.querySelector(`tr[iidx="${i}"] [ct=TV]`) as HTMLElement).textContent = s);
+      t(0, "Area 51 (closed)");
+      t(1, "Area 51");
+      t(2, "Billing");
+    });
+    await rename();
+    const said = await webguiActInFrame(f(), { do: "tree", id: T, node: "Area 51", how: "double" });
+    expect(said).toStartWith('tree double K001 ("Area 51" is node K001)');
+    expect(await logged()).toEqual(["dbl K001"]);
+    await leave(0);
+    await rename();
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "Area", how: "double" }).catch((e: Error) => e.message)).toContain(`"Area" fits 2 nodes of ${T}: "Area 51 (closed)" (K000), "Area 51" (K001). Give the key of the one meant, or its whole text.`);
+    expect(await logged()).toEqual([]);
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "bill", how: "select" })).toContain("tree select K002");
+  });
+
+  test("a key the page holds no row of goes before a text that starts with it", async () => {
+    await show();
+    await leave(0);
+    await page.evaluate(() => ((document.querySelector('tr[iidx="1"] [ct=TV]') as HTMLElement).textContent = "K012 replacement"));
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K012", how: "double" })).toContain("tree double K012");
+    expect(await logged()).toEqual(["scroll 12", "dbl K012"]);
+  });
+
   test("a node the tree does not have is said, and nothing moves", async () => {
     await show();
     await leave(10);

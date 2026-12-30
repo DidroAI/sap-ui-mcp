@@ -1943,9 +1943,10 @@ export function markControl(ident: string): MarkedControl | string {
 /**
  * A row of a smart table (grid, tree, value-help list) and one of its cells,
  * marked for Playwright; with a column and no row or node, the column's
- * header. A column the table does not have is said, not guessed.
+ * header. A node is named by its key, or by its line (trees.ts nodeByText
+ * finds a text's). A column the table does not have, or a name several columns fit, is said, not guessed.
  */
-export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; col?: string | number | undefined; dbl?: boolean | undefined }, match = matchNamed): string {
+export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; line?: number | undefined; col?: string | number | undefined; dbl?: boolean | undefined }, match = matchNamed): string {
   // Web GUI of S/4HANA 2025 breaks String.prototype.matchAll (as Web GUI breaks trim): loop with exec.
   const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
     const out: RegExpExecArray[] = [];
@@ -2010,16 +2011,7 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
       return !!k && k.replace(/\s+/g, "") === keyOf(t).replace(/\s+/g, "");
     };
     const pick = (hits: Element[]) => hits.find(onScreen) ?? hits.find(indexed) ?? hits[0];
-    // A node key; failing that, the node's text as the view shows it.
-    const tr =
-      pick(rows.filter((t) => keyOf(t) === want)) ??
-      rows.find(
-        (t) =>
-          want &&
-          strip((t as HTMLElement).innerText).startsWith(
-            want.split(" | ")[0] ?? want,
-          ),
-      );
+    const tr = pick(rows.filter((t) => (a.line !== undefined ? Number(t.getAttribute("iidx")) === a.line : keyOf(t) === want)));
     if (!tr) return `no node ${a.node}`;
     // The node's own row number in the table: a tree with a header row starts its nodes at 1, one without at 0.
     const own = tr.querySelector("td[lsmatrixrowindex]");
@@ -2172,14 +2164,24 @@ export interface TreeRow {
   shut?: boolean;
 }
 
+/** What treeRows reads. */
+export interface TreeRead {
+  rows: TreeRow[];
+  total: number;
+  known: boolean;
+  /** The lines of the top nodes, when the tree indexes every line. */
+  tops?: number[];
+  /** The key of every node the tree indexes, by line, those the page holds no row of too; absent when it indexes none. */
+  keys?: string[];
+}
+
 /**
  * The nodes tree `sid` holds in the page, drawn or not, in their order, and
  * how many lines the tree has (its scrollbar's count; the nodes held when it
  * has none). For a walk down a path of node texts and for what an expand
- * showed (reader.ts). `tops`: the lines of the top nodes, when the tree
- * indexes every line. A text when there is no such tree.
+ * showed (reader.ts). A text when there is no such tree.
  */
-export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; known: boolean; tops?: number[] } | string {
+export function treeRows(a: { sid: string }): TreeRead | string {
   // The same reading as extractLook's (each page function closes over nothing).
   const nodeState = (hic: Element | undefined): string => {
     if (!hic) return "?";
@@ -2330,16 +2332,15 @@ export function treeRows(a: { sid: string }): { rows: TreeRow[]; total: number; 
     else if (known) r.state = "";
     else if (held || r.at + 1 >= total) r.shut = true;
   });
-  return { rows, total, known, ...(tops ? { tops } : {}) };
+  return { rows, total, known, ...(tops ? { tops } : {}), ...(keys.length ? { keys } : {}) };
 }
 
 /**
  * The line of tree `sid` that node `node` is on (from 0, as the tree's
  * scrollbar counts), for a scroll that brings the node into view: a read
  * of the whole tree can leave it scrolled past the node (SPRO, Codex,
- * 2026-12-15). The node is found by its key, else by its text, among the
- * nodes the page knows (nodeindexes, also those not drawn). A text when the
- * tree does not know it.
+ * 2026-12-15). The node is found by its key among the nodes the page knows
+ * (nodeindexes, also those not drawn). A text when the tree does not know it.
  */
 export function nodeLine(a: { sid: string; node: string }): number | string {
   const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
@@ -2360,11 +2361,8 @@ export function nodeLine(a: { sid: string; node: string }): number | string {
   const keys = execAll(/nodeindexes:\[(.*?)\]\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "", /\['((?:[^'\\]|\\.)*)',/g).map((x) => strip(x[1] ?? ""));
   const at = keys.indexOf(want);
   if (at >= 0) return at;
-  // A row the page holds, drawn or not: its key, else its text as the view shows it.
-  const rows = Array.from(root.querySelectorAll("tr[iidx]"));
-  const tr =
-    rows.find((t) => strip((t.getAttribute("dddata") ?? "").split("#")[0] ?? "") === want) ??
-    rows.find((t) => want && strip(t.textContent ?? "").startsWith(want.split(" | ")[0] ?? want));
+  // A row the page holds, drawn or not.
+  const tr = Array.from(root.querySelectorAll("tr[iidx]")).find((t) => strip((t.getAttribute("dddata") ?? "").split("#")[0] ?? "") === want);
   const i = Number(tr?.getAttribute("iidx") ?? NaN);
   return Number.isNaN(i) ? `no node ${a.node} in ${sidOf(root)}` : i;
 }
