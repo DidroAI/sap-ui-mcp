@@ -268,7 +268,8 @@ is a commit unless it is known to be safe:
   (saving or deleting a layout stays a commit). On a grid's or a tree's
   toolbar (SAP GUI scripting and Web GUI), a text that writes or acts
   decides before the code, and a code an application may reuse (`PICK`,
-  `ENTR`, `BACK`) counts only where the text cannot be read;
+  `ENTR`, `BACK`) counts only where the text cannot be read; the same holds
+  for a push button on DIAG;
 - by its menu: entries under a list's Settings > Layout (SAP GUI
   scripting and Web GUI), and on Web GUI further selection criteria or
   dynamic selections;
@@ -369,7 +370,8 @@ words are Choose, Select, Details and what they name; other words decide
 Execute on a selection screen is a commit when the screen shows that the
 report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
-choice that is selected, or a title that names what the report does and not
+or "No Test Run" choice that is selected, a switch that names a test run but
+not clearly which way ("No simulation log") with no test run ticked beside it, or a title that names what the report does and not
 a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
 that updates without any of these signs still runs: put known update
 programs in `SAP_BLOCK_TCODES`.
