@@ -162,9 +162,9 @@ describe("a verb that changes what the safe word names outweighs it, on SAP GUI,
   });
   test("a filter, a sort order, a selection, and what is only shown: safe as before", () => {
     for (const [language, texts] of [
-      ["EN", ["Reset Selection", "Undo Sorting of Selection Fields", "Undo Filter", "Reset Filter", "Clear Selection", "Reset Layout", "Reset Status Filter", "Display Reset History", "Show Pay Details", "Pay Scale Details", "Clearing Status", "Maintenance History", "Payment Details"]],
-      ["DE", ["Filter zurücksetzen", "Selektion zurücksetzen", "Zahlungsdetails", "Zurückgesetzten Status anzeigen"]],
-      ["FR", ["Réinitialiser le filtre", "Réinitialiser la sélection"]],
+      ["EN", ["Reset Selection", "Undo Sorting of Selection Fields", "Undo Filter", "Reset Filter", "Clear Selection", "Reset Layout", "Reset Status Filter", "Maintain Variants", "Display Reset History", "Show Pay Details", "Pay Scale Details", "Clearing Status", "Maintenance History", "Payment Details"]],
+      ["DE", ["Filter zurücksetzen", "Varianten pflegen", "Selektion zurücksetzen", "Zahlungsdetails", "Zurückgesetzten Status anzeigen"]],
+      ["FR", ["Réinitialiser le filtre", "Gérer les mises en forme", "Réinitialiser la sélection"]],
       ["ES", ["Restablecer filtro", "Restablecer selección"]],
     ] as const)
       for (const text of texts) expect([text, safeTexts(language, text)]).toEqual([text, true]);

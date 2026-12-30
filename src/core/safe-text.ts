@@ -302,11 +302,12 @@ function nounPairs(text: string): string {
 const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, flags);
 /**
  * Verbs that change what they name, no commit words themselves: beside a safe word they decide ("Purge History",
- * "Maintain Status"). "Pay" before a noun of payroll is no verb ("Pay Scale Details").
+ * "Maintain Status"). Maintaining a list's layouts or variants opens their dialog, where each step is judged. "Pay" before
+ * a noun of payroll is no verb ("Pay Scale Details").
  */
 const CHANGES_RE = oneOf(
-  "purge|overwrite|maintain|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
-    "|überschreiben|pflegen|bezahlen|zahlen|begleichen|widerrufen|purger|écraser|gérer|payer|régler|révoquer|purgar|depurar|sobrescribir|mantener|pagar|liquidar|revocar",
+  "purge|overwrite|maintain(?!\\s+(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
+    "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:les?|la)\\s+(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobrescribir|mantener|pagar|liquidar|revocar",
 );
 /** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. */
 const TAKES_BACK_RE = oneOf(
