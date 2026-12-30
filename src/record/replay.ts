@@ -33,7 +33,7 @@ import { withoutShortcuts } from "../webgui/labels.js";
 import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
-import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions, waitsOn, WriteAnswer } from "./repair.js";
+import { applyCapture, nothingWasSent, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions, WriteAnswer, type WriteState } from "./repair.js";
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
 import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
@@ -81,6 +81,8 @@ export interface ReplayOptions {
   saveBefore?: SaveBefore;
   /** After a failure, leave the transaction with /n (default true; the CLI's --verify and --from do not). Unsaved input is dropped. Fiori: popups are closed and the launchpad's home page is opened; unsaved input keeps the app open. */
   leaveOnFailure?: boolean;
+  /** Called with an action that may write, right before it is sent, or with one SAP answered with a message that it saved. */
+  onWrite?: (action: NormalizedAction) => void;
   /** Called after each step, for progress output. */
   onStep?: (r: StepResult) => void;
   /** Poll pause while waiting for a busy screen to settle, in ms (tests). Default: 250 ms. */
@@ -89,12 +91,12 @@ export interface ReplayOptions {
 
 /**
  * A step that was sent and may have written. `waits`: the popup, warning or error SAP answered it with and still waits on
- * (repair.ts waitsOn); absent when it answered otherwise, or an action after it led on.
+ * (repair.ts waitsOn); absent when it answered otherwise, or an action after it led on. `saved`: SAP said that it saved.
+ * `posts`: the action it said so to, when the guard rated that one no write.
  * @experimental
  */
-export interface SentStep {
+export interface SentStep extends WriteState {
   n: number;
-  waits?: string;
 }
 
 /** @experimental */
@@ -625,9 +627,6 @@ const damagedText = (r: StepResult) =>
     ? "The step may have written to SAP: check there whether it saved before running anything again"
     : "Look at the screen (sap_look), then run the replay again from this step");
 
-/** What the drivers say of a control that is not on the screen (webgui/controls.ts noControlAct): nothing was sent. */
-const NO_CONTROL = /^no control\b/i;
-
 /** At most this many unrecorded windows are answered after one step (VA02 shows two Information popups in a row). */
 const MAX_DETOURS = 5;
 
@@ -867,25 +866,37 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     // The step the person did by hand (verify): not sent again, judged where it led.
     const byHand = options.verify === true && i === from - 1;
     // Whether SAP still waits on the step's write: only then may a repair write after it.
-    const answer = new WriteAnswer(sent.get(i + 1)?.waits);
+    const answer = new WriteAnswer(sent.get(i + 1), screen);
+    let latest: NormalizedAction | undefined;
     const onWrite = () => {
       r.mayHaveWritten = true;
-      answer.sending(true);
+      answer.writing();
+      if (latest) options.onWrite?.(latest);
+    };
+    /** Rated no write, and SAP's answer says it saved (the Enter that acknowledges a Save's warning posts): it may have written all the same (SAP-256). */
+    const heard = (now: ParsedScreen) => {
+      const saved = answer.saved;
+      answer.read(now);
+      if (!answer.saved || saved) return;
+      r.mayHaveWritten = true;
+      if (latest) options.onWrite?.(latest);
     };
     const readStep = async () => {
       const now = await readNow();
-      answer.read(now);
+      heard(now);
       return now;
     };
-    /** Sends an action of the step through the guard. One whose control is not on the screen was not sent: the step is still to do. */
+    /** Sends an action of the step through the guard. One that was not sent (its control is not on the screen) leaves the step still to do. */
     const send = async (action: NormalizedAction, rated?: Assessment, of?: Step, opens = false) => {
       const wrote = r.mayHaveWritten;
       const back = answer.keep();
-      answer.sending(false);
+      answer.sending(action);
+      latest = action;
       return guarded(driver, policy, seen, action, rated, of, onWrite, opens).catch((e) => {
-        const absent = e instanceof ActionError && NO_CONTROL.test(e.message);
-        if (absent && !wrote) delete r.mayHaveWritten;
-        if (absent || e instanceof NotRun || e instanceof GuardRefusal) back();
+        const unsent = nothingWasSent(e);
+        if (unsent && !wrote) delete r.mayHaveWritten;
+        if (unsent || e instanceof GuardRefusal) back();
+        else answer.threw();
         throw e;
       });
     };
@@ -909,7 +920,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (open?.kind === "choice" && options.choices !== "continue")
           throw new RepairRefused(`SAP shows ${a(open.what)} that offers a choice (${(open.ways ?? []).join("; ")}): which one is taken decides what is saved, so a repair does not take it. Record the test on data that shows this screen`);
         if (repair.actions?.length) {
-          const run = await runRepairActions(driver, test, step, repair, vars, screen, send, readStep, test.steps[i - 1], () => writesOn(policy, driver.info), !sent.has(from) || (answer.waits !== undefined && answer.waits === waitsOn(screen))).catch((e) => {
+          const run = await runRepairActions(driver, test, step, repair, vars, screen, send, readStep, test.steps[i - 1], () => writesOn(policy, driver.info), answer).catch((e) => {
             // An action SAP did not take: the repair was tried and did not work.
             if (!(e instanceof RepairRefused) && !(e instanceof GuardRefusal) && r.repair) r.repair.outcome = "failed";
             throw e;
@@ -1003,7 +1014,6 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (byHand) r.warnings.push("done by hand before this run: not sent, judged where it led");
         if (runs) {
           const a0 = Date.now();
-          const prior = screen.status;
           await send(action, undefined, step, fresh).catch((e) => {
             // Not opened (unsaved input, a refusal): the page is still the user's, and is not left either.
             if (fresh) stays = true;
@@ -1012,9 +1022,6 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
           typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
           screen = await readStep();
-          // Rated no write, and SAP's answer says it saved (the Enter that acknowledges a Save's warning posts): it may
-          // have written all the same (SAP-256).
-          if (savedMessage(prior, screen.status)) onWrite();
         }
         phase = "landing";
         if (fresh) ready(screen);
@@ -1046,12 +1053,10 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             );
             break;
           }
-          const prior = screen.status;
           await send(d.action);
           typed = false;
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
           screen = await readStep();
-          if (savedMessage(prior, screen.status)) onWrite();
           const after = await undamaged(readStep, screen, action.timeout, options.pollMs);
           if (!after) {
             r.failures.push(damagedText(r));
@@ -1197,13 +1202,13 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       failed = true;
       const full = await driver.look({ compact: false }).catch(() => undefined);
       seen.view = full;
-      if (full) answer.read(parseScreen(full));
+      if (full) heard(parseScreen(full));
       if (full) {
         result.screenFull = full;
         result.screen = compact(full);
       }
     }
-    if (r.mayHaveWritten) sent.set(i + 1, { n: i + 1, ...(answer.waits !== undefined ? { waits: answer.waits } : {}) });
+    if (r.mayHaveWritten) sent.set(i + 1, { n: i + 1, ...answer.state() });
     options.onStep?.(r);
   }
   // PREPARED stays on the write screen: its input is what the person saves.

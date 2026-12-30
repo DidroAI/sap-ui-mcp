@@ -280,6 +280,9 @@ export class FakeSap implements Surface {
     return "key Control+s";
   }
 
+  /** What an action does in place of the above, by `act` (the fake's own) or not: an Enter that posts, a popup or an error after a save. */
+  acting: ((a: Action, act: (a: Action) => string) => string) | undefined;
+
   driver(): Driver {
     const refresh = async (): Promise<SessionInfo> => {
       this.info = { ...this.info, transaction: this.transaction, title: this.title() };
@@ -307,7 +310,7 @@ export class FakeSap implements Surface {
       act: async (a) => {
         const view = this.view();
         this.inPage = false;
-        const note = this.run(a);
+        const note = this.acting ? this.acting(a, (x) => this.run(x)) : this.run(a);
         this.inPage = a.do === "tree" && this.treeStays;
         if (this.lag) this.stale = { view, left: this.lag };
         return note;

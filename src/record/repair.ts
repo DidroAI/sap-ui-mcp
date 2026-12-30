@@ -21,7 +21,9 @@
  *   - no write sent twice: a step that was sent and may have written takes no
  *     "before" and no "instead", and after it a write is only what SAP still
  *     asks for (a warning, a popup) or a save it refused with an error, as its
- *     answer to that write: not what a later action led to (WriteAnswer);
+ *     answer to that write: not what a later action led to (WriteAnswer). Once SAP
+ *     said that it saved, whatever the guard rated the action, only a popup shown
+ *     with that message is answered, and that action is not sent again;
  *   - no leaving: an okcode that opens a transaction or ends the session is
  *     refused;
  *   - no invented data: a typed value is in the recording or on the screen;
@@ -35,11 +37,12 @@ import { z } from "zod";
 import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
 import { okcodeKind } from "../core/guard.js";
 import { safeWord } from "../core/words.js";
-import type { Assessment, Driver } from "../core/types.js";
+import { ActionError, type Assessment, type Driver, NotRun } from "../core/types.js";
+import { vkeyNumber } from "../sapgui/keys.js";
 import { lostAnswer } from "../batch.js";
 import { captureValue } from "./checks.js";
 import { type Capture, fill, parametriseStep, type SapTest, type Step } from "./format.js";
-import { dialogOf, locate, type ParsedScreen, refOf, stillWorking } from "./screen.js";
+import { dialogOf, locate, type ParsedScreen, refOf, savedMessage, stillWorking } from "./screen.js";
 
 export const MAX_REPAIR_ACTIONS = 4;
 
@@ -169,18 +172,66 @@ export function waitsOn(screen: ParsedScreen): string | undefined {
   return /^[WEA]$/.test(screen.status?.type ?? "") ? `${screen.status?.type}: ${screen.status?.text ?? ""}` : undefined;
 }
 
+/** What names the action when it is asked again: the popups it was done on, and its key or control. Any way to press Enter on the main screen is one. */
+const deedOf = (action: NormalizedAction, screen: ParsedScreen | undefined): string => {
+  const popup = screen?.windows.some((w) => isPopup(w.id)) ? waitsOn(screen) : undefined;
+  if (screen && !popup && confirms(action, screen)) return "enter";
+  return JSON.stringify([popup ?? "", action.do, action.do === "key" ? (vkeyNumber(action.key ?? action.value) ?? action.key) : (action.id ?? action.value ?? "")]);
+};
+
+/** The driver's error says that nothing of the action was sent: its control is not there (webgui/controls.ts noControlAct), SAP GUI has its key off, or the screen moved before it. */
+export const nothingWasSent = (e: unknown): boolean => e instanceof NotRun || (e instanceof ActionError && /^no control\b|virtual key is not enabled/i.test(e.message));
+
+/** What is kept of a step's write from one run to the next (replay.ts SentStep). */
+export interface WriteState {
+  waits?: string;
+  saved?: true;
+  posts?: string;
+}
+
 /**
  * SAP's answer to the last write a step sent, while SAP still waits on it (waitsOn). A success message, or another
- * action that led on from it, leaves none: a write after that would be a second one.
+ * action that led on from it, leaves none: a write after that would be a second one. Once SAP said that it saved, only
+ * a popup shown with that message is left to answer, and what comes after it is no answer to the write.
  */
 export class WriteAnswer {
+  waits: string | undefined;
+  /** SAP said that it saved (screen.ts savedMessage), whatever the guard rated the action. Never unset. */
+  saved: boolean;
+  /** The action SAP answered so though the guard rated it no write (deedOf): the same one would save again. */
+  posts: string | undefined;
+  /** The step sent something that may have written. */
+  wrote: boolean;
   /** No action was sent since the write: what is read is SAP's answer to it. */
   private latest = false;
-  constructor(public waits?: string | undefined) {}
-  /** An action is about to be sent. */
-  sending(write: boolean): void {
-    if (write) this.waits = undefined;
-    this.latest = write;
+  /** The last action sent. `threw`: it ended in an error, so the screen may still be the one from before it. */
+  private last: { write: boolean; deed: string; before: ParsedScreen | undefined; threw: boolean } | undefined;
+  constructor(
+    state?: WriteState,
+    /** The screen as last read. */
+    private at?: ParsedScreen,
+  ) {
+    this.wrote = state !== undefined;
+    this.waits = state?.waits;
+    this.saved = state?.saved === true;
+    this.posts = state?.posts;
+  }
+  /** An action is about to be sent. `on`: the screen it was judged on, when none was read here. */
+  sending(action: NormalizedAction, on?: ParsedScreen): void {
+    this.at ??= on;
+    this.last = { write: false, deed: deedOf(action, this.at), before: this.at, threw: false };
+    this.latest = false;
+  }
+  /** That action may write. */
+  writing(): void {
+    if (this.last) this.last.write = true;
+    this.wrote = true;
+    this.waits = undefined;
+    this.latest = !this.saved;
+  }
+  /** It ended in an error after it was sent. */
+  threw(): void {
+    if (this.last) this.last.threw = true;
   }
   /** SAP's answer did not come: what is read later is not known to be it. */
   lost(): void {
@@ -188,15 +239,41 @@ export class WriteAnswer {
     this.latest = false;
   }
   read(screen: ParsedScreen): void {
-    if (screen.damaged) return;
     if (stillWorking(screen.text) || lostAnswer(screen.text)) return this.lost();
-    const now = waitsOn(screen);
+    this.at = screen;
+    if (this.last && !this.saved && savedMessage(this.last.before?.status, screen.status)) {
+      if (!this.last.write) this.posts = this.last.deed;
+      this.saved = this.wrote = this.latest = true;
+    }
+    if (screen.damaged) return;
+    const popup = screen.windows.some((w) => isPopup(w.id));
+    const now = (this.saved && !popup) || (this.last?.threw && this.shownBefore(screen)) ? undefined : waitsOn(screen);
     if (this.latest || this.waits !== now) this.waits = this.latest ? now : undefined;
+  }
+  /** Did the screen before the last action show this popup, or this warning or error, already? */
+  private shownBefore(screen: ParsedScreen): boolean {
+    const was = this.last?.before;
+    if (!was) return true;
+    const popups = (s: ParsedScreen) => s.windows.filter((w) => isPopup(w.id)).map((w) => w.title).join("\n");
+    if (screen.windows.some((w) => isPopup(w.id))) return popups(was) === popups(screen);
+    return was.status?.type === screen.status?.type && was.status?.text === screen.status?.text;
+  }
+  /** May a repair write on this screen: nothing was written yet, or SAP still shows what it answered the write with. */
+  answers(screen: ParsedScreen): boolean {
+    return !this.wrote || (this.waits !== undefined && this.waits === waitsOn(screen));
+  }
+  /** Would this action be again the one that saved, though rated no write? */
+  again(action: NormalizedAction, screen: ParsedScreen): boolean {
+    return this.posts !== undefined && this.posts === deedOf(action, screen);
+  }
+  /** What the next run needs to know. */
+  state(): WriteState {
+    return { ...(this.waits !== undefined ? { waits: this.waits } : {}), ...(this.saved ? { saved: true as const } : {}), ...(this.posts !== undefined ? { posts: this.posts } : {}) };
   }
   /** The state now, to go back to when an action turns out not to have been sent. */
   keep(): () => void {
-    const was = [this.waits, this.latest] as const;
-    return () => void ([this.waits, this.latest] = was);
+    const was = [this.waits, this.latest, this.last, this.wrote] as const;
+    return () => void ([this.waits, this.latest, this.last, this.wrote] = was);
   }
 }
 
@@ -235,13 +312,14 @@ export async function runRepairActions(
   previous?: Step,
   /** The guard's SAP_WRITE on the session: a surface may judge with it (Fiori, whose draft is typed into). A function: asked before each action (SAP_WRITE_SYSTEMS). */
   writes?: "on" | "off" | (() => "on" | "off"),
-  /** false: the step was sent, and what SAP shows now is not its answer to that write (WriteAnswer): no write goes after it. */
-  answers = true,
+  /** What the step sent before, and what SAP answered: a write goes after it only as that answer asks. `read` and `guarded` tell it what they read and sent. */
+  answer = new WriteAnswer(),
 ): Promise<RepairRun> {
   const steps: Step[] = [];
   const did: string[] = [];
   let commits = 0;
   // SAP answered the step with an error: its write was refused, and may be sent once more after what the error asks for.
+  const answers = answer.answers(screen);
   const refusedBySap = answers && /^[EA]$/.test(screen.status?.type ?? "");
   const asked = waitsOn(screen);
   for (const raw of repair.actions ?? []) {
@@ -270,18 +348,28 @@ export async function runRepairActions(
         throw new RepairRefused(`${actionText(action)} would confirm ${held}, which SAP raised at the write of the step before: confirming it completes that write, and the step being repaired is not that write. The run stops here; a person decides`);
       assessment = { risk: "commit", reason: `it confirms ${held} that SAP raised while saving, which completes the save` };
     }
+    if (answer.again(action, screen)) throw new RepairRefused(`SAP answered ${actionText(action)} at this step with a message that it saved: sending it again could save twice. Check in SAP what it saved`);
     if (assessment.risk === "commit") {
       if (step.risk !== "commit") throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}), and the recorded step does not write: a repair adds no write`);
       if (repair.place === "before") throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}) and the recorded write would run after it: use "instead" or "after"`);
-      if (repair.place === "after" && !refusedBySap && !(answers && writeInFlight(step, previous, screen) === "this" && waitsOn(screen) === asked))
+      const asks = answers && writeInFlight(step, previous, screen) === "this" && waitsOn(screen) === asked;
+      if (answer.saved && !(asks && confirms(action, screen)))
+        throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}), and the recorded write already ran: SAP said that it saved, so this could write twice. Check in SAP what it saved`);
+      if (repair.place === "after" && !refusedBySap && !asks)
         throw new RepairRefused(`${actionText(action)} may write to SAP (${assessment.reason}), and the recorded write already ran: SAP shows no question, warning or error as its answer to that write, so this could write twice. Check in SAP whether it saved`);
       if (commits++) throw new RepairRefused("a repair holds at most one action that may write");
     }
     const before = screen;
+    const saved = answer.saved;
     // The guard decides on the rating used here: with writing off, a confirmation that completes a write is refused as one.
     await guarded(action, assessment);
     did.push(actionText(action));
     screen = await read();
+    if (answer.saved && !saved) {
+      // Rated no write, and it saved: it is the repair's write, and the recorded action does not follow it.
+      if (assessment.risk !== "commit") commits++;
+      if (repair.place === "before") throw new Error(`SAP answered ${actionText(action)} with a message that it saved ("${screen.status?.text ?? ""}"), so the recorded action was not sent after it. Check in SAP what it saved`);
+    }
     const { do: verb, ...rest } = action;
     const found = action.id ? locate(before, action.id) : undefined;
     steps.push({

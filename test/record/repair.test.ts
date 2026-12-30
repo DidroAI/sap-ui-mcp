@@ -355,7 +355,7 @@ describe("what a repair may not do", () => {
     // The save ran and its check failed (another order number).
     const first = await replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false });
     expect(first.steps[4]).toMatchObject({ outcome: "fail", phase: "check", mayHaveWritten: true });
-    expect(sentOf(first)).toEqual([{ n: 5 }]);
+    expect(sentOf(first)).toEqual([{ n: 5, saved: true }]);
     const orders = c.sap.orders.size;
     c.sap.acts = [];
     let sent = sentOf(first);
@@ -377,14 +377,14 @@ describe("what a repair may not do", () => {
       c.sap.status = "E: Enter a quantity";
     };
     await toSave();
-    expect((await next({ from: 5, repair: { ...save, place: "after" } })).steps[0]?.failures[0]).toContain("no question, warning or error as its answer to that write");
+    expect((await next({ from: 5, sent: [{ n: 5 }], repair: { ...save, place: "after" } })).steps[0]?.failures[0]).toContain("no question, warning or error as its answer to that write");
     expect(c.sap.orders.size).toBe(orders);
     // SAP answered the save with that error: it did not save, and the repair's save is the step's.
     sent = [{ n: 5, waits: "E: Enter a quantity" }];
     const again = await next({ from: 5, repair: { ...save, place: "after" } });
     expect(again.steps[0]?.repair?.did).toEqual(['{"do":"key","key":11}']);
     expect(c.sap.orders.size).toBe(orders + 1);
-    expect(sentOf(again)).toEqual([{ n: 5 }]);
+    expect(sentOf(again)).toEqual([{ n: 5, saved: true }]);
   });
 
   test("a repair after a save that ran, then a second one: what the first led to is no answer to the save, and nothing saves again", async () => {
@@ -397,6 +397,98 @@ describe("what a repair may not do", () => {
     const two = await c.call("sap_replay", { name: "create", from: 5, repair: again });
     expect(two.text).toContain("the recorded write already ran");
     expect(c.sap.orders.size).toBe(orders);
+  });
+
+  /** ZA01 whose first screen posts at Enter, rated no write; the first Enter is answered with an error. */
+  const enterPosts = async (steps: number) => {
+    const c = await recordCreate();
+    const t = structuredClone(c.test);
+    t.steps = [...t.steps.slice(0, 3), { action: { do: "key", key: 0 }, risk: "navigate", expect: [{ check: "status", op: "equals", value: "Order 4999 has been saved" }] }].slice(0, steps) as SapTest["steps"];
+    let refused = false;
+    c.sap.acting = (a, act) => {
+      if (a.do !== "key" || a.key !== 0) return act(a);
+      if (!refused) {
+        refused = true;
+        c.sap.status = "E: Try again";
+        return "key Enter";
+      }
+      const note = act(a);
+      return c.sap.screen === "200" ? act({ do: "key", key: 11 }) : note;
+    };
+    await writeFile(join(c.dir, "create.saptest.json"), serializeTest(t));
+    return { ...c, test: t, orders: c.sap.orders.size };
+  };
+
+  test("a repair's Enter that SAP answers with a save counts as the write: no later repair sends the step or that Enter again", async () => {
+    const fill = [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }];
+    const c = await enterPosts(4);
+    const first = await c.call("sap_replay", { name: "create" });
+    expect(first.text).toContain("Try again");
+    const one = await c.call("sap_replay", { name: "create", from: 4, repair: { why: "again", place: "after", actions: [{ do: "key", key: 0 }] } });
+    expect(one.text).toContain("Step 4 may have written");
+    expect(one.text).not.toContain("To go on from step 4");
+    expect(c.sap.orders.size).toBe(c.orders + 1);
+    const instead = await c.call("sap_replay", { name: "create", from: 4, repair: { why: "fill it in", place: "instead", actions: fill } });
+    expect(instead.text).toContain("this step was sent and may have written");
+    for (const key of [0, "Enter"]) {
+      const after = await c.call("sap_replay", { name: "create", from: 4, repair: { why: "fill it in", place: "after", actions: [fill[0], { do: "key", key }] } });
+      expect(after.text).toContain("sending it again could save twice");
+    }
+    expect((await c.call("sap_replay", { name: "create", from: 4 })).text).toContain("step 4 was sent by the run before");
+    expect(c.sap.orders.size).toBe(c.orders + 1);
+  });
+
+  test('a repair "before" that SAP answers with a save: the recorded action does not follow it', async () => {
+    const c = await enterPosts(4);
+    await replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false });
+    const r = await replay(c.sap.driver(), c.policy, c.test, { from: 4, leaveOnFailure: false, repair: { why: "again", place: "before", actions: [{ do: "key", key: 0 }] } });
+    expect(r.steps[0]?.failures[0]).toContain("the recorded action was not sent after it");
+    expect(r.steps[0]).toMatchObject({ mayHaveWritten: true, repair: { outcome: "failed" } });
+    expect(sentOf(r)).toEqual([{ n: 4, saved: true, posts: "enter" }]);
+    expect(c.sap.orders.size).toBe(c.orders + 1);
+  });
+
+  test("a save message shown with a question: the question can be answered, and what comes after it is no answer to the save", async () => {
+    const c = await recordCreate();
+    c.sap.acting = (a, act) => {
+      const open = c.sap.popups.length;
+      const note = act(a);
+      if (a.do === "key" && a.key === 11) c.sap.popups = [{ title: "Output", text: "Print the order now?", question: true }];
+      if (open && !c.sap.popups.length) c.sap.status = "E: No printer is set for this user";
+      return note;
+    };
+    const orders = c.sap.orders.size;
+    const go = (actions: unknown[]) => c.call("sap_replay", { name: "create", from: 5, repair: { why: "x", place: "after", actions } });
+    await c.call("sap_replay", { name: "create" });
+    expect(c.sap.orders.size).toBe(orders + 1);
+    // Not another save, while the question is open.
+    expect((await go([{ do: "key", key: 11 }])).text).toContain("SAP said that it saved");
+    expect((await go([{ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }])).text).toContain("No printer is set");
+    const again = await go([{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }, { do: "key", key: 11 }]);
+    expect(again.text).toContain("SAP said that it saved");
+    expect(c.sap.orders.size).toBe(orders + 1);
+  });
+
+  test("a save that ended in an error: a warning shown before it is not SAP's answer to it, a new one is", async () => {
+    for (const [after, sent] of [["W: Check the date", false], ["W: Credit limit", true]] as const) {
+      const c = await recordCreate();
+      let saves = 0;
+      c.sap.acting = (a, act) => {
+        if (a.do === "key" && a.key === 11) {
+          if (saves++) return "key Control+s";
+          c.sap.status = after;
+          throw new Error("timed out");
+        }
+        const note = act(a);
+        if (c.sap.screen === "200") c.sap.status = "W: Check the date";
+        return note;
+      };
+      const t = structuredClone(c.test);
+      const first = await replay(c.sap.driver(), c.policy, t, { leaveOnFailure: false });
+      expect(first.steps[4]).toMatchObject({ outcome: "fail", mayHaveWritten: true });
+      await replay(c.sap.driver(), c.policy, t, { from: 5, leaveOnFailure: false, sent: sentOf(first), repair: { why: "x", place: "after", actions: [{ do: "key", key: 11 }] } });
+      expect([after, saves]).toEqual([after, sent ? 2 : 1]);
+    }
   });
 
   test("a warning SAP answered the save with, then a repair that was refused: the Enter that acknowledges it still goes", async () => {

@@ -22,6 +22,7 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { NormalizedAction } from "../core/action.js";
 import { atomicWrite } from "../core/files.js";
 import { parseTest, type SapTest, serializeTest, type Step } from "../record/format.js";
 import type { Phase, Repair } from "../record/repair.js";
@@ -30,7 +31,7 @@ import { registry } from "../runner/collect.js";
 import { loadTestFilesAsModules } from "../runner/esm.js";
 import { withTestRegistry } from "../runner/turn.js";
 import { lockPathFor } from "./lock.js";
-import type { Sap } from "./session.js";
+import { type Sap, sentText } from "./session.js";
 import { Drift, type VerifySummary } from "./verify.js";
 
 /**
@@ -233,12 +234,11 @@ async function runVerifiedCode<P>(sap: Sap, code: VerifiedCode<P>, params: P, op
 }
 
 async function runVerifiedRecording(sap: Sap, recording: SapTest | string, options: RunVerifiedOptions = {}): Promise<RunVerifiedResult> {
-
   const t0 = Date.now();
   const path = typeof recording === "string" ? recording : undefined;
   let test: SapTest = typeof recording === "string" ? parseTest(await readFile(recording, "utf8")) : structuredClone(recording);
   const driver = await sap.registry.driver(sap.sessionId);
-  const base = { ...(options.screens ? { screens: options.screens } : {}), leaveOnFailure: false };
+  const base = { ...(options.screens ? { screens: options.screens } : {}), leaveOnFailure: false, onWrite: (a: NormalizedAction) => void (sap.mayHaveWritten ??= sentText(a)) };
   const out: RunVerifiedResult = { passed: false, runs: [], fallbacks: 0, changes: [], ms: 0 };
   const max = options.maxRepairs ?? 5;
   const tries = new Map<number, number>();

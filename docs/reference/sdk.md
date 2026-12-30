@@ -539,7 +539,7 @@ A `Drift` names where and what:
 | --- | --- |
 | `step`, `ordinal` | the `sap.step` block (`""` outside any) and which run of it, from 1 |
 | `actionIndex` | the action's place in that block, from 0 |
-| `phase` | `act`: the action could not run; `landing`: it led elsewhere; `check`: the screen is the same, with a new error (E or A) in the status bar |
+| `phase` | `act`: the action could not run; `landing`: it led elsewhere, or it may have written and then ended with an error; `check`: the screen is the same, with a new error (E or A) in the status bar |
 | `code`, `site` | the SDK line of the action, and `file:line` where the code ran it |
 | `expected`, `actual` | the lock's entry for the action, and the screen and status it led to |
 | `screen` | the screen now, compact, as an agent reads it |

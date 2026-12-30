@@ -36,7 +36,7 @@ import { cancelPopup, detour, popupOf } from "../record/replay.js";
 import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../record/screen.js";
 import { lostAnswer, sinceJudged, where } from "../batch.js";
 import { callOf, codeOf, draftTest } from "./code.js";
-import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions } from "./verify.js";
+import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions, type VerifySend } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
 import { OData } from "./odata.js";
 
@@ -206,7 +206,7 @@ const SAYABLE = new Set(["do", "id", "button", "node", "row", "col", "to", "how"
  * An action as the test wrote it, without what it types: sap.key(11), sap.set("ctxtVBAK-VBELN"). The runner puts it in
  * its reports, which mask a secret-looking field only when SAP_MASK_FIELDS lists it.
  */
-function sentText(a: Action): string {
+export function sentText(a: Action): string {
   // A command's parameters are typed values too: "/*XK03 RF02K-LIFNR=...".
   if (a.do === "okcode") return callOf({ do: "okcode", value: String(a.value ?? "").trim().split(/\s/)[0] ?? "" });
   const typed = Object.keys(a).some((k) => a[k] !== undefined && !SAYABLE.has(k) && !(k === "key" && a.do === "key"));
@@ -630,7 +630,7 @@ export class Sap {
   /** What the verifier runs actions and reads screens with. */
   private readonly host: VerifyHost = {
     landingTimeout: () => this.timeout,
-    perform: (a, rated) => this.perform(a, rated),
+    perform: (a, rated, onSend) => this.perform(a, rated, false, onSend),
     screen: async () => readSettled(async () => (await this.driver()).look({ compact: false }), 15_000, this.pollMs),
     look: async () => (await this.driver()).look({ compact: true }),
     driver: () => this.driver(),
@@ -664,8 +664,8 @@ export class Sap {
     }
   }
 
-  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. `noWrite`: refused when it may write, with writes on too (reset). */
-  private async perform(asked: NormalizedAction, rated?: Assessment, noWrite = false): Promise<Performed> {
+  /** One action through the guard, the driver and the trace; no lock. `rated`: a repair's own rating of it. `noWrite`: refused when it may write, with writes on too (reset). `onSend`: called right before it is sent. */
+  private async perform(asked: NormalizedAction, rated?: Assessment, noWrite = false, onSend?: VerifySend): Promise<Performed> {
     let action = asked;
     const field = commandFieldRefusal(action);
     if (field) {
@@ -763,6 +763,7 @@ export class Sap {
       const call = sentText(action);
       // A changed Fiori draft is on the server at once: it counts too, as in the ledger (ledger.ts mayHaveWritten).
       if (assessment.risk === "commit" || assessment.changesDraft) this.mayHaveWritten ??= call;
+      onSend?.(assessment.risk, parseScreen(judged));
       this.inFlight = call;
       this.unanswered = true;
       try {

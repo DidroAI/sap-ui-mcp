@@ -309,6 +309,10 @@ cannot change ([`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/bl
   `before` and no `instead`. After it, a write is only what SAP still asks for
   (the warning, the popup) or a save it refused with an error, while the
   screen still shows that answer: an error an earlier repair led to is none.
+  Once SAP said that it saved, whatever the guard rated the action, only a
+  popup shown with that message can be answered, and an Enter SAP answered so
+  is not sent again. After a `before` repair that saved, the recorded action
+  is not sent.
   `sap_replay` remembers these steps for each recording and session while its
   server runs, also when the recording is edited in between, and does not
   resume at or before one either, but with `verify`. After a
