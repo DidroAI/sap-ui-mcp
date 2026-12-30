@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import { Ledger, stateHome } from "../../src/ledger.js";
-import { exportCommand, replayCommand } from "../../src/record/cli.js";
+import { checksCommand, exportCommand, importCommand, replayCommand } from "../../src/record/cli.js";
 import { registerCodeTools } from "../../src/record/code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../../src/record/export/index.js";
 import { tsString } from "../../src/record/export/playwright.js";
@@ -656,6 +656,49 @@ async function recordDisplay() {
   await s.rec("stop");
   return { ...s, test: await s.file("display.saptest.json") };
 }
+
+describe("the options of replay, export, import and checks", () => {
+  test("an option replay does not have is refused with the closest one, before a session is looked for", async () => {
+    const { dir, policy } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const none = () => {
+      throw new Error("a surface was asked for");
+    };
+    const run = (...args: string[]) => replayCommand([file, ...args], none, policy, () => {});
+    await expect(run("--verfy")).rejects.toThrow("Unknown option --verfy: did you mean --verify?");
+    await expect(run("--until-writes")).rejects.toThrow("Unknown option --until-writes: did you mean --until-write?");
+    await expect(run("--dry-run")).rejects.toThrow(/^Unknown option --dry-run\.\nUsage: sap-ui-automation replay <file>.*\[--verify\]/);
+    await expect(run("-s", "2")).rejects.toThrow("Unknown option -s.");
+    await expect(run("--verify=5")).rejects.toThrow('--verify takes no value (got "--verify=5")');
+    for (const args of [["--junit"], ["--junit="], ["--junit", "--json"]]) await expect(run(...args)).rejects.toThrow("--junit needs a value: --junit <value> or --junit=<value>");
+    // Right options: only then the surfaces.
+    await expect(run("--verify", "--from=5")).rejects.toThrow("a surface was asked for");
+  });
+
+  test("--flag=value is --flag value", async () => {
+    const { dir, sap, policy } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const report = join(dir, "r.xml");
+    sap.acts = [];
+    expect(await replayCommand([file, "--var=customer=3300", `--junit=${report}`], [sap], policy, () => {})).toBe(0);
+    expect(sap.acts.find((a) => a.id === "ctxtZORD-KUNNR")?.value).toBe("3300");
+    expect(await readFile(report, "utf8")).toContain("<testsuite");
+    const out: string[] = [];
+    expect(await exportCommand([file, "--to=gherkin", "--out=-"], (l) => out.push(l))).toBe(0);
+    expect(out.join("\n")).toContain("Feature:");
+  });
+
+  test("export, import and checks refuse one too, and write nothing", async () => {
+    const { dir } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const before = await readdir(dir);
+    await expect(exportCommand([file, "--to", "vbs", "--ouput", "x.vbs"], () => {})).rejects.toThrow("Unknown option --ouput: did you mean --out?");
+    await expect(exportCommand([file, "--to", "vbs", "--overwrite"], () => {})).rejects.toThrow("Unknown option --overwrite.");
+    await expect(importCommand([join(dir, "a.vbs"), "--nmae=x"], () => {})).rejects.toThrow("Unknown option --nmae: did you mean --name?");
+    await expect(checksCommand([file, "--acept", "all"], () => {})).rejects.toThrow("Unknown option --acept: did you mean --accept?");
+    expect(await readdir(dir)).toEqual(before);
+  });
+});
 
 describe("replay: the screen is read again right before each action", () => {
   /** SAP changes the screen once the guard has judged `on`: what the look right before the act shows then. */
