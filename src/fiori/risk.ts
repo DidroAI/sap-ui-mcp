@@ -1200,6 +1200,8 @@ export interface KeyContext extends RuleContext {
   unanswered?: number | undefined;
   /** The focus is in a frame this server does not read (a BSP page, a Web Dynpro app not recognised as one): only Tab and Shift+Tab are known to stay in the page, and Back is the launchpad's. */
   unreadFocus?: boolean | undefined;
+  /** The focus is on no SAPUI5 control (ui5.ts ControlResult.foreign): on a page that draws its own content ("all"), or on a button or field of the page's own beside SAPUI5's ("press"). */
+  foreignFocus?: "all" | "press" | undefined;
 }
 
 const SEARCH_VERBS = new Set(["search", "filter", "find", "query", "lookup", "suggest"]);
@@ -1386,6 +1388,9 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     // Back is no key into the frame: it presses the launchpad's own back button or goes back in the top frame's history.
     if (ctx.unreadFocus && k.name !== "tab" && k.name !== "shift+tab" && k.name !== "back")
       return { risk: "commit", reason: `key ${k.press}: the focus is in a frame this server does not read, so what the key lands on is not known. To leave it, use key Back or open another app` };
+    // The same on what the page draws itself: an SAP Analytics Cloud story's buttons are no SAPUI5 controls (#368).
+    if ((ctx.foreignFocus === "all" && k.name !== "tab" && k.name !== "shift+tab" && k.name !== "back") || (ctx.foreignFocus === "press" && /^(enter|space|delete|backspace)$/.test(k.name)))
+      return { risk: "commit", reason: `key ${k.press}: the focus is on a part of the page that is no SAPUI5 control, so what the key does there is not known` };
     if (k.name === "delete" || k.name === "backspace") {
       const f = ctx.focused;
       if (f && focused.every((x) => !!x && fieldType(x) && !isButton(x))) return { risk: "navigate", reason: `key ${k.press} in ${label(f)}` };
