@@ -296,8 +296,8 @@ export function resolveIn(view: string, ident: string): string {
   const r = resolveId(ids, ident);
   // "cntlGRID1/shell" on a screen without that grid named the one other "shell" (the menu tree of SAP Easy
   // Access, live 2026-11-23): a shell is named by its container, which must be in the id found. So is an element of an
-  // HTML viewer ("cntlHTML/shell/html[2]"): its number alone would name one of another viewer.
-  if ("id" in r && /\/shell(cont)?(\[\d+\])?(\/html\[\d+\])?$/.test(ident.trim()) && !names(r.id, ident.trim().replace(/^wnd\[\d+\]\//, ""))) return ident.trim();
+  // HTML viewer ("cntlHTML/shell/html[2]"): its number alone would name one of another viewer. Case is ignored, as resolveId does.
+  if ("id" in r && /\/shell(cont)?(\[\d+\])?(\/html\[\d+\])?$/i.test(ident.trim()) && !names(r.id.toLowerCase(), ident.trim().toLowerCase().replace(/^wnd\[\d+\]\//, ""))) return ident.trim();
   if ("id" in r) return r.id;
   if ("several" in r) throw new ActionError(severalText(ident, r.several, shortIds(ids)));
   // A field's SAP name (POST) that fits several controls of the topmost window, a field over its label: the
