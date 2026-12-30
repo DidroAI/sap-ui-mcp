@@ -561,7 +561,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
   const stuck = new Stuck(Date.now, stuckMinMs);
   /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
-  const callOn = new AsyncLocalStorage<{ session?: SessionInfo }>();
+  const callOn = new AsyncLocalStorage<{ session?: SessionInfo; found: Map<string, SessionInfo> }>();
   /**
    * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
    * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
@@ -571,7 +571,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    */
   async function watched(call: () => Promise<CallToolResult>): Promise<CallToolResult> {
     const mark = views.mark;
-    const on: { session?: SessionInfo } = {};
+    const on: { session?: SessionInfo; found: Map<string, SessionInfo> } = { found: new Map() };
     const r = await callOn.run(on, call);
     const first = r.content[0];
     if (!on.session || first?.type !== "text") return r;
@@ -579,11 +579,20 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
   }
 
-  /** The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`). */
+  /**
+   * The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`).
+   * Found once per call: sap_act asks several times (what "app" means, then the action), and a sap_use of a parallel call
+   * in between must not move it to another session. A session the call itself opens is named by its own id.
+   */
   async function targetOf(ref: string | undefined): Promise<SessionInfo> {
-    const info = await registry.target(ref);
     const call = callOn.getStore();
-    if (call) call.session ??= info;
+    const found = call?.found.get(ref ?? "");
+    if (found) return found;
+    const info = await registry.target(ref);
+    if (call) {
+      call.session ??= info;
+      call.found.set(ref ?? "", info);
+    }
     return info;
   }
 
