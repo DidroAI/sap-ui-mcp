@@ -16,7 +16,7 @@ import { browserMode } from "../../src/browser/launch.js";
 import { shippedAgents, shippedSkills } from "../../src/cli/skills.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfacesFromEnv } from "../../src/surfaces.js";
 import { downloadDir } from "../../src/webgui/files.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -52,7 +52,7 @@ describe("Claude Desktop extension manifest", () => {
   });
 
   test("the server and the SDK report the package's version (--version, serverInfo, recordings)", async () => {
-    const { SERVER_VERSION } = await import("../../src/server.js");
+    const { SERVER_VERSION } = await import("../../src/mcp/server.js");
     const { SDK_VERSION } = await import("../../src/sdk/session.js");
     expect(SERVER_VERSION).toBe(pkg.version);
     expect(SDK_VERSION).toBe(pkg.version);

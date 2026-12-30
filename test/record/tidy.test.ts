@@ -7,7 +7,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError, type Driver } from "../../src/core/types.js";
 import { exportSapTs } from "../../src/record/export/sap-ts.js";
 import { exportTidy, keyName } from "../../src/record/export/sap-ts-tidy.js";
-import { FORMAT, type SapTest, type Step } from "../../src/record/format.js";
+import { FORMAT, type SapTest, type Step } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { tidy, verifyTidy } from "../../src/record/tidy.js";
 import { resolveConfig } from "../../src/runner/config.js";

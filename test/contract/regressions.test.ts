@@ -17,8 +17,7 @@ import type { DiagTable } from "../../src/diag/index.js";
 import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { parseScreen } from "../../src/record/screen.js";
-import { parseGrid } from "../../src/sdk/locators.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { cookieIdentity } from "../../src/webgui/screen.js";
 import { devToolsActivePort } from "../helpers/devtools-port.js";
@@ -27,6 +26,7 @@ import { openDiag } from "./methods/diag.js";
 import { SapGuiWorld } from "./methods/sapgui.js";
 import { CHROME, closeChrome, openWebGui } from "./methods/webgui.js";
 import { ORDER_EN } from "./scenario.js";
+import { parseGrid } from "../../src/screen/grid.js";
 
 afterAll(closeChrome);
 

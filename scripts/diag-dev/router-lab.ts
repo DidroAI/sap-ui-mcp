@@ -35,7 +35,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { diagRouterCommand } from "../../src/cli/diag-router.js";
-import { alive } from "../../src/cli/local.js";
+import { alive } from "../../src/core/local.js";
 import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
 import { diagPort } from "../../src/sapgui-diag/port.js";
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";

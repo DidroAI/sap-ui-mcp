@@ -147,7 +147,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       out.ui5 = String(c.getMetadata?.()?.getName?.() ?? "");
       const text = str(c.getText?.()) || str(c.getTitle?.()) || str(c.getHeader?.()) || str(c.getTooltip_AsString?.());
       if (text) out.text = text;
-      // As the view reader names them (record/fiori-screen.ts): a button and a checkbox by their text, a tile by its header and subheader.
+      // As the view reader names them (screen/fiori-screen.ts): a button and a checkbox by their text, a tile by its header and subheader.
       if (isA(c, "sap.m.Button") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) out.label = str(c.getText?.()) || str(c.getTooltip_AsString?.());
       else if (isA(c, "sap.m.GenericTile")) out.label = [str(c.getHeader?.()), str(c.getSubheader?.())].filter(Boolean).join(" - ");
       const bt = c.getType?.();

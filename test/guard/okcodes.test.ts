@@ -8,7 +8,7 @@
  *   "/o*SE38") meet the lists; with writes off they stay refused as before.
  */
 import { describe, expect, test } from "bun:test";
-import { type BatchContext, batchRefusal } from "../../src/batch-runner.js";
+import { type BatchContext, batchRefusal } from "../../src/mcp/batch-runner.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, leavesTransaction, listRefusal, okcodeKind, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";

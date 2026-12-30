@@ -111,7 +111,7 @@ export const TYPED = "(typed, sent with the next Enter)";
 /**
  * The status bar line: `sbar  status  E: text  (V1 302)`, the form the
  * scripting and Web GUI views write, which the server reads (statusTop,
- * withStatus) and record/screen.ts parses. A termination (A) or exit (X)
+ * withStatus) and screen/screen.ts parses. A termination (A) or exit (X)
  * message is marked: SAP ends the transaction.
  */
 export function statusLine(m: DiagStatus): string {

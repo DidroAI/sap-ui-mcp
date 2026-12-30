@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { parseTest } from "../../src/record/format.js";
+import { parseTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
 import { type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";

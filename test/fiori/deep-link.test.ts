@@ -15,7 +15,7 @@ import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { ActionError } from "../../src/core/types.js";
 import { ui5DeepLink, ui5FilterList, ui5ObjectShown } from "../../src/fiori/deeplink.js";
 import { ui5Apps } from "../../src/fiori/driver.js";
-import { callOf } from "../../src/sdk/code.js";
+import { callOf } from "../../src/screen/code.js";
 import { assessAction, intentOf, opensEditMode } from "../../src/fiori/risk.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
@@ -430,7 +430,7 @@ describe("sap_act: open's key at the top level (fake surface)", () => {
   const serve = async (transaction: string) => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/server.js");
+    const { createServer } = await import("../../src/mcp/server.js");
     const { FakeSurface } = await import("../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add({ id: "chrome:1", system: "XYZ", transaction }, { view: `FIORI  ${transaction}  system XYZ/100\nPAGE List` });
@@ -491,7 +491,7 @@ describe("an open by title leaves an app the lists refuse when its intent is all
   test("sap_act: the title of an allowed app opens it; one that resolves to nothing allowed is refused, said for Fiori", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/server.js");
+    const { createServer } = await import("../../src/mcp/server.js");
     const { FakeSurface } = await import("../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add(

@@ -23,19 +23,19 @@ import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, policyOn, preparedStep, sessionRefusal, stayRefusal, systemRefusal, writesOn } from "../core/guard.js";
-import { refusedOn, SECRET_NAME } from "../ledger.js";
+import { refusedOn, SECRET_NAME } from "../act/ledger.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, NotRun } from "../core/types.js";
 import { compact } from "../core/compact.js";
-import { judgedAgain, type Judgement, runsToo } from "../late-change.js";
-import { lostAnswer, samePlace, sinceJudged, where as placeOf } from "../batch.js";
+import { judgedAgain, type Judgement, runsToo } from "../act/late-change.js";
+import { lostAnswer, samePlace, sinceJudged, where as placeOf } from "../act/batch.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { withoutShortcuts } from "../webgui/labels.js";
 import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
-import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
+import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "../screen/format.js";
 import { applyCapture, nothingWasSent, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions, WriteAnswer, type WriteState } from "./repair.js";
-import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "./screen.js";
-import { fioriControl } from "./fiori-screen.js";
+import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "../screen/screen.js";
+import { fioriControl } from "../screen/fiori-screen.js";
 import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
 
 /** @experimental */
@@ -267,7 +267,7 @@ async function stillAsJudged(j: Judgement, rated: boolean): Promise<void> {
  */
 async function guarded(driver: Driver, given: Policy, seen: Seen, asked: NormalizedAction, rated?: Assessment, step?: Step, onWrite?: () => void, fresh = false): Promise<string> {
   let action = asked;
-  // Each refusal is also said in the ledger of a watched driver (src/ledger.ts).
+  // Each refusal is also said in the ledger of a watched driver (src/act/ledger.ts).
   const refuse = (why: string, risk?: string, prepared?: string) => {
     refusedOn(driver, action, why, risk);
     return new GuardRefusal(`refused: ${why}`, prepared);

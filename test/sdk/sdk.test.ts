@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { type NormalizedAction, normalizeAction } from "../../src/core/action.js";
 import { decide } from "../../src/core/guard.js";
 import { ActionError, type Action, type Assessment, type Driver, type SessionInfo, type Surface } from "../../src/core/types.js";
-import { parseTest } from "../../src/record/format.js";
+import { parseTest } from "../../src/screen/format.js";
 import { bareLabel, callOf, codeOf, connect, draftTest, expect, ExpectError, parseGrid, policyOf, Refused } from "../../src/sdk/index.js";
 import { withPollMs } from "../../src/sdk/session.js";
 import { onFakeClock } from "../helpers/advancing-fake-clock.js";

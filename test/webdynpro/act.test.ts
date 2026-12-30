@@ -10,8 +10,8 @@ import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "
 import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { sinceJudged } from "../../src/batch.js";
-import { stillWorking } from "../../src/record/screen.js";
+import { sinceJudged } from "../../src/act/batch.js";
+import { stillWorking } from "../../src/screen/screen.js";
 import { ActionError } from "../../src/core/types.js";
 import { afterFirst, clickFailed, inputFailed, tokensGone } from "../../src/webdynpro/act.js";
 import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";

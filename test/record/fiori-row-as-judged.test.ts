@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { findRow } from "../../src/record/rows.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";

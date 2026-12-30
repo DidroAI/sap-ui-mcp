@@ -1,6 +1,6 @@
 /**
  * readTable (GitHub #303) and the guard, on SE16N's screens as SAP GUI scripting (the host's facts) and Web GUI (the
- * reader's view) give them, with SAP_WRITE=off: each step readTable sends (src/read-table.ts) is judged a read or a
+ * reader's view) give them, with SAP_WRITE=off: each step readTable sends (src/mcp/read-table.ts) is judged a read or a
  * navigation and runs; SE16N's own functions that write (Delete All Entries, Save) are still refused. Synthetic screens,
  * built like the live ones of the 2026-12-16 capture; no SAP data.
  */

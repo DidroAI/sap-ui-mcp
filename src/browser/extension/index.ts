@@ -59,7 +59,7 @@ export async function extensionRelay(env: Env = process.env): Promise<ExtensionR
   starting = (async () => {
     const port = wantedPort(env);
     // The server's version goes in the relay's hello. Loaded here, not at the top: server.ts is large.
-    const { SERVER_VERSION } = await import("../../server.js");
+    const { SERVER_VERSION } = await import("../../mcp/server.js");
     const r = new ExtensionRelay({ code: readOrCreateCode(env).code, version: SERVER_VERSION, ...(port !== undefined ? { port } : {}) });
     await r.start();
     if (panel) r.setPanel(panel);
@@ -366,7 +366,7 @@ let unwire: (() => void) | undefined;
 let unwatch: (() => void) | undefined;
 
 /**
- * Wires a relay to this process's recorder: the side panel's Start and Stop (record/panel.ts), the
+ * Wires a relay to this process's recorder: the side panel's Start and Stop (mcp/record-panel.ts), the
  * "recording" notes, and the extension's managed policy recordingDisabled, which refuses a person
  * recording in the extension's tabs however it is started (the panel, sap_record watch, the CLI).
  */

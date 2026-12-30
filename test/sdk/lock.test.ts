@@ -3,7 +3,7 @@ import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ActionError } from "../../src/core/types.js";
-import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, type ReplayDrift, runVerified, type Sap } from "../../src/sdk/index.js";
 import { configFor } from "../../src/runner/config.js";
 import { runTests } from "../../src/runner/run.js";
@@ -605,7 +605,7 @@ describe("branches and modes", () => {
       file,
       `import type { Sap } from ${SDK};\nimport { test } from ${RUNNER};\nexport async function show(sap: Sap, p: { order: string }) {\n  await sap.okcode("/nZA03");\n  await sap.set("ctxtZORD-VBELN", p.order);\n  await sap.key("Enter");\n}\ntest.describe("orders", () => {\n  test("shows 5000", async ({ sap }) => show(sap, { order: "5000" }));\n});\n`,
     );
-    const { registry } = await import("../../src/runner/collect.js");
+    const { registry } = await import("../../src/sdk/collect.js");
     const r = await runVerified((await session()).sap, { file, export: "show" }, { order: "5000" });
     bunExpect(r.error?.message).toBeUndefined();
     bunExpect(r.passed).toBe(true);

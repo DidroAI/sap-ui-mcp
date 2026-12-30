@@ -159,7 +159,7 @@ const env: Record<string, string> = {
 };
 if (!env.SAP_CHROME_CDP) throw new Error("SAP_CHROME_CDP is not set: point it at a Chrome with a Web GUI tab that is logged on");
 
-const { createServer } = (await import(`${SRC}/src/server.ts`)) as typeof import("../../src/server.js");
+const { createServer } = (await import(`${SRC}/src/server.ts`)) as typeof import("../../src/mcp/server.js");
 const { policyFromEnv } = (await import(`${SRC}/src/core/guard.ts`)) as typeof import("../../src/core/guard.js");
 const { webguiSurface } = (await import(`${SRC}/src/webgui/index.ts`)) as typeof import("../../src/webgui/index.js");
 

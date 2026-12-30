@@ -9,7 +9,7 @@
  * examples.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { UNCHANGED } from "../../src/server.js";
+import { UNCHANGED } from "../../src/mcp/server.js";
 import { passedMessages } from "../../src/sapgui-diag/index.js";
 import { FLOWS, type Measured, runFlow } from "./flows.js";
 

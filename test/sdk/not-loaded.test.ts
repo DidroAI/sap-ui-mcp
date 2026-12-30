@@ -10,7 +10,7 @@ import { afterEach, describe, expect as bunExpect, test } from "bun:test";
 import { type Action, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
 import { captureValue, evaluate } from "../../src/record/checks.js";
-import { parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { connect, expect, findButton, parseGrid } from "../../src/sdk/index.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 
@@ -133,7 +133,7 @@ describe("T: the view says a field's value has not loaded (fiori/ui5.ts)", () =>
   });
 });
 
-describe("T: the screen parsed keeps it (record/fiori-screen.ts)", () => {
+describe("T: the screen parsed keeps it (screen/fiori-screen.ts)", () => {
   test("the field and its wrapper are not loaded; a loaded one is", () => {
     const c = parseScreen(objectPage("not loaded")).controls.find((x) => x.id === FIELD);
     bunExpect(c?.notLoaded).toBe(true);

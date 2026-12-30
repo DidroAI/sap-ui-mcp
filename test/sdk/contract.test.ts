@@ -14,7 +14,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
-import { FILE_SUFFIX, testSchema } from "../../src/record/format.js";
+import { FILE_SUFFIX, testSchema } from "../../src/screen/format.js";
 import { CONFIG_NAMES, resolveConfig } from "../../src/runner/config.js";
 import { lockPathFor, lockSchema } from "../../src/sdk/lock.js";
 import { names, page, sections, tables } from "../helpers/docs-helpers.js";
@@ -362,7 +362,8 @@ describe("what the contract test catches", () => {
     program(
       {
         "src/sdk/session.ts": (t) => t.replace(/(\n {2}timeout\?: )number;/, "$1string;"),
-        "src/sdk/locators.ts": (t) => t.replace(/\n(\s+)async rowCount\(/, "\n$1/** @experimental */\n$1async rowCount(").replace(/(export interface RowsFound \{[\s\S]*?\n {2}read: )number;/, "$1string;"),
+        "src/sdk/locators.ts": (t) => t.replace(/\n(\s+)async rowCount\(/, "\n$1/** @experimental */\n$1async rowCount("),
+        "src/screen/grid.ts": (t) => t.replace(/(export interface RowsFound \{[\s\S]*?\n {2}read: )number;/, "$1string;"),
         "src/runner/index.ts": (t) => `${t}export const extra = 1;\n/** @experimental */\nexport const extraExperimental = 1;\n`,
       },
       base,

@@ -13,7 +13,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../../test/contract/contract.js";
 import { FioriWorld } from "../../test/contract/methods/fiori.js";
 import { ORDER_EN } from "../../test/contract/scenario.js";

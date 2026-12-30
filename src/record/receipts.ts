@@ -24,12 +24,12 @@ import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { z } from "zod";
-import { privateDir } from "../cli/local.js";
+import { privateDir } from "../core/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { readRegular } from "../core/files.js";
 import { masker } from "../core/mask.js";
-import { slug } from "./format.js";
-import type { SapTest } from "./format.js";
+import { slug } from "../screen/format.js";
+import type { SapTest } from "../screen/format.js";
 import type { ReplayResult } from "./replay.js";
 
 const run = z.object({

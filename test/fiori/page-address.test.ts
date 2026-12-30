@@ -102,7 +102,7 @@ describe("open refuses an address with … (part of it was left out)", () => {
   test("two-way: the marked address sends nothing with writes on or off; the whole address opens with writes off", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/server.js");
+    const { createServer } = await import("../../src/mcp/server.js");
     const { FakeSurface } = await import("../helpers/fakes.js");
     for (const write of ["off", "on"]) {
       const fiori = new FakeSurface("fiori");
@@ -535,7 +535,7 @@ describe("an open that showed SAP's message page in place of its object: no erro
   const server = async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/server.js");
+    const { createServer } = await import("../../src/mcp/server.js");
     const { FakeSurface } = await import("../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add(

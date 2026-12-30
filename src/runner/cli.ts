@@ -15,9 +15,9 @@ import type { Surface } from "../core/types.js";
 import { configFor, type ReporterName, type ResolvedConfig, TRACE_MODES, type TraceMode } from "./config.js";
 import { reporters, type TraceHtml } from "./reporters.js";
 import { collect, plan, runTests, selectFiles } from "./run.js";
-import { testReceiptsDir, writeTestReceipts } from "../record/test-receipts.js";
+import { testReceiptsDir, writeTestReceipts } from "./test-receipts.js";
 import { readRegular } from "../core/files.js";
-import type { Env } from "../cli/local.js";
+import type { Env } from "../core/local.js";
 import { DebugRun, debugHost, spawnHost, startCommand, stepCommand, terminalAsk } from "./debug.js";
 
 export const TEST_HELP = `  sap-ui-automation test [files or filters] [--config f] [--project p] [--reporter list,junit,json,html] [--session s]
@@ -130,7 +130,7 @@ export interface TestCommandOptions {
   /** For the runner's own tests. */
   surfaces?: Surface[];
   traceHtml?: TraceHtml;
-  /** The state folder: each test file's receipt goes to `<state>/tests/` (record/test-receipts.ts), for the library. None: no receipts. */
+  /** The state folder: each test file's receipt goes to `<state>/tests/` (runner/test-receipts.ts), for the library. None: no receipts. */
   state?: string;
   /** --debug: whether a person answers in a terminal; default: stdin and stdout are one. */
   tty?: boolean;

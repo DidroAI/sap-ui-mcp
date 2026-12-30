@@ -10,7 +10,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import type { Transport } from "../../src/sapgui/facts.js";
 import { PsHost } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 
 const launch = { command: process.execPath, args: [fileURLToPath(new URL("./rec-host.mjs", import.meta.url))] };
 const START = 30_000;

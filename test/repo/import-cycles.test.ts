@@ -96,49 +96,26 @@ function cycles(graph: Map<string, string[]>): string[][] {
   return found;
 }
 
-/** The folder of src a module is in ("." for a file at the top of src). */
-const folderOf = (file: string, root = SRC): string => {
-  const parts = relative(root, file).replaceAll("\\", "/").split("/");
-  return parts.length > 1 ? parts[0]! : ".";
-};
+/** The folder of src a module is in, or its own name for a file right in src (cli.ts, index.ts, surfaces.ts). */
+const folderOf = (file: string, root = SRC): string => relative(root, file).replaceAll("\\", "/").split("/")[0]!;
 
-/** The pairs of folders of src that import each other at load time, as "a <-> b" with a before b. */
-function folderPairs(graph: Map<string, string[]>, root = SRC): string[] {
-  const edges = new Set<string>();
+/** What each folder of src imports at load time, as a graph of folders. */
+function folderGraph(graph: Map<string, string[]>, root = SRC): Map<string, string[]> {
+  const out = new Map<string, string[]>();
   for (const [from, tos] of graph) {
-    for (const to of tos) if (folderOf(from, root) !== folderOf(to, root)) edges.add(`${folderOf(from, root)} -> ${folderOf(to, root)}`);
+    const a = folderOf(from, root);
+    out.set(a, [...new Set([...(out.get(a) ?? []), ...tos.map((t) => folderOf(t, root)).filter((b) => b !== a)])]);
   }
-  const pairs = new Set<string>();
-  for (const e of edges) {
-    const [a, b] = e.split(" -> ") as [string, string];
-    if (a < b && edges.has(`${b} -> ${a}`)) pairs.add(`${a} <-> ${b}`);
-  }
-  return [...pairs].sort();
+  return out;
 }
 
-/**
- * Folders that import each other today. A new pair is a new tangle: move the module to the folder it belongs to, or
- * import the other way. When a pair goes away, remove it here so it cannot come back.
- */
-const KNOWN_FOLDER_PAIRS = [
-  ". <-> cli",
-  ". <-> record",
-  ". <-> sdk",
-  "cli <-> record",
-  "cli <-> sapgui-diag",
-  "fiori <-> webdynpro",
-  "record <-> runner",
-  "record <-> sdk",
-  "runner <-> sdk",
-];
-
 describe("import cycles", () => {
-  test("no module of src imports itself back at load time, and no new pair of folders imports each other", () => {
+  test("no module of src imports itself back at load time, and no folder, on any way", () => {
     const graph = runtimeImports(SRC);
     expect(graph.size).toBeGreaterThan(100);
     const named = cycles(graph).map((c) => c.map((f) => relative(SRC, f).replaceAll("\\", "/")).join(" <-> "));
     expect(named).toEqual([]);
-    expect(folderPairs(graph)).toEqual(KNOWN_FOLDER_PAIRS);
+    expect(cycles(folderGraph(graph)), "Move what both folders need into one below them: the order is in CONTRIBUTING.md (Where things are)").toEqual([]);
   });
 
   test("a cycle is found and named; type-only and dynamic imports are not one", () => {
@@ -152,7 +129,7 @@ describe("import cycles", () => {
       writeFileSync(join(dir, "e.ts"), 'export type T = string;\nexport { f } from "./f.js";\nexport const e = 1;\n');
       writeFileSync(join(dir, "f.ts"), 'export type K = "a" | "b";\nimport { e } from "./e.js";\nexport const f = () => e;\n');
       expect(cycles(runtimeImports(dir)).map((c) => c.map((f) => relative(dir, f)))).toEqual([["a.ts", "b.ts"], ["e.ts", "f.ts"]]);
-      // Two folders that import each other through different modules: no module cycle, but a pair of folders.
+      // Two folders that import each other through different modules: no module cycle, but one of folders.
       mkdirSync(join(dir, "x"));
       mkdirSync(join(dir, "y"));
       writeFileSync(join(dir, "x", "g.ts"), 'import { h } from "../y/h.js";\nexport const g = () => h;\n');
@@ -161,7 +138,7 @@ describe("import cycles", () => {
       writeFileSync(join(dir, "x", "j.ts"), 'import type { h } from "../y/h.js";\nexport const j: typeof h = 1;\n');
       const graph = runtimeImports(dir);
       expect(cycles(graph).length).toBe(2);
-      expect(folderPairs(graph, dir)).toEqual(["x <-> y"]);
+      expect(cycles(folderGraph(graph, dir))).toContainEqual(["x", "y"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

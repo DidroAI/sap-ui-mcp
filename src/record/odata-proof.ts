@@ -10,7 +10,7 @@
  * Which values: the last one each step set (set, combo, check) on the page the save was done on, not in a popup, back
  * to the step that led to that page. Where: the control on the page (by id, else the one field or text of its label:
  * a draft app shows a saved object as texts), and where its value comes from (Driver `odataBinding`: the service, the
- * object, the property). How: GETs of the object through the SDK's OData path (sdk/odata.ts: normalise, assess by the
+ * object, the property). How: GETs of the object through the SDK's OData path (act/odata.ts: normalise, assess by the
  * service's $metadata, the guard's decideOData, the tab's fetch with its method fixed to GET), each in the ledger, its
  * answer masked. No other method exists here. The object's path is the page's: never the agent's or a file's.
  *
@@ -23,11 +23,11 @@ import { createHash } from "node:crypto";
 import type { Policy } from "../core/guard.js";
 import { MASKED, masker } from "../core/mask.js";
 import type { Driver } from "../core/types.js";
-import { SECRET_NAME } from "../ledger.js";
-import { OData } from "../sdk/odata.js";
-import { actionWith, type SapTest, type Step, usedIn } from "./format.js";
-import { fioriControl, labelShape, locateFiori } from "./fiori-screen.js";
-import type { Control, ParsedScreen } from "./screen.js";
+import { SECRET_NAME } from "../act/ledger.js";
+import { OData } from "../act/odata.js";
+import { actionWith, type SapTest, type Step, usedIn } from "../screen/format.js";
+import { fioriControl, labelShape, locateFiori } from "../screen/fiori-screen.js";
+import type { Control, ParsedScreen } from "../screen/screen.js";
 
 /** What the read shows. */
 export type SaveProof =

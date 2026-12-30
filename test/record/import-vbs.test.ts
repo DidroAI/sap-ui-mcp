@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { importCommand } from "../../src/record/cli.js";
+import { importCommand } from "../../src/cli/record.js";
 import { exportVbs } from "../../src/record/export/vbs.js";
-import { FORMAT, parseTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, parseTest, type SapTest } from "../../src/screen/format.js";
 import { importVbs, VbsImportError } from "../../src/record/import-vbs.js";
 import { tempDirs } from "../helpers/tmp.js";
 

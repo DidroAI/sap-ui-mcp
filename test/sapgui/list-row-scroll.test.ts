@@ -14,7 +14,7 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { scrollAddition } from "../../src/core/reads.js";
-import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { FORMAT, type SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { type Action, ActionError } from "../../src/core/types.js";
 import { listHint } from "../../src/core/views.js";

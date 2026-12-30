@@ -12,10 +12,10 @@
  */
 import { closestText, distance, endsWithId, lastSegment } from "../core/ids.js";
 import { masker, MASKED } from "../core/mask.js";
-import { generatedId } from "../record/fiori-screen.js";
-import { type Control, handleOn, locate, type ParsedScreen, parseScreen } from "../record/screen.js";
-import { literal as q } from "../sdk/code.js";
-import { bareLabel, findButton } from "../sdk/locators.js";
+import { generatedId } from "../screen/fiori-screen.js";
+import { type Control, handleOn, locate, type ParsedScreen, parseScreen } from "../screen/screen.js";
+import { literal as q } from "../screen/code.js";
+import { bareLabel, findButton } from "../screen/buttons.js";
 
 const READ_ONLY = /\((?:read-only|disabled)\)/;
 

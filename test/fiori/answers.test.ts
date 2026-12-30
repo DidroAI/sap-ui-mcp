@@ -7,12 +7,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { SLOW_MS, trimNote } from "../../src/batch.js";
+import { SLOW_MS, trimNote } from "../../src/act/batch.js";
 import { diffViews, sameApp, sameScreen, whereLine } from "../../src/core/diff.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { fioriPopupFirst, Views } from "../../src/core/views.js";
 import { ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";

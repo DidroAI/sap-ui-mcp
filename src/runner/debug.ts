@@ -25,8 +25,8 @@ import type { NormalizedAction } from "../core/action.js";
 import { homeOkcode } from "../core/action.js";
 import { commandFieldRefusal, decide, policyOn, preparedStep, stayRefusal } from "../core/guard.js";
 import { masker } from "../core/mask.js";
-import type { Env } from "../cli/local.js";
-import { codeOf } from "../sdk/code.js";
+import type { Env } from "../core/local.js";
+import { codeOf } from "../screen/code.js";
 import type { DebugHook, Sap } from "../sdk/session.js";
 
 export type Choice = "next" | "skip" | "go" | "stop" | "retry";
@@ -92,7 +92,7 @@ interface Shown {
 
 /** The ledger's masking, loaded with the first pause (dynamic: the runner imports no module of the root at load time). */
 async function shownOf(vars: Record<string, string>): Promise<Shown> {
-  const { mask, secretValues } = await import("../ledger.js");
+  const { mask, secretValues } = await import("../act/ledger.js");
   const hidden = secretValues(vars);
   const learn = (v: string) => void (hidden.includes(v) || hidden.push(v));
   return {
@@ -239,9 +239,9 @@ export function terminalAsk(print: (l: string) => void, prompt?: (q: string) => 
 // ---- the agent's way: the run in the background, one step per call -------------------------------------------------
 
 /** The CLI's local plumbing (state folder, one JSON line over a socket), loaded when a run goes to the background. */
-const local = () => import("../cli/local.js");
+const local = () => import("../core/local.js");
 
-/** Where a debug run listens, and its files: a private state folder per user (cli/local.ts). */
+/** Where a debug run listens, and its files: a private state folder per user (core/local.ts). */
 export async function debugAddress(env: Env, id: string, platform: NodeJS.Platform = process.platform) {
   const { stateDir, userTag } = await local();
   const dir = stateDir(env, platform);
@@ -252,7 +252,7 @@ export async function debugAddress(env: Env, id: string, platform: NodeJS.Platfo
   };
 }
 
-/** `settings`: the caller's (cli/local.ts settingsOf); a call under others than the run's is refused. */
+/** `settings`: the caller's (core/local.ts settingsOf); a call under others than the run's is refused. */
 type Request = { token: string; settings?: Record<string, string> } & ({ op: "wait" } | { op: "step"; choice?: string });
 interface Response {
   ok: boolean;

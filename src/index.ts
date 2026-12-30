@@ -1,4 +1,4 @@
-export { createServer, SERVER_NAME, SERVER_VERSION } from "./server.js";
+export { createServer, SERVER_NAME, SERVER_VERSION } from "./mcp/server.js";
 export { policyFromEnv, policyOn, decide, type Policy, type WriteMode } from "./core/guard.js";
 export { normalizeAction, VERBS, type NormalizedAction, type Verb } from "./core/action.js";
 export { Registry } from "./core/registry.js";
@@ -6,7 +6,7 @@ export * from "./core/types.js";
 export { surfacesFromEnv } from "./surfaces.js";
 export { Recorder, type RecorderOptions, recorderOptionsFromEnv } from "./record/recorder.js";
 export { replay, replayAll, resultText, junit, type ReplayOptions, type ReplayResult, type StepResult } from "./record/replay.js";
-export { FORMAT, parseTest, serializeTest, type SapTest, type Step, type Check, type Capture } from "./record/format.js";
+export { FORMAT, parseTest, serializeTest, type SapTest, type Step, type Check, type Capture } from "./screen/format.js";
 export { exportTest, TARGET_NAMES, type Target } from "./record/export/index.js";
 export * from "./sdk/index.js";
 export { renderTraceHtml, timings, traceSummary } from "./trace/index.js";

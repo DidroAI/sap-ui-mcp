@@ -39,10 +39,10 @@ import { okcodeKind } from "../core/guard.js";
 import { safeWord } from "../core/words.js";
 import { ActionError, type Assessment, type Driver, NotRun } from "../core/types.js";
 import { vkeyNumber } from "../sapgui/keys.js";
-import { lostAnswer } from "../batch.js";
+import { lostAnswer } from "../act/batch.js";
 import { captureValue } from "./checks.js";
-import { type Capture, fill, parametriseStep, type SapTest, type Step } from "./format.js";
-import { dialogOf, locate, type ParsedScreen, refOf, savedMessage, stillWorking } from "./screen.js";
+import { type Capture, fill, parametriseStep, type SapTest, type Step } from "../screen/format.js";
+import { dialogOf, locate, type ParsedScreen, refOf, savedMessage, stillWorking } from "../screen/screen.js";
 
 export const MAX_REPAIR_ACTIONS = 4;
 

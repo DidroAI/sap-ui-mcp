@@ -19,10 +19,10 @@ import { assess } from "../../src/sapgui/assess.js";
 import { controlLines } from "../../src/sapgui/format.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { FORMAT, type SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { connect } from "../../src/sdk/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const scopeWas = process.env.SAP_TEST_OPEN_LOCK_SCOPE;

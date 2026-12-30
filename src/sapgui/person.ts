@@ -13,7 +13,7 @@
  * Create Session) is in no script. Stop says so and names the window (SAP-67 S): nothing polls SAP GUI meanwhile.
  */
 import { type ObservedStep, type PersonWatcher, RecordingLost, type Risk } from "../core/types.js";
-import type { Step } from "../record/format.js";
+import type { Step } from "../screen/format.js";
 import { masker } from "../core/mask.js";
 import type { RecordStart, RecordStop, SessionFacts, SessionsFacts } from "./facts.js";
 import { HostError } from "./host.js";

@@ -44,11 +44,13 @@
  */
 import { decodeRounds } from "../core/guard.js";
 import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
-import { actsIn, changesRecord, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
+import { actsIn, changesRecord, exitWord, safeTexts } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
 import type { ControlFacts } from "./ui5.js";
+import { closesView } from "../core/closes-view.js";
+import { keyOf } from "../core/web-keys.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
 export interface RuleContext {
@@ -170,33 +172,6 @@ const commitText = (s: string | undefined) => commitWord(s);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** "Terminer", "Finalizar": in a Fiori app the last step of a wizard or a task (Finish), not leaving a screen. */
 const FINISH = /(?<![\p{L}\p{N}])(terminer|finalizar)(?![\p{L}\p{N}])/iu;
-/**
- * What "Close" may name and still only close a part of the screen (a dialog, a window, a column, the full screen mode),
- * and the articles between. Fiori's own list, which Web Dynpro shares: a page's header, area and section are on it;
- * SAP GUI's list, log, program and transaction (core/safe-text.ts) are not.
- */
-const VIEW_PARTS = [
-  ..."dialog|window|popup|pop-up|popover|panel|side panel|pane|column|page|tab|view|full screen|fullscreen|full-screen|screen|mode|menu|bar|toolbar|sidebar|header|area|section".split("|"),
-  ..."dialogfenster|fenster|vollbild|vollbildmodus|modus|spalte|seite|registerkarte|ansicht|bereich|seitenbereich|kopfbereich|detailbereich|navigationsbereich|filterbereich|inhaltsbereich|seitenleistenbereich|menü|leiste".split("|"),
-  ..."dialogue|fenêtre|plein écran|colonne|onglet|vue|panneau|volet|barre|zone".split("|"),
-  ..."diálogo|ventana|pantalla completa|pantalla|modo|columna|página|pestaña|vista|menú|barra|área|sección".split("|"),
-  ..."the|this|of|das|den|die|dieses|diese|der|la|le|les|ce|cette|de|du|des|el|los|las|este|esta|del".split("|"),
-];
-/** A shortcut in parentheses at the end of a text, as SAP writes it: "(Esc)", "(Shift+F3)", "(Strg+F4)". A letter alone needs a modifier. */
-const MOD = "(?:Ctrl|Control|Strg|Shift|Umsch|Umschalt|Alt)";
-const SHORTCUT_END = new RegExp(`\\(\\s*(?:(?:${MOD}\\s*\\+\\s*)*(?:F(?:[1-9]|1[0-9]|2[0-4])|Enter|Return|Escape|Esc|Tab)|(?:${MOD}\\s*\\+\\s*)+[A-Z0-9])\\s*\\)\\s*$`, "i");
-/**
- * "Close", "Close Dialog", "Exit Full Screen Mode", "Fenster schließen" close a part of the screen: every word
- * besides the exit word names one (core/safe-text.ts viewCloser), or is a safe word that does ("Close Details",
- * "Fermer l'aperçu"; also a list's layout and its selection criteria). "Close Order", "Close Previous Period",
- * "Close Task and Show Next", "Auftrag beenden" act on the object they name; so does what a parenthesis adds
- * ("Close (Posting Period)"): only a shortcut is left out ("Close (Esc)").
- */
-export const closesView = viewCloser(
-  VIEW_PARTS,
-  ["display", "help", "show information", "value help", "filter", "sort", "list layout", "print preview", "preview", "find", "selection criteria and variants"],
-  SHORTCUT_END,
-);
 /**
  * A safe word, and nothing that acts: "Print Overview", "Copy Details", "Execute Check" name a function that
  * acts (actWord), whatever safe word names its object; a preview issues nothing. "Close Order" closes the order.
@@ -1017,46 +992,6 @@ function pressOf(f: ControlFacts, ctx: RuleContext): Assessment {
   if (!endsSession(f, a.risk, ctx)) return a;
   const writes = q ? logoffAnswerWrites(f.text, q) : commitBesides(["log off"], f.text);
   return { ...a, ...ending(a.reason, writes) };
-}
-
-/** Keys the Fiori driver knows, by the name Playwright presses. */
-export const KEYS: Record<string, { press: string; risk: Risk }> = {
-  enter: { press: "Enter", risk: "navigate" },
-  space: { press: "Space", risk: "navigate" },
-  escape: { press: "Escape", risk: "navigate" },
-  esc: { press: "Escape", risk: "navigate" },
-  tab: { press: "Tab", risk: "read" },
-  "shift+tab": { press: "Shift+Tab", risk: "read" },
-  f4: { press: "F4", risk: "read" },
-  arrowdown: { press: "ArrowDown", risk: "read" },
-  arrowup: { press: "ArrowUp", risk: "read" },
-  arrowleft: { press: "ArrowLeft", risk: "read" },
-  arrowright: { press: "ArrowRight", risk: "read" },
-  pagedown: { press: "PageDown", risk: "read" },
-  pageup: { press: "PageUp", risk: "read" },
-  home: { press: "Home", risk: "read" },
-  end: { press: "End", risk: "read" },
-  back: { press: "Back", risk: "navigate" },
-  // In a field or on a token they edit unsaved input; anywhere else they may delete what is selected (see assessAction).
-  delete: { press: "Delete", risk: "navigate" },
-  backspace: { press: "Backspace", risk: "navigate" },
-  "control+s": { press: "Control+s", risk: "commit" },
-  "control+enter": { press: "Control+Enter", risk: "commit" },
-};
-/** SAP GUI virtual keys an agent may send out of habit: 0 Enter, 3 Back, 4 F4, 11 Save, 12 Cancel. */
-const VKEYS: Record<number, string> = { 0: "enter", 3: "back", 4: "f4", 11: "control+s", 12: "escape" };
-
-/** The key of a key action, normalised to an entry of KEYS (or undefined). */
-export function keyOf(action: Action): { name: string; press: string; risk: Risk } | undefined {
-  const k = action.key ?? action.value;
-  const raw = typeof k === "number" || /^\d+$/.test(String(k ?? "")) ? VKEYS[Number(k)] : String(k ?? "");
-  const name = (raw ?? "")
-    .toLowerCase()
-    .replace(/\s+/g, "")
-    .replace(/^ctrl\+/, "control+")
-    .replace(/^return$/, "enter");
-  const e = KEYS[name];
-  return e ? { name, ...e } : undefined;
 }
 
 /**

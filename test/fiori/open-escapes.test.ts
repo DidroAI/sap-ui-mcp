@@ -10,7 +10,7 @@ import { normalizeAction } from "../../src/core/action.js";
 import { decide, decodeIntent, leavesTransaction, listRefusal, policyFromEnv, startGuiTcodes, startWdaApps } from "../../src/core/guard.js";
 import type { Action, Driver, SessionInfo } from "../../src/core/types.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { parseTest } from "../../src/record/format.js";
+import { parseTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 
 /** `s` with every character %-escaped, `n` times over ("E" twice: "%2545"). */

@@ -9,7 +9,7 @@ import { assessDebugger, debuggerPosition, sourceAround } from "../../src/sapgui
 import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { OWN_MS, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";

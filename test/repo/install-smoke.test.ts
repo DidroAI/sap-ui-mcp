@@ -76,6 +76,6 @@ describe("install-smoke starts what a release publishes", () => {
 
   test("a change to what the new cells start runs the workflow on the pull request", () => {
     const paths = /pull_request:\n\s+paths:\n((?:\s+- .+\n)+)/.exec(workflow)?.[1] ?? "";
-    for (const p of ["Dockerfile", "docker/**", "mcpb/**", "scripts/build-mcpb.mjs", "src/http.ts", ".claude-plugin/**", "plugin/**"]) expect(paths).toContain(`- ${p}\n`);
+    for (const p of ["Dockerfile", "docker/**", "mcpb/**", "scripts/build-mcpb.mjs", "src/mcp/http.ts", ".claude-plugin/**", "plugin/**"]) expect(paths).toContain(`- ${p}\n`);
   });
 });

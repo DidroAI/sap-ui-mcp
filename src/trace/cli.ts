@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { dirname, resolve, win32 } from "node:path";
 import { atomicWrite, isLink } from "../core/files.js";
-import { maskTest, parseTest } from "../record/format.js";
+import { maskTest, parseTest } from "../screen/format.js";
 import { renderTraceHtml } from "./html.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";
 

@@ -8,9 +8,9 @@ import { CELL_ROW_VERBS, normalizeAction, type NormalizedAction } from "../core/
 import { compact } from "../core/compact.js";
 import { isTableCell, parentId } from "../core/ids.js";
 import type { LookOptions } from "../core/types.js";
-import { columnOf, type GridState, keyText, oneRow, parseGrid, type RowKey, rowsWhere } from "../sdk/locators.js";
-import { fill, type Step } from "./format.js";
-import type { Control, ParsedScreen } from "./screen.js";
+import { fill, type Step } from "../screen/format.js";
+import type { Control, ParsedScreen } from "../screen/screen.js";
+import { columnOf, type GridState, oneRow, parseGrid, type RowKey, rowsWhere, keyText } from "../screen/grid.js";
 
 /** The most cells the recorder looks for a key of, and the cells it keeps when the row has them. */
 const MAX_KEY = 3;

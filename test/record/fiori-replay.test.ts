@@ -14,10 +14,10 @@ import { resetMasker, useMasker } from "../../src/core/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { evaluate } from "../../src/record/checks.js";
-import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
 import { hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
-import { editableOf, locate, parseScreen } from "../../src/record/screen.js";
+import { editableOf, locate, parseScreen } from "../../src/screen/screen.js";
 import { replayFailureContext } from "../../src/runner/error-context.js";
 import { connect } from "../../src/sdk/index.js";
 

@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Masker, parseMaskFields, resetMasker, setMasker } from "../../src/core/mask.js";
-import { FORMAT, parseTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, parseTest, type SapTest } from "../../src/screen/format.js";
 import type { ReplayResult } from "../../src/record/replay.js";
 import { connect } from "../../src/sdk/index.js";
 import { openCommand } from "../../src/trace/cli.js";

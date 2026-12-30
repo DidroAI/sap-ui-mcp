@@ -5,12 +5,12 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
-import { parseGrid } from "../../src/sdk/locators.js";
 import { connect, withPollMs } from "../../src/sdk/session.js";
 import { STILL_WORKING } from "../../src/webgui/index.js";
 import { contract, surfaceOf } from "./contract.js";
 import { CHROME, closeChrome, openWebGui, webgui, WebGuiWorld } from "./methods/webgui.js";
 import { ORDER_EN } from "./scenario.js";
+import { parseGrid } from "../../src/screen/grid.js";
 
 afterAll(closeChrome);
 contract(webgui);

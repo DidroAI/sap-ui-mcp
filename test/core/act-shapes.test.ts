@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { transactionOf } from "../../src/core/action.js";
 import { policyFromEnv, sameTransaction } from "../../src/core/guard.js";
 import { ActionError, type Action, type Assessment, type SurfaceName } from "../../src/core/types.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 
 /** An okcode to ZPOST commits (a transaction that posts on its first screen); everything else navigates. */

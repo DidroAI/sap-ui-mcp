@@ -12,7 +12,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { appAt, draftKey, draftParts, leftDraftNote } from "../../src/fiori/driver.js";
 import { assessAction, draftChange } from "../../src/fiori/risk.js";
 import { type ControlFacts, ui5Control, ui5Draft, ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { type FioriPlace, openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";

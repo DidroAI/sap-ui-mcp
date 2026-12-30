@@ -23,9 +23,9 @@ import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type Normali
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
-import { judgedAgain } from "../late-change.js";
+import { judgedAgain } from "../act/late-change.js";
 import { sapWindowHeadless } from "../browser/launch.js";
-import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
+import { type Ledger, ledgerFromEnv, refusedOn } from "../act/ledger.js";
 import { namesNoSession, Registry } from "../core/registry.js";
 import { queryView } from "../core/query.js";
 import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
@@ -33,12 +33,13 @@ import { type Action, ActionError, type Assessment, type Driver, type SessionInf
 import { isStartScreen } from "../core/words.js";
 import { Recorder } from "../record/recorder.js";
 import { cancelPopup, detour, popupOf } from "../record/replay.js";
-import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../record/screen.js";
-import { lostAnswer, sinceJudged, where } from "../batch.js";
-import { callOf, codeOf, draftTest } from "./code.js";
+import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../screen/screen.js";
+import { lostAnswer, sinceJudged, where } from "../act/batch.js";
+import { callOf, codeOf, draftTest } from "../screen/code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions, type VerifySend } from "./verify.js";
-import { ButtonLocator, ControlLocator, GridLocator, notLoadedTodo, type StatusState, StatusLocator } from "./locators.js";
-import { OData } from "./odata.js";
+import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
+import { OData } from "../act/odata.js";
+import { notLoadedTodo } from "../screen/grid.js";
 
 /** Where `sap.at` asks the session to be: "SAPLATP4/0500", "SAPLATP4", or the parts by name. */
 export type Place = string | { program?: string; screen?: string; transaction?: string };
@@ -310,7 +311,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   // SAP_MASK_FIELDS of the script's environment: its traces, locks and ledger hide the listed values (core/mask.ts).
   useMasker({ ...process.env, ...(options.env ?? {}) });
   const { surfaces, ours } = await surfacesOf(options);
-  // The ledger (src/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
+  // The ledger (src/act/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
   const ledger = ours || ledgerOnTestSurfaces ? ledgerOfScript(options.env) : undefined;
   ledger?.hide(ledgerSecrets.get(options) ?? {});
   ledger?.runsUnder(policy, SDK_VERSION);

@@ -8,9 +8,9 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { SystemsAccess } from "../../src/server.js";
+import type { SystemsAccess } from "../../src/mcp/server.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../../test/helpers/fakes.js";
 
 const out: Record<string, unknown> = {};

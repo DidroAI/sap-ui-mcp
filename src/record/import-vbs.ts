@@ -13,7 +13,7 @@
  */
 import { normalizeAction } from "../core/action.js";
 import { entryCode } from "../sapgui/assess.js";
-import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "./format.js";
+import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "../screen/format.js";
 import { lastSegment } from "../core/ids.js";
 import { isSave } from "./tidy.js";
 

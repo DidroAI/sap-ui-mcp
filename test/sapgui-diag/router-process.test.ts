@@ -11,7 +11,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive } from "../../src/cli/local.js";
+import { alive } from "../../src/core/local.js";
 import { diagRouterCommand } from "../../src/cli/diag-router.js";
 import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
 import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";

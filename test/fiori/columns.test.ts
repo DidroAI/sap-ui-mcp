@@ -20,7 +20,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { pickColumns } from "../../src/fiori/driver.js";
 import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { chartPage, type Flavour, type TablePage, tablePage } from "../helpers/fiori-columns.js";
 

@@ -11,9 +11,9 @@ import type { ChromeTab } from "../../src/browser/chrome.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { asFresh, policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import type { SapTest } from "../../src/record/format.js";
+import type { SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
-import { parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
 
 // window.typed: what an app would hold in its filters, gone only with the page. window.unsaved: the launchpad's dirty

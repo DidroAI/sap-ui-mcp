@@ -21,7 +21,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { NO_WORKAROUND } from "../../src/runner/error-context.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 
@@ -148,7 +148,7 @@ describe("the files", () => {
     const docs = ["docs/reference/cli.md", "docs/guides/cli-for-agents.md", "docs/reference/test-runner.md", "docs/guides/record-replay.md", "docs/guides/sdk-tests.md"].map((p) => read(join(ROOT, p))).join("\n");
     const manifest = JSON.parse(read(join(ROOT, "mcpb", "manifest.json"))) as { tools: { name: string }[] };
     const known = new Set(manifest.tools.map((t) => t.name));
-    const recordHelp = read(join(ROOT, "src", "record", "tools.ts"));
+    const recordHelp = read(join(ROOT, "src", "mcp", "record-tools.ts"));
     for (const name of NAMES) {
       const body = skill(name).body;
       for (const [, cmd] of body.matchAll(/`(?:SAP_WRITE=off )?sap-ui-automation ([a-z-]+)/g)) expect([name, cmd, docs.includes(`sap-ui-automation ${cmd}`)]).toEqual([name, cmd, true]);

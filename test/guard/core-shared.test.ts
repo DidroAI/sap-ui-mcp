@@ -11,16 +11,16 @@ import { buttonKey, closes, ending, sapName, VALUE_TEXT, yesText } from "../../s
 import { actsIn, exitWord, safeText, viewCloser, withoutExits } from "../../src/core/safe-text.js";
 import { functionKeyName, functionKeyNumber, vkeyName } from "../../src/core/vkeys.js";
 import { keyName as diagKeyName } from "../../src/diag/text.js";
-import { closesView as fioriClosesView } from "../../src/fiori/risk.js";
 import { exportTest } from "../../src/record/export/index.js";
 import { vkeyNumber as vbsVkey } from "../../src/record/export/vbs.js";
 import { keyName as testerKeyName } from "../../src/record/export/words.js";
 import { keyName as codeKeyName } from "../../src/record/export/sap-ts-tidy.js";
-import { FORMAT, parseTest } from "../../src/record/format.js";
+import { FORMAT, parseTest } from "../../src/screen/format.js";
 import { assess } from "../../src/sapgui/assess.js";
 import { TYPED_VKEYS, vkeyNumber as sapguiVkey } from "../../src/sapgui/keys.js";
 import { vkey as webKey, vkeyNumber as webVkey } from "../../src/webgui/keys.js";
 import { screen } from "../sapgui/fixtures.js";
+import { closesView as fioriClosesView } from "../../src/core/closes-view.js";
 
 describe("one virtual key table (core/vkeys.ts)", () => {
   test("names: Enter, the 48 function keys, the keys SAP numbers from 70", () => {

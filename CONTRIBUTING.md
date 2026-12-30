@@ -43,10 +43,10 @@ type-check workflow saves offline on plain Node.
 
 ```
 MCP client (Claude Code, Codex, Cursor, Joule Work Desktop, ...)
-   │  stdio (src/stdio.ts) or Streamable HTTP on 127.0.0.1 (src/http.ts)
+   │  stdio (src/mcp/stdio.ts) or Streamable HTTP on 127.0.0.1 (src/mcp/http.ts)
    ▼
-src/server.ts        the MCP tools: sap_sessions, sap_look, sap_act, sap_screenshot, ...
-   │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act; logged to src/ledger.ts
+src/mcp/server.ts        the MCP tools: sap_sessions, sap_look, sap_act, sap_screenshot, ...
+   │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act; logged to src/act/ledger.ts
    ▼
 src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
    │
@@ -59,7 +59,7 @@ src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW
    └── fiori         src/fiori/         ──▶ Chrome DevTools protocol (src/browser, playwright-core)
 ```
 
-- **The server** (`src/server.ts`) knows only the types in
+- **The server** (`src/mcp/server.ts`) knows only the types in
   `src/core/types.ts`. It never talks to SAP GUI or Chrome itself.
 - **The registry** (`src/core/registry.ts`) asks every surface for its
   sessions, filters them by `SAP_ALLOW_SYSTEMS`, keeps one driver per
@@ -87,12 +87,15 @@ in `surfacesFromEnv`.
 | Folder | What |
 | --- | --- |
 | `src/core/` | what every surface shares: the `Surface` and `Driver` types, actions, the guard, the commit and safe words, the compact view, ids, diffs, the registry of sessions, the per-session queue |
+| `src/screen/` | a view read as facts: its controls, grids and buttons, on every surface; the recording's file format and an action as code |
+| `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
 | `src/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
 | `src/sapgui-diag/`, `src/diag/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
 | `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome |
-| `src/record/` | record, replay, export |
+| `src/record/` | record, replay, repair, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
-| `src/server.ts`, `src/stdio.ts`, `src/http.ts`, `src/surfaces.ts`, `src/ledger.ts` | the MCP tools, stdio and local Streamable HTTP transports, which surfaces run on this machine, and the action ledger |
+| `src/mcp/` | the MCP server: its tools, their answers, and the stdio and local Streamable HTTP transports |
+| `src/surfaces.ts` | which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
 | `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `plugin/` | the Claude Code plugin, listed by `.claude-plugin/marketplace.json`: its manifest, `.mcp.json`, and the skills and test agents that setup and the npm package ship too. A plugin install copies only this folder, so keep a `package.json` out of it |
@@ -101,10 +104,16 @@ in `surfacesFromEnv`.
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 
+Folders build on each other: `core` below everything, then `screen` and `act`,
+the surfaces, `record`, `trace`, `sdk`, `runner`, `mcp`, and `cli` on top. No
+folders import each other in a circle (types and `import()` aside):
+`test/repo/import-cycles.test.ts` checks it. What two folders need goes into
+one below both.
+
 ## Where tests go
 
-`test/` has a folder per module, as `src/` has: `guard`, `core`, `server`,
-`batch`, `browser` (with `browser/extension`), `cli`, `record`, `runner`,
+`test/` has a folder per module, as `src/` has: `guard`, `core`, `screen`,
+`act`, `mcp`, `browser` (with `browser/extension`), `cli`, `record`, `runner`,
 `sdk`, one per surface (`sapgui`, `sapgui-diag`, `diag`, `webgui`,
 `webdynpro`, `fiori`), `contract` (one scenario on every method) and
 `repo` (the docs, CI pins and packaging against the code). Shared fakes and
@@ -407,7 +416,7 @@ environment `npm`. A maintainer can check it with
 1. Set the version in `package.json`, `server.json` (three places: top-level
    `version`, npm package `version`, and OCI `identifier` tag),
    `mcpb/manifest.json`, `plugin/.claude-plugin/plugin.json`, and `SERVER_VERSION`
-   (`src/server.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
+   (`src/mcp/server.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
    they agree. Move the "Unreleased" changelog entries under it.
 2. Merge that to `main`, then tag it there: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` builds and tests, then waits for approval in the `npm`

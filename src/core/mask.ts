@@ -21,7 +21,7 @@
  * currency or a unit (units.ts): of "71.00 USD" the amount is learned, not "USD".
  *
  * MASKED is never a value either: `normalizeAction` refuses an action that holds it, and so does every driver's `act`
- * (`watch`), whether a list is set or not. A recording keeps a variable in its place (record/format.ts `maskTest`).
+ * (`watch`), whether a list is set or not. A recording keeps a variable in its place (screen/format.ts `maskTest`).
  */
 import { createHash } from "node:crypto";
 import { idSegments, names } from "./ids.js";
@@ -548,7 +548,7 @@ export class Masker {
   }
 
   /**
-   * Data by property name, as an OData read gives it (sdk/odata.ts): the value of each listed property is MASKED and
+   * Data by property name, as an OData read gives it (act/odata.ts): the value of each listed property is MASKED and
    * learned (a property is named as a column is: "NetAmount" by the label "Net Amount", "Netwr" by VBAK-NETWR), then
    * every learned value is hidden in the other strings (`json`). A boolean, null or "" stays: it shows no value.
    */
@@ -581,7 +581,7 @@ export class Masker {
    * segment with its key (`A_Employee(PersonnelNumber='1001',Salary=5000)`), a query option's value (`Salary gt 5000`,
    * `5000 lt Salary`, `substringof('5000', Salary)`, `Salary in (5000, 6000)`), the whole value of an option named as a
    * listed property (`?Salary=5000`); then every learned value. A value compared with the listed property is learned.
-   * `root`, the service root, given when a key property may be listed (sdk/odata.ts): below it every value of the path
+   * `root`, the service root, given when a key property may be listed (act/odata.ts): below it every value of the path
    * is hidden, a key written without its name (`A_Employee('1001')`) too.
    */
   odataPath(path: string, root?: string): string {

@@ -21,7 +21,7 @@ import { decide, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import type { Action, Assessment, Surface, SurfaceName } from "../../src/core/types.js";
 import { LOGON_REFUSAL } from "../../src/core/words.js";
-import { createServer, sessionLine } from "../../src/server.js";
+import { createServer, sessionLine } from "../../src/mcp/server.js";
 import { identityOf, webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
 import { extractWdaFacts } from "../../src/webdynpro/facts.js";
 import { webdynproSurface } from "../../src/webdynpro/index.js";

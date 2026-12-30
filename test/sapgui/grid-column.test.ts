@@ -22,7 +22,7 @@ import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { kindRefusal } from "../../src/sapgui/assess.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });

@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { idOn } from "../../src/batch.js";
+import { idOn } from "../../src/act/batch.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { diffViews } from "../../src/core/diff.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
@@ -15,7 +15,7 @@ import { searchView } from "../../src/core/query.js";
 import { cutFull, FULL_CAP } from "../../src/core/reads.js";
 import { viewHandles } from "../../src/fiori/risk.js";
 import { ui5Control, ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../contract/contract.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";

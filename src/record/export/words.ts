@@ -1,7 +1,7 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
 import { functionKeyName } from "../../core/vkeys.js";
 import { tickOf } from "../../core/tick.js";
-import type { Check, SapTest, Step } from "../format.js";
+import type { Check, SapTest, Step } from "../../screen/format.js";
 import { lastSegment } from "../../core/ids.js";
 
 /** SAP's virtual keys as a tester knows them. */

@@ -15,7 +15,7 @@ import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseTest } from "../record/format.js";
+import { parseTest } from "../screen/format.js";
 import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
 import type { RunResult, Status, TestResult } from "./run.js";

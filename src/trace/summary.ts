@@ -9,8 +9,8 @@
  * `action`: the same line at the same place is the same work.
  */
 import type { Action } from "../core/types.js";
-import { codeOf } from "../sdk/code.js";
-import type { SapTest, Step } from "../record/format.js";
+import { codeOf } from "../screen/code.js";
+import type { SapTest, Step } from "../screen/format.js";
 
 export interface StepTiming {
   /** From 1. */

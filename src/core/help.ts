@@ -9,7 +9,7 @@
  * a read. Nothing else is sent: a step that does not run stops the help, and the windows it opened are closed; one
  * that cannot be closed, or that may still open, is said, never left silently.
  *
- * Everything here reads the full view (the format record/screen.ts describes), so the two surfaces share it.
+ * Everything here reads the full view (the format screen/screen.ts describes), so the two surfaces share it.
  */
 
 /** The look target: `{ field }` for "help:<id>", `{}` for "help" (a report's documentation), undefined for any other id. */

@@ -25,11 +25,11 @@ import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
 import { resolveStrict } from "../../src/sapgui/resolve.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { FORMAT, type SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
-import { parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { connect, findButton } from "../../src/sdk/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { on, one } from "../helpers/sapgui-one-screen.js";
 

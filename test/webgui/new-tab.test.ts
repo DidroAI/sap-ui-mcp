@@ -13,7 +13,7 @@ import { chromium } from "playwright-core";
 import { disconnectChrome } from "../../src/browser/chrome.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { notFromHere, webguiSurface } from "../../src/webgui/index.js";
 import { devToolsActivePort } from "../helpers/devtools-port.js";
 import { FakeSurface, type FakeSession } from "../helpers/fakes.js";

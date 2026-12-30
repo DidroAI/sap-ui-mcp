@@ -143,7 +143,7 @@ export const STILL_WORKING =
  * The NOTE of a view read while Web GUI keeps its page locked and no SAP screen is on it: blank, or `shows`, what the
  * page says instead. While a step runs, Web GUI leaves the screen before it on the page; in 14 benchmark runs where the
  * screen was gone (S/4HANA, mostly after net::ERR_NETWORK_CHANGED) it never came back (SAP-246). It stays a NOTE that
- * SAP is still working (record/screen.ts stillWorking): nothing is judged or done on such a page, as before.
+ * SAP is still working (screen/screen.ts stillWorking): nothing is judged or done on such a page, as before.
  */
 export function noScreenNote(shows: string): string {
   return `NOTE SAP is still working on a step, Web GUI says (it has locked the page), but no SAP screen is on the page${shows ? `, only: "${shows.replace(/"/g, "'")}"` : ": it is blank"}. While a step runs, the screen before it stays on the page, so this one may not come back.`;
@@ -365,7 +365,7 @@ class WebGuiDriver implements Driver {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
-  /** An OData read from this tab, after the guard (sdk/odata.ts, browser/odata.ts). */
+  /** An OData read from this tab, after the guard (act/odata.ts, browser/odata.ts). */
   odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
     return odataGetInTab(this.page, url, as, ms);
   }

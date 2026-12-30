@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { evaluate } from "../../src/record/checks.js";
-import { parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { ExpectError, expect as sdkExpect } from "../../src/sdk/expect.js";
 import { connect, Refused } from "../../src/sdk/session.js";
 import { contract, surfaceOf } from "./contract.js";

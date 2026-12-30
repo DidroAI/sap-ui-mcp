@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen, DiagTable } from "../../src/diag/screen.js";
 import { diagView, menuView, statusLine } from "../../src/diag/view.js";
-import { statusTop, withStatus } from "../../src/server.js";
+import { statusTop, withStatus } from "../../src/mcp/server.js";
 import { elem, elementList, areaLevel, areaName, END, keys, listCell, listHead, menus, message, Queue, sessionInfo, RESET, rfcItem, screenHead, windowStart, areaSize, tabList, tableControl, tabstripHeader, title } from "./build.js";
 
 function view(frames: Buffer[], options = {}): string[] {

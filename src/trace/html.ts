@@ -13,7 +13,7 @@ import { extname, resolve, sep } from "node:path";
 import { diffViews, sameScreen } from "../core/diff.js";
 import { readRegularBytes } from "../core/files.js";
 import { masker } from "../core/mask.js";
-import { maskTest, type SapTest, type Step } from "../record/format.js";
+import { maskTest, type SapTest, type Step } from "../screen/format.js";
 import type { ReplayResult, StepResult } from "../record/replay.js";
 import { formatMs, screenLabel, stepCode, traceSummary } from "./summary.js";
 

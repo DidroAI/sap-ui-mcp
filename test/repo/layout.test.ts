@@ -15,8 +15,9 @@ const root = join(import.meta.dir, "../..");
 const FOLDERS = [
   "guard",
   "core",
-  "server",
-  "batch",
+  "mcp",
+  "act",
+  "screen",
   "browser",
   "browser/extension",
   "cli",

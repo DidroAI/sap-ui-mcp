@@ -16,7 +16,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { VERBS } from "../../src/core/action.js";
 import { AGENT_COMMANDS } from "../../src/cli/agent.js";
 import { FakeSap } from "../helpers/record-fakes.js";
-import { createServer, type SystemsAccess } from "../../src/server.js";
+import { createServer, type SystemsAccess } from "../../src/mcp/server.js";
 import { anchors, firstColumn, links, names, page, pages, sections, sorted, tables } from "../helpers/docs-helpers.js";
 
 const REPO = resolve(import.meta.dir, "../..");
@@ -147,12 +147,12 @@ describe("docs/reference/tools.md and MCP discovery", async () => {
 
 describe("docs/reference/tools.md against the server's code", () => {
   const tools = flat(read("docs/reference/tools.md"));
-  const server = read("src/server.ts");
+  const server = read("src/mcp/server.ts");
 
   test("every stopped.why the server sends is listed", () => {
     const listed = /`stopped\.why` is one of (.+?)\. A single/.exec(tools)?.[1] ?? "";
     const sent = new Set(
-      [server, read("src/batch-runner.ts"), read("src/batch.ts")].flatMap((src) => [...src.matchAll(/why: "(\w+)"/g)].map((m) => m[1] as string)),
+      [server, read("src/mcp/batch-runner.ts"), read("src/act/batch.ts")].flatMap((src) => [...src.matchAll(/why: "(\w+)"/g)].map((m) => m[1] as string)),
     );
     // The batch's own stops (batch.ts) and the screen moving under the guard (sinceJudged).
     for (const w of ["status", "popup", "screen", "expect"]) sent.add(w);
@@ -160,7 +160,7 @@ describe("docs/reference/tools.md against the server's code", () => {
   });
 
   test("sessionOpen is an object, as structured.ts declares it", () => {
-    expect(read("src/structured.ts")).toContain("sessionOpen: z.object(");
+    expect(read("src/mcp/structured.ts")).toContain("sessionOpen: z.object(");
     expect(tools).not.toContain("sessionOpen?: boolean");
     expect(tools).toContain("sessionOpen?: {source, child?, outcome}");
   });
@@ -247,7 +247,7 @@ describe("docs/reference/cli.md and the commands", () => {
     expect(flags.filter((f) => !md.includes(f))).toEqual([]);
   });
   test("the replay, export, import and checks sections list every flag their parser takes", () => {
-    const parser = readFileSync(resolve(import.meta.dir, "../../src/record/cli.ts"), "utf8");
+    const parser = readFileSync(resolve(import.meta.dir, "../../src/cli/record.ts"), "utf8");
     const flags = sorted([...parser.matchAll(/"(--[a-z-]+)"/g)].map((m) => m[1] ?? ""));
     const s = sections(md, 2);
     const shown = new Set(["replay", "export", "import", "checks"].flatMap((name) => firstColumn(s.get(name) ?? "", ["Option"])));

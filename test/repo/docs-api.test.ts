@@ -14,11 +14,11 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
 import { blocksOf, explain, writeSnippets } from "../../scripts/check-doc-snippets.js";
-import { parseTest, testSchema } from "../../src/record/format.js";
+import { parseTest, testSchema } from "../../src/screen/format.js";
 import { workflowOf } from "../../src/runner/workflow.js";
 import * as sdk from "../../src/sdk/index.js";
 import { lockSchema, parseLock } from "../../src/sdk/lock.js";
-import { test as runnerTest } from "../../src/runner/collect.js";
+import { test as runnerTest } from "../../src/sdk/collect.js";
 import { workflowSpec } from "../../src/runner/workflow.js";
 import { firstColumn, names, page, sections, sorted, tables } from "../helpers/docs-helpers.js";
 
@@ -95,7 +95,7 @@ describe("docs/reference/sdk.md", () => {
       .flatMap((t) => t.rows)
       .find((r) => names(r[0] ?? "").includes("findButton"));
     const said = new Set([...(row?.[1] ?? "").matchAll(/`\{\s*(\w+)/g)].map((m) => m[1]));
-    expect(returnFields("sdk/locators.ts", "findButton").filter((f) => !said.has(f))).toEqual([]);
+    expect(returnFields("screen/buttons.ts", "findButton").filter((f) => !said.has(f))).toEqual([]);
   });
 });
 
@@ -107,7 +107,7 @@ describe("docs/reference/test-runner.md", () => {
     expect(missingFrom(s.get("test") ?? "", sorted(props))).toEqual([]);
   });
   test("Fixtures: every field a test receives", () => {
-    expect(sorted(firstColumn(s.get("Fixtures") ?? "", ["Fixture", "Field", "Name"]))).toEqual(members("runner/collect.ts", "Fixtures"));
+    expect(sorted(firstColumn(s.get("Fixtures") ?? "", ["Fixture", "Field", "Name"]))).toEqual(members("sdk/collect.ts", "Fixtures"));
   });
   test("defineConfig, use and projects: every field", () => {
     const cfg = sections(md, 3);

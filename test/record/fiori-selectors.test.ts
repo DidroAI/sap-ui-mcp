@@ -13,11 +13,11 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { resetMasker, useMasker } from "../../src/core/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { fioriControl, generatedId } from "../../src/record/fiori-screen.js";
-import { parseTest, type SapTest } from "../../src/record/format.js";
+import { fioriControl, generatedId } from "../../src/screen/fiori-screen.js";
+import { parseTest, type SapTest } from "../../src/screen/format.js";
 import { type AssertInput, type CaptureInput, hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
-import { locate, parseScreen } from "../../src/record/screen.js";
+import { locate, parseScreen } from "../../src/screen/screen.js";
 
 const APP = "Material-displayStockOverview";
 const C = `application-${APP}-component---S1--`;

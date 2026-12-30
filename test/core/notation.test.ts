@@ -10,7 +10,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { dateFormatOf, decimalOf, hasPointOrComma, notationIn, notationNote, withNumbers } from "../../src/core/notation.js";
 import { WHOLE_SCREEN } from "../../src/core/views.js";
 import { notationOfCodes } from "../../src/fiori/driver.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const COMMA = ['wnd[0]/usr/txtNETWR  field  Net value = "1.250,00"  (read-only)', "wnd[0]/usr/tbl  table  rows 3; selected rows 0,7", "  row 0: Item=10; Quantity=1,000"].join("\n");

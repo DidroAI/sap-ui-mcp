@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { parseScreen } from "../../src/record/screen.js";
+import { parseScreen } from "../../src/screen/screen.js";
 import { findControl, parseView } from "../../src/webgui/assess.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
 import { extractFacts, extractMenus } from "../../src/webgui/page.js";

@@ -26,7 +26,7 @@ import { sapguiSurface } from "../../src/sapgui/index.js";
 import { boxSapGui, maskedControls, pictureOrigin, type SapGuiMask, screenKey } from "../../src/sapgui/mask.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { DIAG_MASK_REFUSAL, DiagDriver } from "../../src/sapgui-diag/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { WebDynproDriver } from "../../src/webdynpro/driver.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { devToolsActivePort } from "../helpers/devtools-port.js";

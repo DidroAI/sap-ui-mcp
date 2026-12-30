@@ -15,7 +15,7 @@ import { NotAsRecalled, type Recalled, type Surface } from "../../src/core/types
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { tempDirs } from "../helpers/tmp.js";
 

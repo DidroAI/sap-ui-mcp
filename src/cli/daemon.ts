@@ -39,14 +39,14 @@ import { waitedLine } from "../core/queue.js";
 import { messageOf, type SessionInfo, type Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
-import { AGENT_META, createServer, SERVER_NAME, SERVER_VERSION } from "../server.js";
+import { AGENT_META, createServer, SERVER_NAME, SERVER_VERSION } from "../mcp/server.js";
 import { namesNoSession } from "../core/registry.js";
 import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
-import type { Ledger } from "../ledger.js";
-import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "./local.js";
+import type { Ledger } from "../act/ledger.js";
+import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "../core/local.js";
 
-export { DaemonUnreachable, type Env, isSecret, SETTINGS, settingsDiff, settingsOf, underLock } from "./local.js";
+export { DaemonUnreachable, type Env, isSecret, SETTINGS, settingsDiff, settingsOf, underLock } from "../core/local.js";
 
 /** Where a daemon listens, and the files that go with it. */
 export interface DaemonAddress {
@@ -128,7 +128,7 @@ const ACTS = new Set(["sap_act", "sap_replay", "sap_workflow_run"]);
 const DESKTOP = "sapgui";
 
 export interface DaemonOptions {
-  /** The local ledger of actions (src/ledger.ts); the CLI passes ledgerFromEnv. Default: none. */
+  /** The local ledger of actions (src/act/ledger.ts); the CLI passes ledgerFromEnv. Default: none. */
   ledger?: Ledger | undefined;
   /** The state folder for replay receipts (record/receipts.ts); the CLI passes stateHome. Default: none. */
   state?: string | undefined;
