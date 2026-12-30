@@ -23,6 +23,7 @@ import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type Normali
 import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
 import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { judgedAgain } from "../late-change.js";
 import { sapWindowHeadless } from "../browser/launch.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../ledger.js";
 import { namesNoSession, Registry } from "../core/registry.js";
@@ -177,16 +178,6 @@ function ledgerOfScript(env: Record<string, string | undefined> | undefined): Le
   const ledger = ledgerFromEnv("sdk", { ...process.env, ...env, ...(off ? { SAP_LEDGER: "off" } : {}) });
   ledger?.hideEnv(process.env);
   return ledger;
-}
-/**
- * Where a Fiori view is: its app and page (the header's app, the PAGE line) and its popups (each POPUP line, with its
- * id and title). A field redrawn or a value come in leaves it; another page, a popup opened or closed does not.
- */
-/** A launchpad view with a Web GUI or Web Dynpro app in its frame (fiori/driver.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
-const IN_FRAME = /^WEB(?:GUI|DYNPRO) FRAME\b/m;
-export function fioriPlace(view: string): string {
-  const lines = view.split("\n");
-  return [lines[0]?.split(/ {2}/)[1] ?? "", ...lines.filter((l) => l.startsWith("PAGE ") || l.startsWith("POPUP "))].join("\n");
 }
 
 /** Attaches a test-only busy-screen poll interval without extending the public ConnectOptions interface. */
@@ -749,35 +740,6 @@ export class Sap {
     // An id written nearly right: the act goes to the control the guard judged.
     const acting = asJudged(action, assessment);
     const t0 = Date.now();
-    /**
-     * A Fiori page that changed after the judgement on the same page (the same app page, the same popups): the late
-     * answer to the step before (SAP-207: MD-01's Create Organization dialog redrew a field from an OData request the
-     * app sent after the wait had ended). The action is judged again, once, on a read that holds still, and runs only
-     * if the guard lets it run there too, on the same control, with no more risk. The new view, or undefined: refused
-     * as before. Not on the other surfaces, nor on a Web GUI or Web Dynpro app in the launchpad (its WEBGUI FRAME or
-     * WEBDYNPRO FRAME line; the PAGE line stays while its dynpro or popup changes): there the same dynpro can come back
-     * with F8 as Post.
-     */
-    const judgeAgain = async (now: string): Promise<string | undefined> => {
-      if (rated || info.surface !== "fiori" || IN_FRAME.test(judged) || IN_FRAME.test(now) || fioriPlace(judged) !== fioriPlace(now)) return undefined;
-      let view = now;
-      for (let i = 0; i < 8; i++) {
-        await new Promise((r) => setTimeout(r, this.pollMs ?? 250));
-        const next = await driver.look({ compact: true });
-        if (next === view) break;
-        view = next;
-        if (i === 7) return undefined;
-      }
-      if (stillWorking(view) || IN_FRAME.test(view) || fioriPlace(judged) !== fioriPlace(view)) return undefined;
-      // The session as it is after the wait: its system says the write setting (SAP_WRITE_SYSTEMS).
-      const after = policyOn(this.policy, await driver.refresh());
-      if (after.write !== policy.write) return undefined;
-      const again = await driver.assess(action, { writes: after.write });
-      const rank = { read: 0, navigate: 1, commit: 2 } as const;
-      if (rank[again.risk] > rank[assessment.risk] || !decide(after, action, again).run) return undefined;
-      if (JSON.stringify(asJudged(action, again)) !== JSON.stringify(acting)) return undefined;
-      return view;
-    };
     // Nothing may wait for SAP between the judgement and the act (the recorder's read waits): the screen is read again
     // right before it, without waiting, and the action runs only when it is still the one judged (batch.ts sinceJudged).
     const run = async () => {
@@ -785,7 +747,8 @@ export class Sap {
       let now = await driver.look({ compact: true, fresh: true });
       let moved = sinceJudged(judged, now)?.why;
       if (moved === "screen") {
-        const view = await judgeAgain(now);
+        // A Fiori page redrawn late is judged again, once (late-change.ts); never a repair's own rating.
+        const view = rated ? undefined : await judgedAgain({ driver, policy: this.policy, info, action, assessment, judged, look: () => driver.look({ compact: true }), pollMs: this.pollMs }, now);
         if (view !== undefined) {
           judged = view;
           now = await driver.look({ compact: true, fresh: true });

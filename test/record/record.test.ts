@@ -657,6 +657,68 @@ async function recordDisplay() {
   return { ...s, test: await s.file("display.saptest.json") };
 }
 
+describe("replay: the screen is read again right before each action", () => {
+  /** SAP changes the screen once the guard has judged `on`: what the look right before the act shows then. */
+  const changing = (sap: FakeSap, on: (a: { do: string; key?: unknown }) => boolean, change: (view: string) => string) => {
+    const d = sap.driver();
+    const { look, assess } = d;
+    const looks: { fresh: boolean }[] = [];
+    let changed = false;
+    d.assess = async (a, o) => {
+      const rated = await assess(a, o);
+      if (on(a)) changed = true;
+      return rated;
+    };
+    d.look = async (o) => {
+      looks.push({ fresh: o?.fresh === true });
+      const view = await look(o);
+      return changed ? change(view) : view;
+    };
+    return { d, looks };
+  };
+  const isSave = (a: { do: string; key?: unknown }) => a.do === "key" && a.key === 11;
+
+  test("a popup that opens after Save was judged: Save is not sent, and the step did not write", async () => {
+    const { test: t, sap, policy } = await recordCreateAndDisplay();
+    const orders = sap.orders.size;
+    const { d } = changing(sap, isSave, (v) => `${v}\nWINDOW wnd[1]  "Post document?"\nwnd[1]/usr/btnSPOP-OPTION1  button  Yes`);
+    sap.acts = [];
+    const r = await replay(d, policy, t, { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "act" });
+    expect(r.steps[4]?.mayHaveWritten).toBeUndefined();
+    expect(r.steps[4]?.failures.join()).toContain("the screen changed after");
+    expect(r.steps[4]?.failures.join()).toContain("Nothing was sent");
+    expect(sap.acts.some(isSave)).toBe(false);
+    expect(sap.orders.size).toBe(orders);
+  });
+
+  test("a message that comes late on the same screen: Enter is judged again and sent, Save is not", async () => {
+    const late = (v: string) => `${v.replace(/\nSTATUS .*/, "")}\nSTATUS S: Data was read`;
+    const one = await recordCreateAndDisplay();
+    let once = true;
+    const enter = changing(one.sap, (a) => a.do === "key" && a.key === 0 && once && !(once = false), late);
+    one.sap.acts = [];
+    const r = await replay(enter.d, one.policy, { ...one.test, steps: one.test.steps.slice(0, 4) }, { pollMs: 5 });
+    expect(one.sap.acts.some((a) => a.do === "key" && a.key === 0)).toBe(true);
+    expect(r.steps[3]?.phase).not.toBe("act");
+    const two = await recordCreateAndDisplay();
+    const save = changing(two.sap, isSave, late);
+    two.sap.acts = [];
+    const w = await replay(save.d, two.policy, two.test, { pollMs: 5 });
+    expect(w.steps[4]?.failures.join()).toContain("the screen changed after");
+    expect(two.sap.acts.some(isSave)).toBe(false);
+  });
+
+  test("it costs one look per action, read without waiting", async () => {
+    const { test: t, sap, policy } = await recordCreateAndDisplay();
+    const { d, looks } = changing(sap, () => false, (v) => v);
+    sap.acts = [];
+    expect((await replay(d, policy, t, { pollMs: 5 })).passed).toBe(true);
+    expect(looks.filter((l) => l.fresh).length).toBe(sap.acts.length);
+  });
+});
+
 describe("replay: windows the recording does not have", () => {
   const info = { title: "Information", text: "Consider the subsequent documents" };
   const question = { title: "Exit display", text: "Do you wish to save your data first?", question: true };
