@@ -10,6 +10,8 @@
  * - "Close" leaves the screen alone only when every other word names a part
  *   of the screen ("Close", "Close Dialog", "Fenster schließen"). "Close
  *   Order", "Close Task and Show Next" act on what they name.
+ * - A verb that changes what the safe word names decides: "Purge History", "Reset Status", "Maintain Details". Taking
+ *   back what is only the view's stays safe ("Reset Filter", "Undo Sorting of Selection Fields": changesWhatItNames).
  * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
  *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
@@ -296,6 +298,38 @@ function nounPairs(text: string): string {
   return text.replace(NOUN_PAIR_RE, (m: string, a: string, b: string) => (NOUN_PAIRS.has(m.toLowerCase()) ? `${a} ${b}` : m));
 }
 
+/** One of these words, whole. */
+const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, flags);
+/**
+ * Verbs that change what they name, no commit words themselves: beside a safe word they decide ("Purge History",
+ * "Maintain Status"). "Pay" before a noun of payroll is no verb ("Pay Scale Details").
+ */
+const CHANGES_RE = oneOf(
+  "purge|overwrite|maintain|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
+    "|überschreiben|pflegen|bezahlen|zahlen|begleichen|widerrufen|purger|écraser|gérer|payer|régler|révoquer|purgar|depurar|sobrescribir|mantener|pagar|liquidar|revocar",
+);
+/** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. */
+const TAKES_BACK_RE = oneOf(
+  "reset|undo|clear|zurücksetzen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+à\\s+zéro|défaire|vider|restablecer|reinicializar|deshacer|vaciar",
+);
+/** Safe words that name the view: "Reset Filter", "Undo Sorting of Selection Fields", "Clear Selection". */
+const VIEW_NOUN = `(?:${wordsOf("filter", "sort", "list layout", "selection criteria and variants", "choose or select", "find", "totals", "list columns", "expand or collapse").join("|")}|sorting|sortierung|suche|recherche|búsqueda|clasificación)`;
+const VIEW_NOUN_RE = oneOf(VIEW_NOUN);
+const VIEW_NOUN_LAST_RE = new RegExp(`(?<![\\p{L}\\p{N}])${VIEW_NOUN}[\\s.…]*$`, "iu");
+/** Safe words that name a record or its data: "Clear History", "Reset Status". */
+const RECORD_NOUN_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:\\p{L}*(?:übersicht|historie|status|details?)|${wordsOf("show information").join("|")}|détails?|detalles?)(?![\\p{L}\\p{N}])`, "iu");
+/**
+ * The verb of a label that changes what its safe word names, or undefined. Not in a label that shows ("Display Reset
+ * History"): there it names what is shown, unless something is joined to it ("Display/Maintain Status").
+ */
+function changesWhatItNames(t: string): string | undefined {
+  if ((SHOW_FIRST_RE.test(t) || SHOW_LAST_RE.test(t)) && !JOINED_RE.test(t)) return undefined;
+  const changes = CHANGES_RE.exec(t)?.[0];
+  if (changes) return changes;
+  const back = TAKES_BACK_RE.exec(t)?.[0];
+  return back && !(VIEW_NOUN_RE.test(t) && (!RECORD_NOUN_RE.test(t) || VIEW_NOUN_LAST_RE.test(t))) ? back : undefined;
+}
+
 /**
  * Does a safe word make this label safe? `true` when it does; the reason when
  * the label holds a safe word and still does more; undefined when it holds none.
@@ -315,6 +349,8 @@ function safeReading(language: string | undefined | null, t: string): true | str
   if (!means) return undefined;
   const act = actsIn(t);
   if (act) return `"${act}" names a function that acts beyond the screen`;
+  const changes = changesWhatItNames(t);
+  if (changes) return `"${changes.toLowerCase()}" may change what the safe word names`;
   const exit = exitWord(t);
   if (exit && !closesView(t)) return `"${exit.toLowerCase()}" with another word may close something in SAP (a period, an order), not the screen`;
   // "Refresh and Settle", "Details and Assign": every part joined to the safe one must be safe or a part of the screen.

@@ -147,6 +147,30 @@ describe("a word for assigning or distributing work outweighs a safe word, on ev
   });
 });
 
+describe("a verb that changes what the safe word names outweighs it, on SAP GUI, Web GUI and DIAG", () => {
+  test("a status, a history, details: refused", () => {
+    for (const [language, texts] of [
+      ["EN", ["Reset Status", "Undo Status", "Clear History", "Purge History", "Overwrite Details", "Maintain Status", "Maintain Details", "Pay Selection", "Pay Details", "Clear Other Items", "Undo Previous", "Display/Maintain Status", "Reset Filter Status"]],
+      ["DE", ["Status zurücksetzen", "Historie leeren", "Details überschreiben", "Status pflegen", "Selektion bezahlen", "Statusübersicht zurücksetzen"]],
+      ["FR", ["Réinitialiser le statut", "Vider l'historique", "Écraser les détails", "Gérer le statut", "Payer la sélection"]],
+      ["ES", ["Restablecer estado", "Vaciar historial", "Sobrescribir detalles", "Mantener status", "Pagar selección", "Deshacer status"]],
+    ] as const)
+      for (const text of texts) {
+        expect([text, typeof safeTexts(language, text)]).toEqual([text, "string"]);
+        for (const [surface, r] of ratings(text)) expect([text, surface, r.risk, decide(off, press, r).run]).toEqual([text, surface, "commit", false]);
+      }
+  });
+  test("a filter, a sort order, a selection, and what is only shown: safe as before", () => {
+    for (const [language, texts] of [
+      ["EN", ["Reset Selection", "Undo Sorting of Selection Fields", "Undo Filter", "Reset Filter", "Clear Selection", "Reset Layout", "Reset Status Filter", "Display Reset History", "Show Pay Details", "Pay Scale Details", "Clearing Status", "Maintenance History", "Payment Details"]],
+      ["DE", ["Filter zurücksetzen", "Selektion zurücksetzen", "Zahlungsdetails", "Zurückgesetzten Status anzeigen"]],
+      ["FR", ["Réinitialiser le filtre", "Réinitialiser la sélection"]],
+      ["ES", ["Restablecer filtro", "Restablecer selección"]],
+    ] as const)
+      for (const text of texts) expect([text, safeTexts(language, text)]).toEqual([text, true]);
+  });
+});
+
 describe("a safe word joined to a commit word is a write on every surface (review of the guard-words PR, #2)", () => {
   test('"Refresh and Settle", "Display and Settle": refused under off on SAP GUI (COM), Web GUI and DIAG', () => {
     for (const text of ["Refresh and Settle", "Display and Settle", "Refresh and Settle (F5)", "Refresh/Settle"])

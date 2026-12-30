@@ -171,6 +171,9 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Refresh and Settle", button("Refresh and Settle"), "commit", "button that is not known to be safe"],
   ["Refresh/Settle", button("Refresh/Settle"), "commit", "button that is not known to be safe"],
   ["Display and Settle", button("Display and Settle"), "commit", "button that is not known to be safe"],
+  ["Reset Status", button("Reset Status"), "commit", "button that is not known to be safe"],
+  ["Purge History", button("Purge History"), "commit", "button that is not known to be safe"],
+  ["Reset Filter", button("Reset Filter"), "navigate", "text says it does not write"],
   ["Refresh with Posting", button("Refresh with Posting"), "commit", "text says it writes"],
   ["Other G/L Account", button("Other G/L Account"), "navigate", "text says it does not write"],
   // review round 2, F4: a question in a popover or an action sheet; a question that also says input will be lost
