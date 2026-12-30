@@ -85,9 +85,9 @@ const CLEAR_NAMES = /^(?:löschen|effacer|borrar|limpiar|limpar|apagar|eliminar|
 /** What SAP calls Discard Draft where its word is also a rejection or a deletion: "Rejeter", "Delete Draft". */
 const ID_DISCARDS = /(?:--|::)discard$/i;
 const DISCARD_NAMES =
-  /^(?:rejeter|rejeitar|(?:delete|löschen|rejeter|supprimer|rejeitar|eliminar|excluir|rifiutare|eliminare)\s.*(?:draft|entwurf|brouillon|version préliminaire|borrador|rascunho|versão preliminar|bozza|versione preliminare)|entwurf löschen)$/iu;
-/** Discard Changes, on Discard or Cancel (ID_DISCARD), where "cancel" with an object is a commit word: "Annuler les modifications". */
-const DISCARD_CHANGES = /^(?:annuler|anular|cancelar|annullare)\s+(?:(?:les|las|los|as|le)\s+)?(?:modifications|modificaciones|cambios|alterações|modifiche)$/iu;
+  /^(?:rejeter|rejeitar|(?:delete|löschen|rejeter|supprimer|rejeitar|eliminar|excluir|rifiutare|eliminare|elimina)\s.*(?:draft|entwurf|brouillon|version préliminaire|borrador|rascunho|versão preliminar|bozza|versione preliminare)|entwurf löschen|concept verwijderen)$/iu;
+/** Discard Changes, on Discard or Cancel (ID_DISCARD), where "cancel" with an object is a commit word: "Cancel Editing", "Annuler les modifications". */
+const DISCARD_CHANGES = /^(?:cancel\s+(?:the\s+)?(?:edit|editing|changes)|(?:annuler|anular|cancelar|annullare)\s+(?:(?:les|las|los|as|le)\s+)?(?:modifications|modificaciones|cambios|alterações|modifiche))$/iu;
 /** The button that opens the list of messages (errors, warnings) of a page, and an entry of that list. */
 const MESSAGES = /\.MessageButton$|\.MessageListItem$|\.MessageItem$/;
 const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
@@ -244,16 +244,24 @@ const CLOSES_OR_HELPS = /(?:^| )(?:value help|vh|f4)(?: |$)|^(?:close|cancel|dis
 /** Cancel or Close and no other word, and a handler that says only what such a button leaves: "onCancelCreate", "onCancelSaveVariant". */
 const LEAVE_NAMES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar|fechar|annulla|chiudi|annuleren|sluiten)$/iu;
 const LEAVES_WHAT = /^(?:(?:cancel|close) (?:create|creation|save|delete)(?: variant)?|(?:create|creation|save|delete)(?: variant)? (?:cancel|close))$/;
+/** What leaving may do without, and what ends an object as "Close" does, at the start of a text: "Exit without saving", "Finish Task". */
+const UNSAVED = /(?<![\p{L}\p{N}])(?:without saving|ohne (?:zu )?(?:sichern|speichern)|sans (?:sauvegarder|enregistrer)|sin (?:grabar|guardar))(?![\p{L}\p{N}])/giu;
+const ENDS = /^(?:finish|end)(?![\p{L}\p{N}])/iu;
+/** "Close Order", "Vorgang beenden", "Finish Task": ends the object it names, not a part of the screen (closesView). */
+const closesObject = (text: string) => {
+  const t = text.replace(ENDS, "Close").replace(UNSAVED, " ");
+  return exitWord(t) !== undefined && !closesView(t);
+};
 /**
  * May the control's id decide (ID_READ, ID_SAFE)? SAP's own standard actions always. Any other such ending ("--close",
- * "-btnClear") an app may give a control of its own: only where neither its text nor a named press handler writes or acts.
- * A text in no language of the word tables says neither, and the id decides.
+ * "-btnClear") an app may give a control of its own: only where neither its text nor a named press handler writes or acts,
+ * and its text closes no object ("Close Order"). A text in no language of the word tables says neither, and the id decides.
  */
 const idDecides = (f: ControlFacts) => {
   if (ID_STANDARD.test(f.id)) return true;
   const text = f.text.trim();
   const named = (ID_GO.test(f.id) && !!f.inFilterBar && GO_NAMES.test(text)) || (ID_CLEAR.test(f.id) && !!f.inFilterBar && CLEAR_NAMES.test(text)) || (ID_DISCARDS.test(f.id) && DISCARD_NAMES.test(text)) || (ID_DISCARD.test(f.id) && DISCARD_CHANGES.test(text));
-  if (!named && (commitText(text) || actsIn(text, false) || changesRecord(text))) return false;
+  if (!named && (commitText(text) || actsIn(text, false) || changesRecord(text) || closesObject(text))) return false;
   const leaves = LEAVE_NAMES.test(text);
   return !(f.handlers ?? []).some((h) => {
     const w = handlerWords(h)

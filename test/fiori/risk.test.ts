@@ -317,6 +317,13 @@ describe("fiori risk table", () => {
     // A plain Cancel whose handler says what it leaves; one that names more is judged by it.
     for (const h of ["onCancelCreate", "onCreateCancel", "onCancelSaveVariant", "onCancelDelete"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "navigate"]);
     for (const h of ["onCancelAndDelete", "onCancelPost"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "commit"]);
+    for (const text of ["Cancel Editing", "Cancel Edit", "Cancel Changes"]) expect([text, at(`${V2}cancel`, text)]).toEqual([text, "navigate"]);
+    for (const [text, language] of [["Elimina bozza", "it-IT"], ["Concept verwijderen", "nl-NL"]] as const) expect([text, at(`${V2}discard`, text, {}, language)]).toEqual([text, "navigate"]);
+    // "Close" with an object ends the object; with a part of the screen, or alone, it leaves the screen.
+    for (const id of ["app--close", "app--cancel", "app--back"]) {
+      for (const text of ["Close Order", "Close Order and Show Next", "Finish Task", "Auftrag schließen", "Vorgang beenden", "Fermer la commande", "Terminer la commande", "Cerrar pedido", "Finalizar pedido"]) expect([id, text, at(id, text)]).toEqual([id, text, "commit"]);
+      for (const text of ["Close", "Close Dialog", "Close Overview", "Close (Esc)", "Exit without saving", "Back", "Fenster schließen", "Ohne Speichern beenden", "Fermer l'aperçu", "Terminer", "Cerrar ventana", "閉じる"]) expect([id, text, at(id, text)]).toEqual([id, text, "navigate"]);
+    }
     // SAP's own standard actions decide whatever their text says.
     expect(at(`${V4}FooterBar::StandardAction::Cancel`, "Annuler les modifications", {}, "fr-FR")).toBe("navigate");
   });
