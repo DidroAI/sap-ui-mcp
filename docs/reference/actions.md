@@ -352,7 +352,9 @@ tab (its id, name or title): that tab is selected, and judged as that tab.
 ### check
 
 Ticks or clears a checkbox, or chooses a radio button. `value` defaults to
-`true`. Answers the state the box has after.
+`true`; `"x"`, `"on"`, `"yes"` and `1` tick too, `false`, `"off"`, `"no"`,
+`0` and `""` clear, and any other value is refused. Answers the state the
+box has after.
 
 ```json
 {"do": "check", "id": "chkFLAG", "value": true}

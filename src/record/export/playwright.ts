@@ -19,6 +19,7 @@
  * output is a starting point and has not been run against a launchpad.
  */
 import { literal as q, templateSafe } from "../../sdk/code.js";
+import { tickOf } from "../../core/tick.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
 import { doing, envName, human, oneLine, refuseUnmapped } from "./words.js";
 
@@ -207,7 +208,7 @@ function webguiAction(s: Step, known: ReadonlySet<string>): string[] {
     case "f4":
       return [`await ${loc}.focus();`, `await page.keyboard.press("F4");`, "await settle(page);"];
     case "check": {
-      const on = !(a.value === false || /^(false|0|off|no)$/i.test(String(a.value)));
+      const on = tickOf(a.value) ?? true;
       return [`if ((await ${loc}.getAttribute("aria-checked")) !== "${on}") {`, `  await ${loc}.click();`, "  await settle(page, 800);", "}"];
     }
     default:

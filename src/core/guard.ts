@@ -9,6 +9,7 @@
  */
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
 import type { ODataAssessment, ODataRequest } from "./odata.js";
+import { tickOf } from "./tick.js";
 import type { Action, Assessment, InnerApp, SessionInfo } from "./types.js";
 import { vkeyName } from "./vkeys.js";
 import { bareTcode, okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
@@ -636,7 +637,7 @@ export function stepOf(action: Action, assessment: Assessment, at = true): strin
   const quoted = label ? `"${label.length > 60 ? `${label.slice(0, 57)}...` : label}"` : "";
   const raw = assessment.userPresses ?? (assessment.named ? action.id : (assessment.resolved ?? action.id));
   const id = action.do === "key" ? key : at && typeof raw === "string" ? raw : "";
-  const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (action.value === false ? "untick" : "tick") : "press";
+  const verb = action.do === "select" ? "select" : action.do === "set" ? "fill in" : action.do === "check" ? (tickOf(action.value) === false ? "untick" : "tick") : "press";
   const value = action.do === "set" ? ` with ${JSON.stringify(String(action.value ?? "").slice(0, 40))}` : "";
   // A key's label may hold its name already ("Execute (F8)"): said once.
   // On macOS the label writes the key with spaces ("Post goods issue (Cmd Shift F7)"): compared without them.

@@ -16,6 +16,7 @@
  */
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { containerOf } from "../core/reads.js";
+import { wantsOn } from "../core/tick.js";
 import { ActionError, type Action } from "../core/types.js";
 import type { DiagControl, DiagElement, DiagElementKind, DiagElementScroll, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
 import { keyName } from "../diag/text.js";
@@ -828,9 +829,6 @@ export function plainMisuse(action: Action, x: PlainTarget): string | undefined 
 function controlAt(t: { window: DiagWindow; row: number; col: number }, want: "grid" | "tree"): DiagControl | undefined {
   return t.window.controls.find((c) => (want === "grid" ? c.grid : c.tree) && (t.row < 0 ? !c.area : c.area?.row === t.row && c.area?.col === t.col));
 }
-
-/** The state "check" asks for: on unless the value says off (false, "", " ", "false", "off", "no", 0). */
-export const wantsOn = (value: unknown): boolean => value === undefined || value === null || /^(x|true|1|on|yes)$/i.test(String(value).trim());
 
 /** A checkbox or radio button target and whether it is ticked now (on the screen as given, typed state included). */
 function boxState(x: PlainTarget): { kind: "checkbox" | "radio"; checked: boolean } | undefined {

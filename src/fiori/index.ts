@@ -18,7 +18,7 @@
  *                                          radio button, grid-table row (its row selector), object-page section
  *                                          by its id, its tab's id or its title (the view's SECTIONS line), through
  *                                          the layout's API: also a tab that sits in the overflow
- *   {"do":"check","id":"…","value":true}   checkbox, switch, toggle button, selectable row; without value: toggle
+ *   {"do":"check","id":"…","value":true}   checkbox, switch, toggle button, selectable row; without value: checked
  *   {"do":"combo","id":"…","key":"…"}      entry of sap.m.Select, ComboBox or MultiComboBox by key or text, through the
  *                                          control's API; other dropdowns in two steps (open, pick the option).
  *                                          An unknown entry, or no key at all, answers with the list of entries

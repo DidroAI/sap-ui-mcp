@@ -3789,8 +3789,8 @@ export function ui5Control(a: ControlRequest): ControlResult {
       dom = document.getElementById(`${t?.getId()}-rowsel${i}`) ?? dom;
     }
     if (cur === null) return { status: "NOTFIT", note: `${what} is not a checkbox or switch` };
-    const v = a.value;
-    const want = v === undefined || v === null ? !cur : !(v === false || v === 0 || /^(false|0|off|no|)$/i.test(String(v)));
+    // The driver has read the value (core/tick.ts wantsOn): no value ticks.
+    const want = a.value !== false;
     if (cur === want) return { status: "DONE", note: `${what} is already ${want ? "checked" : "unchecked"}` };
     return mark(dom, `${what} -> ${want ? "checked" : "unchecked"}`);
   }

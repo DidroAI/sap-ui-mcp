@@ -104,12 +104,13 @@ describe("fiori driver: the logon page", () => {
 
 describe("fiori driver: open, Back and unknown keys", () => {
   /** A launchpad tab whose page answers each in-page function by name. */
-  function shellTab(answers: Record<string, unknown>, ran: string[], clicks: string[], target?: Record<string, unknown>): ChromeTab {
+  function shellTab(answers: Record<string, unknown>, ran: string[], clicks: string[], target?: Record<string, unknown>, asked: unknown[] = []): ChromeTab {
     const frame = {
       isDetached: () => false,
       url: () => "https://host/sap/bc/ui2/flp",
       evaluate: async (fn: (...a: unknown[]) => unknown, arg?: unknown) => {
         ran.push(`${fn.name || "inline"}${typeof arg === "string" ? `(${arg})` : ""}`);
+        if (fn.name === "ui5Control") asked.push(arg);
         if (fn.name in answers) return answers[fn.name];
         if (fn.name === "ui5Idle") return "idle (busy state, 1 ms)";
         if (fn.name === "ui5Logon") return false;
@@ -133,8 +134,20 @@ describe("fiori driver: open, Back and unknown keys", () => {
   const on = (answers: Record<string, unknown>, target?: Record<string, unknown>) => {
     const ran: string[] = [];
     const clicks: string[] = [];
-    return { d: new FioriDriver(shellTab(answers, ran, clicks, target), INFO, 1, { recordReplay: false, idleTimeoutMs: 2000 }), ran, clicks };
+    const asked: unknown[] = [];
+    return { d: new FioriDriver(shellTab(answers, ran, clicks, target, asked), INFO, 1, { recordReplay: false, idleTimeoutMs: 2000 }), ran, clicks, asked };
   };
+
+  test("check: the page gets on or off, read as on every surface; a value that is neither is refused before the page is asked", async () => {
+    const { d, asked } = on({ ui5Control: { status: "DONE", note: "CheckBox #app--Blocked" } });
+    for (const [value, want] of [["on", true], ["", false], [" ", false], ["off", false], [undefined, true]] as const) {
+      await d.act({ do: "check", id: "Blocked", ...(value !== undefined ? { value } : {}) });
+      expect([value, asked.at(-1)]).toEqual([value, { handle: "Blocked", op: "check", value: want }]);
+    }
+    const n = asked.length;
+    await expect(d.act({ do: "check", id: "Blocked", value: "maybe" })).rejects.toThrow("says neither on nor off");
+    expect(asked).toHaveLength(n);
+  });
 
   test("FIORI-05: a field that UI5 draws again while it is filled still gets its key, at once", async () => {
     // The marked element is gone after the fill (a date range that was cleared): the key on it times out.

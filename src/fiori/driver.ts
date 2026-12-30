@@ -28,6 +28,7 @@ import { type Action, ActionError, AppsListed, NotRun, ObjectNotShown, type Asse
 import { decodeIntent, isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
 import { Phases } from "../core/phases.js";
 import { ROW_CAP } from "../core/reads.js";
+import { wantsOn } from "../core/tick.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiSystemInFrame, webguiTransactionInFrame, webguiView } from "../webgui/index.js";
 import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputNotPerformed, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { LOGON_REFUSAL } from "../core/words.js";
@@ -2962,7 +2963,7 @@ export class FioriDriver implements Driver {
     if (!op) throw new ActionError(`Unknown action "${action.do}" for Fiori. Use set, press (or click), dblclick, select, check, combo, key, f4, focus, scroll or open.`);
     const id = action.id ?? "";
     if (!id && op !== "scroll") throw new ActionError(`"${action.do}" needs the id of a control from sap_look.`);
-    const value = op === "combo" || (op === "select" && action.value == null) ? (action.key ?? action.value) : action.value;
+    const value = op === "check" ? wantsOn(action.value) : op === "combo" || (op === "select" && action.value == null) ? (action.key ?? action.value) : action.value;
     // "to" is the shared word for where a scroll goes (SAP GUI, Web GUI); here it means the same as "how".
     const TO: Record<string, string> = { next: "down", prev: "up", first: "top", last: "bottom" };
     // A number: the row to scroll to (a table's), from 0.

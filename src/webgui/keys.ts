@@ -130,6 +130,3 @@ export function inPageOutcome(before: string, now: string): string | undefined {
     ? "(Done in the page: the popup closed. SAP gets what it set with the next Enter or key.)"
     : "(Done in the page: SAP gets it with the next Enter or key.)";
 }
-
-/** "x", "true", "1", "on", "yes" turn a checkbox or a row selection on; no value at all does too. */
-export const wantsOn = (value: unknown): boolean => value === undefined || /^(x|true|1|on|yes)$/i.test(String(value));

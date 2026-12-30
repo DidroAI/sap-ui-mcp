@@ -28,6 +28,7 @@ import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, p
 import { dateFormatOf, notationNote } from "../core/notation.js";
 import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
+import { tickOf, wantsOn } from "../core/tick.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
@@ -37,7 +38,7 @@ import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, en
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
 import { showChildren, treeNode, walkPath } from "./trees.js";
-import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
+import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
 import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
@@ -1116,7 +1117,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (c.type === "GuiCheckBox") return run(session, { ...a, do: "check" });
       // A radio button is chosen, as "check" or "select" chooses it: "set" with true, "X" or its text means that.
-      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: !/^(false|0|off|no|)$/i.test(String(a.value ?? true).trim()) });
+      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: tickOf(a.value) ?? true });
       if (c.type === "GuiComboBox")
         return run(session, { ...a, do: "combo", key: a.value });
       if (c.type === "GuiSearchHelpHeaderItem" && !c.readonly) {

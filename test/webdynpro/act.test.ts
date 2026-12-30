@@ -246,6 +246,8 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent": already checked');
       expect(await pg().locator("#WD80").getAttribute("aria-checked")).toBe("true");
       expect((await events()).filter((e) => e.dom === "WD80")).toHaveLength(1);
+      expect(await rejected(act({ do: "check", id: "chk_urgent", value: "maybe" }))).toThrow("says neither on nor off");
+      expect(await act({ do: "check", id: "chk_urgent", value: "off" })).toBe('check "Urgent" off; idle');
     });
 
     test("select a tab by its name; a name it does not have lists the tabs", async () => {
