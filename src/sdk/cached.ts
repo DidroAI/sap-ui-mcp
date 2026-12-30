@@ -22,15 +22,16 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { NormalizedAction } from "../core/action.js";
 import { atomicWrite } from "../core/files.js";
 import { parseTest, type SapTest, serializeTest, type Step } from "../record/format.js";
 import type { Phase, Repair } from "../record/repair.js";
-import { replay, type ReplayResult, type StepResult } from "../record/replay.js";
+import { replay, type ReplayResult, sentOf, type StepResult } from "../record/replay.js";
 import { registry } from "../runner/collect.js";
 import { loadTestFilesAsModules } from "../runner/esm.js";
 import { withTestRegistry } from "../runner/turn.js";
 import { lockPathFor } from "./lock.js";
-import type { Sap } from "./session.js";
+import { type Sap, sentText } from "./session.js";
 import { Drift, type VerifySummary } from "./verify.js";
 
 /**
@@ -46,6 +47,11 @@ export interface ReplayDrift {
   recorded: Step;
   /** act: its control is not there; landing: it led elsewhere; check: a check failed. */
   phase: Phase;
+  /**
+   * The step was sent and may have written. A repair "before" or "instead" is refused, as it would send the write
+   * again: only "after" (what SAP still asks for) or a capture. Return undefined when it is not clear whether SAP saved.
+   */
+  mayHaveWritten?: true;
   failures: string[];
   /** The screen now, compact, as an agent reads it. */
   screen: string;
@@ -228,18 +234,20 @@ async function runVerifiedCode<P>(sap: Sap, code: VerifiedCode<P>, params: P, op
 }
 
 async function runVerifiedRecording(sap: Sap, recording: SapTest | string, options: RunVerifiedOptions = {}): Promise<RunVerifiedResult> {
-
   const t0 = Date.now();
   const path = typeof recording === "string" ? recording : undefined;
   let test: SapTest = typeof recording === "string" ? parseTest(await readFile(recording, "utf8")) : structuredClone(recording);
   const driver = await sap.registry.driver(sap.sessionId);
-  const base = { ...(options.screens ? { screens: options.screens } : {}), leaveOnFailure: false };
+  const base = { ...(options.screens ? { screens: options.screens } : {}), leaveOnFailure: false, onWrite: (a: NormalizedAction) => void (sap.mayHaveWritten ??= sentText(a)) };
   const out: RunVerifiedResult = { passed: false, runs: [], fallbacks: 0, changes: [], ms: 0 };
   const max = options.maxRepairs ?? 5;
   const tries = new Map<number, number>();
 
   let r = await replay(driver, sap.policy, test, { ...base, ...(options.variables ? { variables: options.variables } : {}) });
   out.runs.push(r);
+  // The step it stopped at, when it was sent and may have written (by its number in that run).
+  const sentAt = (x: ReplayResult) => sentOf(x).find((s) => s.n === failedStep(x)?.n);
+  let sentHere = sentAt(r);
   for (;;) {
     if (r.passed || r.aborted) break;
     const bad = failedStep(r);
@@ -254,6 +262,7 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
       step: bad.n,
       recorded: test.steps[bad.n - 1] as Step,
       phase: bad.phase ?? "landing",
+      ...(bad.mayHaveWritten ? { mayHaveWritten: true as const } : {}),
       failures: bad.failures,
       screen: r.screen ?? "",
       remaining: test.steps.slice(bad.n),
@@ -261,8 +270,9 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
       variables: r.variables,
     });
     if (!repair) break;
-    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair });
+    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair, ...(sentHere ? { sent: [{ ...sentHere, n: bad.n }] } : {}) });
     out.runs.push(r);
+    sentHere = sentAt(r);
     if (r.proposal) {
       out.changes.push(...r.proposal.changes);
       // The rest of the run goes on in the repaired recording's numbering.

@@ -27,7 +27,7 @@ import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import { tailHandle } from "../core/ids.js";
 import type { Assessment, Driver, SessionInfo } from "../core/types.js";
 import { FORMAT, type SapTest, type Step } from "../record/format.js";
-import { MAX_REPAIR_ACTIONS, type Repair, repairRefusal, runRepairActions } from "../record/repair.js";
+import { MAX_REPAIR_ACTIONS, nothingWasSent, type Repair, repairRefusal, runRepairActions, WriteAnswer } from "../record/repair.js";
 import { popupOf } from "../record/replay.js";
 import { locate, type ParsedScreen, refOf } from "../record/screen.js";
 import { codeOf } from "./code.js";
@@ -132,17 +132,20 @@ function driftMessage(d: DriftInfo, cause?: string): string {
     d.phase === "act"
       ? `the action could not run${cause ? `: ${cause}` : ""}`
       : d.phase === "landing"
-        ? `it led to ${refText(d.actual.after)}`
+        ? `${cause ? `it was sent and ended with an error (${cause}); ` : ""}it led to ${refText(d.actual.after)}`
         : `SAP answered with ${d.actual.status?.type ?? "?"}: ${d.actual.status?.text ?? ""}`;
   const where = `step ${stepName(d.step)}${d.ordinal > 1 ? ` (run ${d.ordinal})` : ""}, action ${d.actionIndex + 1} (${d.code}${d.site ? ` at ${d.site}` : ""})`;
   const tried = d.tried.length ? ` Tried: ${d.tried.join("; ")}.` : "";
   return `Drift in ${where}: ${what}. The lock ${d.lock} has ${refText(d.expected.after)}${d.expected.after.status?.type ? ` with status ${d.expected.after.status.type}` : ""}.${tried} If this screen is expected now (other data, a branch the lock has not seen), run with --update-locks (use: { lock: "write" }) to add it.`;
 }
 
+/** Called right before an action is sent, with its risk and the screen it was judged on. */
+export type VerifySend = (risk: string, on: ParsedScreen) => void;
+
 /** What the session gives the verifier: its raw action (guard, trace, history; no verification), and reads. */
 export interface VerifyHost {
   landingTimeout(): number;
-  perform(action: NormalizedAction, rated?: Assessment): Promise<Performed>;
+  perform(action: NormalizedAction, rated?: Assessment, onSend?: VerifySend): Promise<Performed>;
   screen(): Promise<ParsedScreen>;
   look(): Promise<string>;
   driver(): Promise<Driver>;
@@ -216,6 +219,8 @@ interface Ctx {
   risk: string | undefined;
   before: ParsedScreen | undefined;
   last?: Observation;
+  /** What the action and its repairs sent, and SAP's answer to a write (record/repair.ts). */
+  answer: WriteAnswer;
 }
 
 interface Observation {
@@ -393,16 +398,20 @@ export class Verifier {
       });
       if (!cands.length) occ.unverified = true;
     }
-    const ctx: Ctx = { occ, index, id, action, code: codeOf(action), site, cands, risk: undefined, before: undefined };
+    const ctx: Ctx = { occ, index, id, action, code: codeOf(action), site, cands, risk: undefined, before: undefined, answer: new WriteAnswer() };
     let obs: Observation;
     let done: Performed | undefined;
     try {
-      done = await host.perform(action);
+      done = await this.send(ctx, host, action);
     } catch (e) {
       // The guard's no is policy, not drift; an action the lock does not know fails as it is.
       if (!cands.length || (e as Error).name === "Refused") throw e;
       try {
-        obs = await this.recover(ctx, "act", host, (e as Error).message.split("\n")[0]);
+        // It may have written before the error, by its rating or by SAP's message: only what SAP answered goes on from it.
+        const seen = await this.observe(host).catch(() => undefined);
+        if (seen) ctx.answer.read(seen.screen);
+        if (seen && ctx.answer.wrote) ctx.last = seen;
+        obs = await this.recover(ctx, ctx.answer.wrote ? "landing" : "act", host, (e as Error).message.split("\n")[0]);
       } catch (d) {
         if (d instanceof Drift) this.failed = d;
         throw d;
@@ -423,6 +432,7 @@ export class Verifier {
       }
     }
     ctx.last = obs;
+    ctx.answer.read(obs.screen);
     if (cands.length) {
       const bad = this.judge(ctx, obs);
       if (bad) {
@@ -509,7 +519,7 @@ export class Verifier {
     const fallback = this.options.fallback;
     const max = this.options.maxRepairs ?? 5;
     for (let attempt = 0; fallback && attempt < 2 && this.summary.fallbacks < max; attempt++) {
-      const drift = await this.drift(ctx, now, host, attempt, tried, cause);
+      const drift = await this.drift(ctx, now, host, attempt, tried, now === phase ? cause : undefined);
       this.summary.fallbacks++;
       const repair = await fallback(drift);
       if (!repair) return this.fail(drift, tried);
@@ -528,7 +538,7 @@ export class Verifier {
       tried.push(`repair "${repair.why}": ${r.problem}`);
       if (r.phase) now = r.phase;
     }
-    throw await this.drift(ctx, now, host, 0, tried, cause);
+    throw await this.drift(ctx, now, host, 0, tried, now === phase ? cause : undefined);
   }
 
   private fail(drift: Drift, tried: string[]): never {
@@ -560,6 +570,25 @@ export class Verifier {
     );
   }
 
+  /** Runs the action, or one of its repair, and keeps whether it was sent: a write counts from then on, also when it ends in an error. */
+  private async send(ctx: Ctx, host: VerifyHost, action: NormalizedAction, rated?: Assessment): Promise<Performed> {
+    const { answer } = ctx;
+    const back = answer.keep();
+    let sent = false;
+    try {
+      return await host.perform(action, rated, (risk, on) => {
+        sent = true;
+        if (action === ctx.action) ctx.risk = risk;
+        answer.sending(action, on);
+        if (risk === "commit") answer.writing();
+      });
+    } catch (e) {
+      if (nothingWasSent(e)) back();
+      else if (sent) answer.threw();
+      throw e;
+    }
+  }
+
   /** The action as a recorded step, for the repair rules. */
   private stepOf(ctx: Ctx): Step {
     const e = this.expected(ctx);
@@ -577,7 +606,8 @@ export class Verifier {
   }
 
   private async tryRepair(ctx: Ctx, phase: DriftPhase, repair: Repair, host: VerifyHost): Promise<{ ok: true; obs: Observation; did: string[] } | { ok: false; problem: string; phase?: DriftPhase }> {
-    const no = (problem: string, p?: DriftPhase) => ({ ok: false as const, problem, ...(p ? { phase: p } : {}) });
+    // Once a write was sent for this action, only "after" goes on from it, however the repair ended.
+    const no = (problem: string, p: DriftPhase | undefined = phase === "act" && ctx.answer.wrote ? "landing" : undefined) => ({ ok: false as const, problem, ...(p ? { phase: p } : {}) });
     if (repair.capture) return no("a capture is written in the code: const n = await expect(sap.status()).capture(/.../)");
     if ((repair.actions?.length ?? 0) > MAX_REPAIR_ACTIONS) return no(`a repair is at most ${MAX_REPAIR_ACTIONS} actions`);
     if (phase === "act" && repair.place === "after") return no('the action did not run: a repair is "before" (then it runs) or "instead"');
@@ -591,8 +621,16 @@ export class Verifier {
     const previous: Step | undefined = this.last ? { action: this.last.action, ...(this.last.risk ? { risk: this.last.risk } : {}) } : undefined;
     let did: string[];
     try {
-      const screen = await host.screen();
-      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous, host.writes ? () => host.writes?.() ?? "off" : undefined);
+      const read = async () => {
+        const now = await host.screen();
+        ctx.answer.read(now);
+        return now;
+      };
+      const screen = await read();
+      // What was sent before saved, as SAP says only now.
+      if (phase === "act" && ctx.answer.wrote) return no("SAP said that it saved what was sent before: a repair of where it led is \"after\"");
+      const perform = async (a: NormalizedAction, rated?: Assessment) => (await this.send(ctx, host, a, rated)).note;
+      const run = await runRepairActions(driver, test, step, repair, vars, screen, perform, read, previous, host.writes ? () => host.writes?.() ?? "off" : undefined, ctx.answer);
       did = run.did;
     } catch (e) {
       return no(`${(e as Error).name === "RepairRefused" ? "refused: " : ""}${(e as Error).message.split("\n")[0]}`);
@@ -600,12 +638,13 @@ export class Verifier {
     let obs: Observation;
     if (phase === "act" && repair.place === "before") {
       try {
-        const d = await host.perform(ctx.action);
+        const d = await this.send(ctx, host, ctx.action);
         ctx.risk = d.risk;
         ctx.before = d.before;
         obs = await this.observe(host, d.after);
+        ctx.answer.read(obs.screen);
       } catch (e) {
-        return no(`the action still did not run: ${(e as Error).message.split("\n")[0]}`, "act");
+        return no(`the action still did not run: ${(e as Error).message.split("\n")[0]}`, ctx.answer.wrote ? "landing" : "act");
       }
     } else obs = await this.observe(host);
     ctx.last = obs;

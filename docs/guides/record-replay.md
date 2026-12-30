@@ -198,6 +198,12 @@ of its header, as the screens a trace keeps):
 `sap_replay` stays on the failing screen, because the agent will want to
 look; the command line leaves the transaction with `/n` unless `--stay`
 (on Fiori it closes the popups and opens the launchpad's home page).
+
+When SAP has not answered a step after 15 s, the step fails (`landing`) and
+says that whether it saved is not known: nothing is sent after it, `/n`
+neither. The same when SAP's answer was lost on the connection (DIAG method).
+An action whose screen changed right before it was sent fails too
+(`act`), and says that nothing was sent.
 A replay that failed on a step that writes may have written already: look
 at the document before you replay again. A step that changed a Fiori draft,
 or a Fiori object page open for edit, counts as one that writes here. The
@@ -232,7 +238,8 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   too: the step needs a status check or a capture from the status bar of
   its own, or SAP must show the success message it showed when recorded
   (numbers may differ). Otherwise the step fails and the
-  receipt stays `prepared`. The receipt is `passed` only after this verify
+  receipt stays `prepared`. Verify on the system, client and surface of the
+  PREPARED run: on another one it is refused, and says both. The receipt is `passed` only after this verify
   run passes.
 - A verify run that fails stays on the screen, as `--from` does: no `/n`.
   Run before the save, it says `not saved yet`: save, then verify again.
@@ -298,6 +305,20 @@ cannot change ([`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/bl
   saves on the Enter that acknowledges a warning raised by Save. So it is
   refused on a step that is not that write, refused `before` the recorded
   write, and with writing off the guard refuses it as a write;
+- no write sent twice: a step that was sent and may have written takes no
+  `before` and no `instead`. After it, a write is only what SAP still asks for
+  (the warning, the popup) or a save it refused with an error, while the
+  screen still shows that answer: an error an earlier repair led to is none.
+  Once SAP said that it saved, whatever the guard rated the action, only a
+  popup shown with that message can be answered, and an Enter SAP answered so
+  is not sent again. After a `before` repair that saved, the recorded action
+  is not sent.
+  `sap_replay` remembers these steps for each recording and session while its
+  server runs, also when the recording is edited in between or the change a
+  repair proposed is written into it, and does not
+  resume at or before one either, but with `verify`. After a
+  restart, and on the command line (`--from`), only the answer of the failed
+  run says so: check in SAP first;
 - no leaving the transaction, no other app;
 - no invented data: a typed value is in the recording or on the screen;
 - a screen that offers a choice (availability control) is not answered;
