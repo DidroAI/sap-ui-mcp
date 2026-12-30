@@ -1106,6 +1106,33 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
     expect(all(selection("Synthetic Document List", "wnd[0]/usr/chkP_LATEST  checkbox  [ ] Latest only"))[0]).toBe("navigate");
   });
 
+  test("a test run that is negated is an update run: chosen, Execute is a commit; not chosen, the report only tests", () => {
+    const box = (label: string, on: boolean, name = "P_FLAG") => selection("Synthetic Clearing", `wnd[0]/usr/chk${name}  checkbox  [${on ? "x" : " "}] ${label}`);
+    const labels: [string, string[]][] = [
+      ["EN", ["No Test Run", "Without test run", "Deactivate Test Run", "Not in test mode", "Do not simulate", "Test run off"]],
+      ["DE", ["Ohne Testlauf", "Kein Testlauf", "Keine Simulation", "Nicht im Testmodus", "Testlauf deaktivieren"]],
+      ["FR", ["Sans exécution de test", "Pas de simulation", "Désactiver le mode test"]],
+      ["ES", ["Sin ejecución de test", "No simular", "Desactivar modo de prueba"]],
+      ["PT", ["Sem execução de teste"]],
+      ["IT", ["Senza esecuzione di test"]],
+      ["NL", ["Geen proefrun"]],
+    ];
+    for (const [language, texts] of labels)
+      for (const label of texts) {
+        expect([label, all(box(label, true), { language })]).toEqual([label, ["commit", "commit", "commit", "commit"]]);
+        expect([label, assessAction({ do: "key", key: 8 }, box(label, true), [], { language }).reason]).toEqual([label, expect.stringContaining(`"${label}" is chosen on this selection screen, so the report updates SAP`)]);
+        expect([label, all(box(label, false), { language })[0]]).toEqual([label, "navigate"]);
+      }
+    expect(all(box("", true, "P_NOTEST"), { language: "JA" })[0]).toBe("commit");
+    // The parameter's name does not outweigh its label.
+    expect(all(box("No Test Run", true, "P_TEST"))[0]).toBe("commit");
+    // A negation of something else leaves the test run one.
+    for (const label of ["Test run without posting", "No update, test run only", "Test run (no posting)"]) {
+      expect([label, all(box(label, true))[0]]).toEqual([label, "navigate"]);
+      expect([label, all(box(label, false))[0]]).toEqual([label, "commit"]);
+    }
+  });
+
   test("an update run that is chosen is a commit, whatever else is ticked", () => {
     const radios = (test: boolean) => selection("Synthetic Revaluation", `wnd[0]/usr/radP_TEST  radio  [${test ? "x" : " "}] Simulation`, `wnd[0]/usr/radP_ECHT  radio  [${test ? " " : "x"}] Update run`);
     expect(all(radios(false))[0]).toBe("commit");

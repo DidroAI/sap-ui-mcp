@@ -1448,7 +1448,7 @@ export function listTitle(title: string | undefined): boolean {
  * A report that can update the database usually has a switch for it on its
  * selection screen: a "Test Run" box (ticked: nothing is written), or an
  * "Update Run" choice. They are known by their label, in the languages of
- * COMMIT_WORDS, and by the name of the parameter in their id (TESTRUN,
+ * COMMIT_WORDS (a negation turns them round: "No Test Run"), and by the name of the parameter in their id (TESTRUN,
  * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE, P_PROD), which is the same in every
  * logon language. PROD is a whole part of the name: COOIS's SELECT_PRODORDS
  * selects production orders.
@@ -1459,11 +1459,23 @@ const UPDATE_RUN_RE =
   /(?<!\p{L})(update run|production run|productive run|live run|real run|update (the )?database|echtlauf|produktivlauf|verbuchungslauf|exécution réelle|mode réel|ejecución real|modo real|execução (real|produtiva)|esecuzione (reale|produttiva)|productierun)/iu;
 const TEST_RUN_ID_RE = /(?:^|_)X?(TEST|SIMU)/i;
 const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD(?:UKTIV|UCTIVE|RUN|LAUF)?(?:$|_))/i;
+/**
+ * What turns the test words round: a negation right before them, the small words between aside ("No Test Run", "Ohne
+ * Testlauf", "Deactivate the test run", "Not in test mode"), or a word that switches off at the end ("Test run off",
+ * "Testlauf deaktivieren"). Such a switch is an update run's.
+ */
+const NO_TEST_BEFORE_RE =
+  /(?<![\p{L}\p{N}])(?:no|not|non|without|skip|suppress|deactivate|disable|(?:switch|turn)\s+off|don['’]?t|ohne|nicht|kein(?:e|en|em|er)?|deaktivieren?|unterdrücken?|sans|pas|aucune?|désactiver|supprimer|sin|ningun[ao]?|ningún|desactivar|suprimir|sem|não|nenhuma?|desativar|senza|nessuna?|disattivare|disattiva|zonder|geen|niet|deactiveren|deactiveer)[\s:-]+(?:(?:a|an|any|the|in|as|im|den|dem|der|die|das|als|zum|de|du|des|le|la|les|un|une|en|mode|modo|el|los|las|una|uno|o|os|um|uma|em|il|lo|di|per|het|een)\s+|[dl]['’]\s*)*$/iu;
+const TEST_OFF_AFTER_RE =
+  /(?<![\p{L}\p{N}])(?:off|disabled?|deactivated?|aus|ausschalten|abschalten|deaktivier(?:en|t)|unterdrücken|désactivée?|désactiver|desactivad[ao]|desactivar|desativad[ao]|desativar|disattivat[ao]|disattivare|uit|uitschakelen|deactiveren)[\s.:)]*$/iu;
+const NO_TEST_ID_RE = /(?:^|_)X?(?:NO|NOT|OHNE|KEIN|SANS|SIN|WO)_?(?:TEST|SIMU)/i;
 
 /** What a checkbox or radio button of a selection screen switches: a run without writing, a run that writes, or neither. */
 export function runSwitch(name: string, label: string): "test" | "update" | undefined {
   if (UPDATE_RUN_RE.test(label)) return "update";
-  if (TEST_RUN_RE.test(label)) return "test";
+  const test = TEST_RUN_RE.exec(label);
+  if (test) return NO_TEST_BEFORE_RE.test(label.slice(0, test.index)) || TEST_OFF_AFTER_RE.test(label.slice(test.index)) ? "update" : "test";
+  if (NO_TEST_ID_RE.test(name)) return "update";
   if (TEST_RUN_ID_RE.test(name)) return "test";
   if (UPDATE_RUN_ID_RE.test(name)) return "update";
   return undefined;
