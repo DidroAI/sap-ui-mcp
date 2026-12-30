@@ -25,7 +25,7 @@ import { pathToFileURL } from "node:url";
 import { atomicWrite } from "../core/files.js";
 import { parseTest, type SapTest, serializeTest, type Step } from "../record/format.js";
 import type { Phase, Repair } from "../record/repair.js";
-import { replay, type ReplayResult, type StepResult } from "../record/replay.js";
+import { replay, type ReplayResult, sentOf, type StepResult } from "../record/replay.js";
 import { registry } from "../runner/collect.js";
 import { loadTestFilesAsModules } from "../runner/esm.js";
 import { withTestRegistry } from "../runner/turn.js";
@@ -245,6 +245,9 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
 
   let r = await replay(driver, sap.policy, test, { ...base, ...(options.variables ? { variables: options.variables } : {}) });
   out.runs.push(r);
+  // The step it stopped at, when it was sent and may have written (by its number in that run).
+  const sentAt = (x: ReplayResult) => sentOf(x).find((s) => s.n === failedStep(x)?.n);
+  let sentHere = sentAt(r);
   for (;;) {
     if (r.passed || r.aborted) break;
     const bad = failedStep(r);
@@ -267,8 +270,9 @@ async function runVerifiedRecording(sap: Sap, recording: SapTest | string, optio
       variables: r.variables,
     });
     if (!repair) break;
-    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair, ...(bad.mayHaveWritten ? { sent: [bad.n] } : {}) });
+    r = await replay(driver, sap.policy, test, { ...base, variables: r.variables, from: bad.n, repair, ...(sentHere ? { sent: [{ ...sentHere, n: bad.n }] } : {}) });
     out.runs.push(r);
+    sentHere = sentAt(r);
     if (r.proposal) {
       out.changes.push(...r.proposal.changes);
       // The rest of the run goes on in the repaired recording's numbering.

@@ -398,6 +398,34 @@ describe("sap_record", () => {
     expect(sap.acts.length).toBe(sent);
   });
 
+  test("SAP's answer lost on the connection (DIAG method): the step fails, may have written, and nothing is sent after it", async () => {
+    const { sap, test: t, policy } = await recordCreateAndDisplay();
+    const bare = structuredClone(t);
+    delete bare.steps[4]!.expect;
+    delete bare.steps[4]!.capture;
+    delete bare.steps[4]!.after;
+    const d = sap.driver();
+    const { act, look } = d;
+    // The screen from before the save, with the NOTE only the first look gives.
+    let old: string | undefined;
+    let told = false;
+    d.act = async (a) => {
+      if (a.do === "key" && a.key === 11) old = sap.view();
+      return act(a);
+    };
+    d.look = async (o) => {
+      if (old === undefined) return look(o);
+      const note = told ? "" : "\nNOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole.";
+      told = true;
+      return old + note;
+    };
+    sap.acts = [];
+    const r = await replay(d, policy, bare, { pollMs: 5 });
+    expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "landing", mayHaveWritten: true });
+    expect(r.steps[4]?.failures[0]).toStartWith("SAP's answer to step 5 was lost on the connection: whether it saved is not known");
+    expect(sap.acts.at(-1)).toMatchObject({ do: "key", key: 11 });
+  });
+
   test("a captured value is the variable in the steps after it, and not in the step that made it", async () => {
     const { test: t } = await recordCreateAndDisplay();
     expect(t.variables.order?.value).toBe("5001");
@@ -736,8 +764,9 @@ describe("replay: the screen is read again right before each action", () => {
     expect(sap.orders.size).toBe(orders);
   });
 
-  test("a message that comes late on the same screen: Enter is judged again and sent, Save is not", async () => {
-    const late = (v: string) => `${v.replace(/\nSTATUS .*/, "")}\nSTATUS S: Data was read`;
+  test("a message that comes late on the same screen: the action is judged again and sent; Save not after a warning, an error or a message that says it saved", async () => {
+    const saying = (m: string) => (v: string) => `${v}\nwnd[0]/sbar  status  ${m}`;
+    const late = saying("S: Data was read");
     const one = await recordCreateAndDisplay();
     let once = true;
     const enter = changing(one.sap, (a) => a.do === "key" && a.key === 0 && once && !(once = false), late);
@@ -745,12 +774,14 @@ describe("replay: the screen is read again right before each action", () => {
     const r = await replay(enter.d, one.policy, { ...one.test, steps: one.test.steps.slice(0, 4) }, { pollMs: 5 });
     expect(one.sap.acts.some((a) => a.do === "key" && a.key === 0)).toBe(true);
     expect(r.steps[3]?.phase).not.toBe("act");
-    const two = await recordCreateAndDisplay();
-    const save = changing(two.sap, isSave, late);
-    two.sap.acts = [];
-    const w = await replay(save.d, two.policy, two.test, { pollMs: 5 });
-    expect(w.steps[4]?.failures.join()).toContain("the screen changed after");
-    expect(two.sap.acts.some(isSave)).toBe(false);
+    for (const [message, goes] of [["S: Data was read", true], ["W: Check the date", false], ["E: Enter a date", false], ["S: Order 5001 has been saved", false]] as const) {
+      const two = await recordCreateAndDisplay();
+      const save = changing(two.sap, isSave, saying(message));
+      two.sap.acts = [];
+      const w = await replay(save.d, two.policy, two.test, { pollMs: 5 });
+      expect([message, two.sap.acts.some(isSave)]).toEqual([message, goes]);
+      if (!goes) expect(w.steps[4]?.failures.join()).toContain("the screen changed after");
+    }
   });
 
   test("it costs one look per action, read without waiting", async () => {

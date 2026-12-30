@@ -27,13 +27,13 @@ import { refusedOn, SECRET_NAME } from "../ledger.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, NotRun } from "../core/types.js";
 import { compact } from "../core/compact.js";
 import { judgedAgain, type Judgement, runsToo } from "../late-change.js";
-import { samePlace, sinceJudged, where as placeOf } from "../batch.js";
+import { lostAnswer, samePlace, sinceJudged, where as placeOf } from "../batch.js";
 import { vkeyNumber } from "../sapgui/keys.js";
 import { withoutShortcuts } from "../webgui/labels.js";
 import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
-import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
+import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions, waitsOn, WriteAnswer } from "./repair.js";
 import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
 import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
@@ -59,11 +59,12 @@ export interface ReplayOptions {
   /** A repair for step `from` (see repair.ts). */
   repair?: Repair;
   /**
-   * With `from`: the steps an earlier run sent that may have written (its `mayHaveWritten`). None is sent again: the run
-   * stops before it starts when it would, and a repair "before" or "instead" of one is refused. `verify`, a repair
-   * "after" and a capture go on from such a step.
+   * With `from`: the steps an earlier run sent that may have written (its `mayHaveWritten`, or `sentOf` its result).
+   * None is sent again: the run stops before it starts when it would, and a repair "before" or "instead" of one is
+   * refused. `verify`, a repair "after" and a capture go on from such a step; that repair writes only while SAP still
+   * shows what it answered the write with (`waits`).
    */
-  sent?: number[];
+  sent?: SentStep[];
   /**
    * With `from`: that step was done by hand (the person saved after a PREPARED run). Its action is not sent; the
    * screen it led to, its checks and captures are judged, and the steps after it run as recorded.
@@ -84,6 +85,16 @@ export interface ReplayOptions {
   onStep?: (r: StepResult) => void;
   /** Poll pause while waiting for a busy screen to settle, in ms (tests). Default: 250 ms. */
   pollMs?: number;
+}
+
+/**
+ * A step that was sent and may have written. `waits`: the popup, warning or error SAP answered it with and still waits on
+ * (repair.ts waitsOn); absent when it answered otherwise, or an action after it led on.
+ * @experimental
+ */
+export interface SentStep {
+  n: number;
+  waits?: string;
 }
 
 /** @experimental */
@@ -170,19 +181,30 @@ export function screenRowsFrom(by: string | undefined): boolean {
   return major === 0 && (minor < 9 || (minor === 9 && patch < 1));
 }
 
-/** SAP is still working when the wait for its answer is over: the screen is the one from before the step. Nothing is judged on it, nor sent. */
-class StillWorking extends Error {}
+/**
+ * SAP's answer to a step is not there: SAP is still working when the wait is over, or the answer was lost on the
+ * connection (DIAG method). The screen is the one from before the step: nothing is judged on it, nor sent.
+ */
+class NoAnswer extends Error {
+  constructor(readonly why: "busy" | "lost", message: string) {
+    super(message);
+  }
+}
 
-/** The screen a step led to: read once the step is over (see readSettled). Throws StillWorking when it is not over by then. */
+/** The screen a step led to: read once the step is over (see readSettled). Throws NoAnswer when SAP's answer to it is not there. */
 async function read(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
   const screen = await readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
-  if (stillWorking(screen.text)) throw new StillWorking("SAP is still working on a step sent before (waited 15 s), and the screen is the one from before that step. Look at it again in a moment (sap_look); if it stays busy, the session may have lost its connection to SAP");
+  if (stillWorking(screen.text)) throw new NoAnswer("busy", "SAP is still working on a step sent before (waited 15 s), and the screen is the one from before that step. Look at it again in a moment (sap_look); if it stays busy, the session may have lost its connection to SAP");
+  // The view says it once: no later read would.
+  if (lostAnswer(screen.text)) throw new NoAnswer("lost", "SAP's answer to a step sent before was lost on the connection, and the screen is the last one read whole. Look at it (sap_look) and check where SAP is before going on");
   return screen;
 }
 
-/** A step SAP has not answered: what it did is not known, a save least of all. */
-const stillWorkingText = (n: number, wrote: boolean) =>
-  `SAP is still working on step ${n} (waited 15 s): whether it ${wrote ? "saved" : "ran, or saved anything,"} is not known, so it was not judged and nothing was sent after it. Look at the screen (sap_look) until SAP is done${wrote ? ", then check in SAP whether it saved" : ""} before running anything again`;
+/** A step whose answer is not there: what it did is not known, a save least of all. */
+const noAnswerText = (e: NoAnswer, n: number, wrote: boolean) =>
+  e.why === "lost"
+    ? `SAP's answer to step ${n} was lost on the connection: whether it ${wrote ? "saved" : "ran, or saved anything,"} is not known, so it was not judged and nothing was sent after it. Look at the screen (sap_look)${wrote ? " and check in SAP whether it saved" : ""} before running anything again`
+    : `SAP is still working on step ${n} (waited 15 s): whether it ${wrote ? "saved" : "ran, or saved anything,"} is not known, so it was not judged and nothing was sent after it. Look at the screen (sap_look) until SAP is done${wrote ? ", then check in SAP whether it saved" : ""} before running anything again`;
 
 /** The run cannot start, for a reason said as it is. */
 class Abort extends Error {}
@@ -205,8 +227,9 @@ interface Seen {
  * The last look before an action is sent, without waiting: the screen must still be the one judged (batch.ts
  * sinceJudged), as for sap_act and the SDK. A Fiori page redrawn late is judged again (late-change.ts). So is
  * the same screen elsewhere, as the view judged was read at the end of the step before: a message that came late, a
- * NOTE only one read gives; there the guard must give the same reason too. Never with a popup open, for a write, or
- * for a repair's own rating. Throws NotRun: nothing was sent.
+ * NOTE only one read gives; there the guard must give the same reason too. Never with a popup open or for a repair's own
+ * rating, nor for a write when the late message is a warning, an error or one that says SAP saved. Throws NotRun: nothing
+ * was sent.
  */
 async function stillAsJudged(j: Judgement, rated: boolean): Promise<void> {
   const fresh = () => j.driver.look({ compact: false, fresh: true });
@@ -214,8 +237,10 @@ async function stillAsJudged(j: Judgement, rated: boolean): Promise<void> {
   let moved = sinceJudged(j.judged, now)?.why;
   if (moved === "screen" && !rated) {
     const [was, is] = [parseScreen(j.judged), parseScreen(now)];
+    const late = is.status?.type !== was.status?.type || is.status?.text !== was.status?.text;
+    const bars = j.assessment.risk === "commit" && late && (/^[WEA]$/.test(is.status?.type ?? "") || !!savedMessage(was.status, is.status));
     const again =
-      j.info.surface === "fiori" ? await judgedAgain(j, now) : j.assessment.risk !== "commit" && samePlace(was, is) && !popupOf(is) && (await runsToo(j))?.reason === j.assessment.reason ? now : undefined;
+      j.info.surface === "fiori" ? await judgedAgain(j, now) : !bars && samePlace(was, is) && !popupOf(is) && (await runsToo(j))?.reason === j.assessment.reason ? now : undefined;
     if (again !== undefined) {
       now = await fresh();
       moved = sinceJudged(again, now)?.why;
@@ -618,6 +643,8 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   const vars: Record<string, string> = { ...Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])), ...given };
   const captures = new Set(test.steps.flatMap((s) => (s.capture ?? []).map((c) => c.var)));
   const captured_ = new Set<string>();
+  /** The steps sent that may have written: what an earlier run sent, then this one. */
+  const sent = new Map((resumed ? (options.sent ?? []) : []).map((s) => [s.n, s]));
   const info = await driver.refresh();
   const result: ReplayResult = { name: test.name, passed: false, system: `${info.system ?? "?"}${info.client ? `/${info.client}` : ""}`, surface: info.surface, steps: [], variables: vars, ms: 0 };
   const strict = (options.screens ?? "strict") === "strict";
@@ -633,6 +660,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     shown.variables = Object.fromEntries(Object.entries(shown.variables).map(([k, v]) => [k, secret(k) && v !== "" ? "***" : v]));
     // The real values, for the next file of a replayAll: only what is answered is masked.
     realVariables.set(shown, { ...vars });
+    sentSteps.set(shown, [...sent.values()]);
     return shown;
   };
   const unknown = Object.keys(options.variables ?? {}).filter((k) => !(k in test.variables));
@@ -648,8 +676,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   if (options.verify && options.repair) return finish('"verify" and "repair" do not go together: verify judges the step the person did, a repair changes it');
   if (!Number.isInteger(from) || from < 1 || from > test.steps.length) return finish(`"from" is a step of the test, 1 to ${test.steps.length} (got ${from})`);
   // A write is not sent twice. Step `from` itself is not sent by a verify; a repair of it is judged by its rules (repair.ts).
-  const sent = new Set(resumed ? options.sent : []);
-  const twice = [...sent].filter((n) => n > from || (n === from && !options.verify && !options.repair)).sort((x, y) => x - y);
+  const twice = [...sent.keys()].filter((n) => n > from || (n === from && !options.verify && !options.repair)).sort((x, y) => x - y);
   if (twice.length)
     return finish(
       `step ${twice.join(", ")} was sent by the run before and may have written: this would send it again, so nothing was sent. Check in SAP whether it saved. If it did, go on after it: "from":${twice.at(-1)} with "verify", on the screen it led to. If it did not, do that step by hand first (sap_act), then the same. A run from the start, without "from", sends every step again`,
@@ -819,7 +846,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     // A resumed run goes on from the screen as it is: what is open there is the step's business.
     if (!resumed) screen = await cleanStart(screen);
   } catch (e) {
-    return finish(e instanceof Abort || e instanceof StillWorking ? e.message : `could not start: ${first(e)}`);
+    return finish(e instanceof Abort || e instanceof NoAnswer ? e.message : `could not start: ${first(e)}`);
   }
   let failed = false;
   // The step before typed a value and nothing sent it yet (rows.ts PlaceOptions).
@@ -839,9 +866,31 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     const repair = i === from - 1 ? options.repair : undefined;
     // The step the person did by hand (verify): not sent again, judged where it led.
     const byHand = options.verify === true && i === from - 1;
-    const onWrite = () => void (r.mayHaveWritten = true);
+    // Whether SAP still waits on the step's write: only then may a repair write after it.
+    const answer = new WriteAnswer(sent.get(i + 1)?.waits);
+    const onWrite = () => {
+      r.mayHaveWritten = true;
+      answer.sending(true);
+    };
+    const readStep = async () => {
+      const now = await readNow();
+      answer.read(now);
+      return now;
+    };
+    /** Sends an action of the step through the guard. One whose control is not on the screen was not sent: the step is still to do. */
+    const send = async (action: NormalizedAction, rated?: Assessment, of?: Step, opens = false) => {
+      const wrote = r.mayHaveWritten;
+      const back = answer.keep();
+      answer.sending(false);
+      return guarded(driver, policy, seen, action, rated, of, onWrite, opens).catch((e) => {
+        const absent = e instanceof ActionError && NO_CONTROL.test(e.message);
+        if (absent && !wrote) delete r.mayHaveWritten;
+        if (absent || e instanceof NotRun || e instanceof GuardRefusal) back();
+        throw e;
+      });
+    };
     // Sent by the run before, too: what this run finds does not make it unsent.
-    if (byHand || (i === from - 1 && sent.has(from))) onWrite();
+    if (byHand || (i === from - 1 && sent.has(from))) r.mayHaveWritten = true;
     const fresh = opensFresh && i === 0;
     let phase: Phase = "act";
     let added: Step[] = [];
@@ -860,7 +909,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (open?.kind === "choice" && options.choices !== "continue")
           throw new RepairRefused(`SAP shows ${a(open.what)} that offers a choice (${(open.ways ?? []).join("; ")}): which one is taken decides what is saved, so a repair does not take it. Record the test on data that shows this screen`);
         if (repair.actions?.length) {
-          const run = await runRepairActions(driver, test, step, repair, vars, screen, (a, rated) => guarded(driver, policy, seen, a, rated, undefined, onWrite), readNow, test.steps[i - 1], () => writesOn(policy, driver.info)).catch((e) => {
+          const run = await runRepairActions(driver, test, step, repair, vars, screen, send, readStep, test.steps[i - 1], () => writesOn(policy, driver.info), !sent.has(from) || (answer.waits !== undefined && answer.waits === waitsOn(screen))).catch((e) => {
             // An action SAP did not take: the repair was tried and did not work.
             if (!(e instanceof RepairRefused) && !(e instanceof GuardRefusal) && r.repair) r.repair.outcome = "failed";
             throw e;
@@ -955,17 +1004,14 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         if (runs) {
           const a0 = Date.now();
           const prior = screen.status;
-          const wrote = r.mayHaveWritten;
-          await guarded(driver, policy, seen, action, undefined, step, onWrite, fresh).catch((e) => {
-            // Its control is not on the screen: nothing was sent, so the step is still to do.
-            if (!wrote && e instanceof ActionError && NO_CONTROL.test(e.message)) delete r.mayHaveWritten;
+          await send(action, undefined, step, fresh).catch((e) => {
             // Not opened (unsaved input, a refusal): the page is still the user's, and is not left either.
             if (fresh) stays = true;
             throw e;
           });
           typed = /^(set|check|combo)$/.test(String(action.do));
           r.actMs = Date.now() - a0;
-          screen = await readNow();
+          screen = await readStep();
           // Rated no write, and SAP's answer says it saved (the Enter that acknowledges a Save's warning posts): it may
           // have written all the same (SAP-256).
           if (savedMessage(prior, screen.status)) onWrite();
@@ -973,7 +1019,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
         phase = "landing";
         if (fresh) ready(screen);
         // A screen with bytes lost on the way is not judged: the next whole one is waited for.
-        const whole = await undamaged(readNow, screen, action.timeout, options.pollMs);
+        const whole = await undamaged(readStep, screen, action.timeout, options.pollMs);
         if (!whole) {
           r.failures.push(damagedText(r));
           throw undefined;
@@ -1001,12 +1047,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
             break;
           }
           const prior = screen.status;
-          await guarded(driver, policy, seen, d.action, undefined, undefined, onWrite);
+          await send(d.action);
           typed = false;
           r.warnings.push(`SAP showed ${a(d.what)} that the recording does not have: the replay ${d.answer}${d.kind === "choice" ? ', as "choices":"continue" asked; what was saved may differ from the recording' : ""}`);
-          screen = await readNow();
+          screen = await readStep();
           if (savedMessage(prior, screen.status)) onWrite();
-          const after = await undamaged(readNow, screen, action.timeout, options.pollMs);
+          const after = await undamaged(readStep, screen, action.timeout, options.pollMs);
           if (!after) {
             r.failures.push(damagedText(r));
             throw undefined;
@@ -1121,11 +1167,12 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       } else if (e instanceof RepairRefused) {
         if (r.repair) r.repair.outcome = "refused";
         r.failures.push(`the repair was refused: ${e.message}`);
-      } else if (e instanceof StillWorking) {
+      } else if (e instanceof NoAnswer) {
         // Sent, and not answered: no check, no step and no /n after it.
         phase = "landing";
         stays = true;
-        r.failures.push(step.action ? stillWorkingText(i + 1, r.mayHaveWritten === true) : e.message);
+        answer.lost();
+        r.failures.push(step.action ? noAnswerText(e, i + 1, r.mayHaveWritten === true) : e.message);
       }
       else if (e !== undefined) r.failures.push(first(e));
     }
@@ -1150,11 +1197,13 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       failed = true;
       const full = await driver.look({ compact: false }).catch(() => undefined);
       seen.view = full;
+      if (full) answer.read(parseScreen(full));
       if (full) {
         result.screenFull = full;
         result.screen = compact(full);
       }
     }
+    if (r.mayHaveWritten) sent.set(i + 1, { n: i + 1, ...(answer.waits !== undefined ? { waits: answer.waits } : {}) });
     options.onStep?.(r);
   }
   // PREPARED stays on the write screen: its input is what the person saves.
@@ -1204,6 +1253,11 @@ const realVariables = new WeakMap<ReplayResult, Record<string, string>>();
 
 /** The variables a replay ended with, secrets as they were (the answer has them as ***): what a resumed run goes on with. */
 export const realVariablesOf = (r: ReplayResult): Record<string, string> | undefined => realVariables.get(r);
+
+const sentSteps = new WeakMap<ReplayResult, SentStep[]>();
+
+/** The steps that were sent and may have written, by this run and those it resumed: `sent` of the run that goes on from it. */
+export const sentOf = (r: ReplayResult): SentStep[] => sentSteps.get(r) ?? [];
 
 /**
  * A copy of `x` with each of `secrets` in its strings replaced by ***. As the ledger's mask: a secret shorter than

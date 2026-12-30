@@ -1,6 +1,6 @@
 /** Lock files and verified mode (sdk/lock.ts, sdk/verify.ts), and runVerified (sdk/cached.ts) over code and over a recording, on the fake SAP. */
 import { describe, expect as bunExpect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FORMAT, parseTest, type SapTest } from "../../src/record/format.js";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, type ReplayDrift, runVerified, type Sap } from "../../src/sdk/index.js";
@@ -321,6 +321,37 @@ describe("runVerified of a recording: the cache, and the fallback at drift", () 
     bunExpect(seen[1]?.failures[0]).toContain("this step was sent and may have written to SAP");
     bunExpect(fake.orders.size).toBe(orders + 1);
     await sap.close();
+  });
+
+  test("two repairs after a save that ran: the error the first led to is no answer to the save, and the second does not save again", async () => {
+    const fill = [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }, { do: "key", key: 11 }];
+    const answers = () => {
+      const left = [{ why: "go on", place: "after" as const, actions: [{ do: "key", key: 0 }] }, { why: "fill it in", place: "after" as const, actions: fill }];
+      return () => left.shift();
+    };
+    const steps = [{ action: { do: "okcode", value: "/nZA01" } }, { action: fill[0] }, { action: fill[1] }, { action: fill[2], risk: "commit", expect: [{ check: "status", op: "equals", value: "Order 4999 has been saved" }] }];
+    const t = { format: FORMAT, name: "create", recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui" }, start: {}, variables: {}, steps } as unknown as SapTest;
+    const fake = new FakeSap();
+    const orders = fake.orders.size;
+    const r = await runVerified(await connect({ surfaces: [fake], write: "on" }), t, { fallback: answers() });
+    bunExpect([r.passed, r.fallbacks, fake.orders.size]).toEqual([false, 2, orders + 1]);
+    // Code against its lock: the save leads to another screen than the lock holds.
+    const lock = join(await tmp(), "save.sap.lock.json");
+    const code = async (sap: Sap) => {
+      await sap.okcode("/nZA01");
+      await sap.set("ctxtZORD-KUNNR", "2200");
+      await sap.key(0);
+      await sap.key(11);
+    };
+    bunExpect((await runVerified(await connect({ surfaces: [new FakeSap()], write: "on" }), code, {}, { lock })).passed).toBe(true);
+    const held = JSON.parse(await readFile(lock, "utf8"));
+    const [entry] = Object.values(held.tests) as { steps: { paths: { after: { screen: string } }[][] }[] }[];
+    entry!.steps.at(-1)!.paths[0]!.at(-1)!.after.screen = "900";
+    await writeFile(lock, JSON.stringify(held));
+    const other = new FakeSap();
+    const c = await runVerified(await connect({ surfaces: [other], write: "on" }), code, {}, { lock, fallback: answers() });
+    bunExpect([c.passed, c.fallbacks, other.orders.size]).toEqual([false, 2, orders + 1]);
+    bunExpect(c.drift?.tried[1]).toContain("the recorded write already ran");
   });
 
   test("no fallback, or a fallback that gives up: the run fails at the drifting step", async () => {

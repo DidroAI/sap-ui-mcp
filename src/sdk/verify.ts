@@ -27,7 +27,7 @@ import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import { tailHandle } from "../core/ids.js";
 import type { Assessment, Driver, SessionInfo } from "../core/types.js";
 import { FORMAT, type SapTest, type Step } from "../record/format.js";
-import { MAX_REPAIR_ACTIONS, type Repair, repairRefusal, runRepairActions } from "../record/repair.js";
+import { MAX_REPAIR_ACTIONS, type Repair, repairRefusal, runRepairActions, waitsOn, WriteAnswer } from "../record/repair.js";
 import { popupOf } from "../record/replay.js";
 import { locate, type ParsedScreen, refOf } from "../record/screen.js";
 import { codeOf } from "./code.js";
@@ -216,6 +216,8 @@ interface Ctx {
   risk: string | undefined;
   before: ParsedScreen | undefined;
   last?: Observation;
+  /** Once the action, or a repair of it, sent a write: whether SAP still waits on it (record/repair.ts). */
+  wrote?: WriteAnswer;
 }
 
 interface Observation {
@@ -423,6 +425,8 @@ export class Verifier {
       }
     }
     ctx.last = obs;
+    this.sent(ctx, done.risk);
+    ctx.wrote?.read(obs.screen);
     if (cands.length) {
       const bad = this.judge(ctx, obs);
       if (bad) {
@@ -560,6 +564,12 @@ export class Verifier {
     );
   }
 
+  /** An action of the drifted step, or of its repair, was sent. */
+  private sent(ctx: Ctx, risk: string | undefined): void {
+    if (risk === "commit") ctx.wrote ??= new WriteAnswer();
+    ctx.wrote?.sending(risk === "commit");
+  }
+
   /** The action as a recorded step, for the repair rules. */
   private stepOf(ctx: Ctx): Step {
     const e = this.expected(ctx);
@@ -577,7 +587,8 @@ export class Verifier {
   }
 
   private async tryRepair(ctx: Ctx, phase: DriftPhase, repair: Repair, host: VerifyHost): Promise<{ ok: true; obs: Observation; did: string[] } | { ok: false; problem: string; phase?: DriftPhase }> {
-    const no = (problem: string, p?: DriftPhase) => ({ ok: false as const, problem, ...(p ? { phase: p } : {}) });
+    // Once a write was sent for this action, only "after" goes on from it, however the repair ended.
+    const no = (problem: string, p: DriftPhase | undefined = phase === "act" && ctx.wrote ? "landing" : undefined) => ({ ok: false as const, problem, ...(p ? { phase: p } : {}) });
     if (repair.capture) return no("a capture is written in the code: const n = await expect(sap.status()).capture(/.../)");
     if ((repair.actions?.length ?? 0) > MAX_REPAIR_ACTIONS) return no(`a repair is at most ${MAX_REPAIR_ACTIONS} actions`);
     if (phase === "act" && repair.place === "after") return no('the action did not run: a repair is "before" (then it runs) or "instead"');
@@ -592,7 +603,18 @@ export class Verifier {
     let did: string[];
     try {
       const screen = await host.screen();
-      const run = await runRepairActions(driver, test, step, repair, vars, screen, async (a, rated) => (await host.perform(a, rated)).note, () => host.screen(), previous, host.writes ? () => host.writes?.() ?? "off" : undefined);
+      const perform = async (a: NormalizedAction, rated?: Assessment) => {
+        const done = await host.perform(a, rated);
+        this.sent(ctx, done.risk);
+        return done.note;
+      };
+      const read = async () => {
+        const now = await host.screen();
+        ctx.wrote?.read(now);
+        return now;
+      };
+      const answers = !ctx.wrote || (ctx.wrote.waits !== undefined && ctx.wrote.waits === waitsOn(screen));
+      const run = await runRepairActions(driver, test, step, repair, vars, screen, perform, read, previous, host.writes ? () => host.writes?.() ?? "off" : undefined, answers);
       did = run.did;
     } catch (e) {
       return no(`${(e as Error).name === "RepairRefused" ? "refused: " : ""}${(e as Error).message.split("\n")[0]}`);
@@ -603,7 +625,9 @@ export class Verifier {
         const d = await host.perform(ctx.action);
         ctx.risk = d.risk;
         ctx.before = d.before;
+        this.sent(ctx, d.risk);
         obs = await this.observe(host, d.after);
+        ctx.wrote?.read(obs.screen);
       } catch (e) {
         return no(`the action still did not run: ${(e as Error).message.split("\n")[0]}`, "act");
       }

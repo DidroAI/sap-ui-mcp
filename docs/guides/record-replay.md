@@ -201,7 +201,8 @@ look; the command line leaves the transaction with `/n` unless `--stay`
 
 When SAP has not answered a step after 15 s, the step fails (`landing`) and
 says that whether it saved is not known: nothing is sent after it, `/n`
-neither. An action whose screen changed right before it was sent fails too
+neither. The same when SAP's answer was lost on the connection (DIAG method).
+An action whose screen changed right before it was sent fails too
 (`act`), and says that nothing was sent.
 A replay that failed on a step that writes may have written already: look
 at the document before you replay again. A step that changed a Fiori draft,
@@ -306,9 +307,11 @@ cannot change ([`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/bl
   write, and with writing off the guard refuses it as a write;
 - no write sent twice: a step that was sent and may have written takes no
   `before` and no `instead`. After it, a write is only what SAP still asks for
-  (the warning, the popup) or a save it refused with an error. `sap_replay`
-  remembers these steps for each recording and session while its server runs,
-  and does not resume at or before one either, but with `verify`. After a
+  (the warning, the popup) or a save it refused with an error, while the
+  screen still shows that answer: an error an earlier repair led to is none.
+  `sap_replay` remembers these steps for each recording and session while its
+  server runs, also when the recording is edited in between, and does not
+  resume at or before one either, but with `verify`. After a
   restart, and on the command line (`--from`), only the answer of the failed
   run says so: check in SAP first;
 - no leaving the transaction, no other app;

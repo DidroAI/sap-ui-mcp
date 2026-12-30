@@ -8,8 +8,8 @@ import { parseTest, type SapTest, serializeTest } from "../../src/record/format.
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { confirms, writeInFlight } from "../../src/record/repair.js";
-import { replay, type ReplayOptions, resultText, type StepResult } from "../../src/record/replay.js";
-import { nextText } from "../../src/record/tools.js";
+import { replay, type ReplayOptions, resultText, sentOf, type StepResult } from "../../src/record/replay.js";
+import { nextText, sentNow } from "../../src/record/tools.js";
 import { parseScreen } from "../../src/record/screen.js";
 import { createServer } from "../../src/server.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -355,9 +355,11 @@ describe("what a repair may not do", () => {
     // The save ran and its check failed (another order number).
     const first = await replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false });
     expect(first.steps[4]).toMatchObject({ outcome: "fail", phase: "check", mayHaveWritten: true });
+    expect(sentOf(first)).toEqual([{ n: 5 }]);
     const orders = c.sap.orders.size;
     c.sap.acts = [];
-    const next = (o: ReplayOptions) => replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false, sent: [5], ...o });
+    let sent = sentOf(first);
+    const next = (o: ReplayOptions) => replay(c.sap.driver(), c.policy, c.test, { leaveOnFailure: false, sent, ...o });
     for (const place of ["before", "instead"] as const) {
       const r = await next({ from: 5, repair: { ...save, place } });
       expect(r.steps[0]?.failures[0]).toContain(`the repair was refused: this step was sent and may have written to SAP, and "${place}" would send it again`);
@@ -369,11 +371,42 @@ describe("what a repair may not do", () => {
     for (const o of [{ from: 5 }, { from: 4 }, { from: 4, verify: true }]) expect((await next(o)).aborted).toStartWith("step 5 was sent by the run before and may have written");
     expect(c.sap.acts).toEqual([]);
     expect(c.sap.orders.size).toBe(orders);
-    // SAP answered the save with an error: it did not save, and the repair's save is the step's.
-    for (const step of c.test.steps.slice(0, 4)) await c.sap.driver().act(normalizeAction(step.action as Record<string, unknown>));
-    c.sap.status = "E: Enter a quantity";
+    // An error on the screen that is not SAP's answer to the save: it saved, and the error came later.
+    const toSave = async () => {
+      for (const step of c.test.steps.slice(0, 4)) await c.sap.driver().act(normalizeAction(step.action as Record<string, unknown>));
+      c.sap.status = "E: Enter a quantity";
+    };
+    await toSave();
+    expect((await next({ from: 5, repair: { ...save, place: "after" } })).steps[0]?.failures[0]).toContain("no question, warning or error as its answer to that write");
+    expect(c.sap.orders.size).toBe(orders);
+    // SAP answered the save with that error: it did not save, and the repair's save is the step's.
+    sent = [{ n: 5, waits: "E: Enter a quantity" }];
     const again = await next({ from: 5, repair: { ...save, place: "after" } });
     expect(again.steps[0]?.repair?.did).toEqual(['{"do":"key","key":11}']);
+    expect(c.sap.orders.size).toBe(orders + 1);
+    expect(sentOf(again)).toEqual([{ n: 5 }]);
+  });
+
+  test("a repair after a save that ran, then a second one: what the first led to is no answer to the save, and nothing saves again", async () => {
+    const c = await recordCreate();
+    await c.call("sap_replay", { name: "create" });
+    const orders = c.sap.orders.size;
+    const one = await c.call("sap_replay", { name: "create", from: 5, repair: { why: "go on", place: "after", actions: [{ do: "key", key: 0 }] } });
+    expect(one.text).toContain("Fill in all required fields");
+    const again = { why: "fill it in", place: "after", actions: [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }, { do: "key", key: 11 }] };
+    const two = await c.call("sap_replay", { name: "create", from: 5, repair: again });
+    expect(two.text).toContain("the recorded write already ran");
+    expect(c.sap.orders.size).toBe(orders);
+  });
+
+  test("a warning SAP answered the save with, then a repair that was refused: the Enter that acknowledges it still goes", async () => {
+    const c = await recordCreate();
+    c.sap.saveWarning = "Minimum quantity has not been reached";
+    await c.call("sap_replay", { name: "create" });
+    const orders = c.sap.orders.size;
+    const refused = await c.call("sap_replay", { name: "create", from: 5, repair: { why: "a warning", place: "before", actions: [{ do: "key", key: 0 }] } });
+    expect(refused.text).toContain("the repair was refused");
+    await c.call("sap_replay", { name: "create", from: 5, repair: { why: "a warning", place: "after", actions: [{ do: "key", key: 0 }] } });
     expect(c.sap.orders.size).toBe(orders + 1);
   });
 
@@ -389,7 +422,12 @@ describe("what a repair may not do", () => {
     const r = await replay(d, c.policy, moved, { leaveOnFailure: false });
     expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "act" });
     expect(r.steps[4]?.mayHaveWritten).toBeUndefined();
-    await replay(d, c.policy, moved, { from: 5, leaveOnFailure: false, repair: { why: "the button moved", place: "instead", actions: [{ do: "key", key: 11 }] } });
+    // Nor did a repair's write whose button is not there: the next one still stands in.
+    const next = (action: Record<string, unknown>, sent = sentOf(r)) => replay(d, c.policy, moved, { from: 5, leaveOnFailure: false, sent, repair: { why: "the button moved", place: "instead", actions: [action] } });
+    const absent = await next({ do: "press", id: "wnd[0]/usr/btnPOST2" });
+    expect(absent.steps[0]?.failures[0]).toContain("no control named");
+    expect(absent.steps[0]?.mayHaveWritten).toBeUndefined();
+    await next({ do: "key", key: 11 }, sentOf(absent));
     expect(c.sap.orders.size).toBe(orders + 1);
   });
 
@@ -547,6 +585,46 @@ describe("sap_replay with from, repair and format json", () => {
     expect(c.sap.orders.size).toBe(orders + 1);
     await c.call("sap_replay", { name: "create" });
     expect(c.sap.orders.size).toBe(orders + 2);
+  });
+
+  test("the recording edited after a run that saved: the save is still not sent again", async () => {
+    const c = await recordCreate();
+    const path = join(c.dir, "create.saptest.json");
+    const run = async (edit: (t: SapTest) => void, from: number) => {
+      await writeFile(path, serializeTest(c.test));
+      await c.call("sap_replay", { name: "create" });
+      const orders = c.sap.orders.size;
+      const edited = structuredClone(c.test);
+      edit(edited);
+      await writeFile(path, serializeTest(edited));
+      // On the screen the save is sent from.
+      for (const step of c.test.steps.slice(0, 4)) await c.sap.driver().act(normalizeAction(step.action as Record<string, unknown>));
+      const r = await c.call("sap_replay", { name: "create", from });
+      expect(c.sap.orders.size).toBe(orders);
+      return r.text;
+    };
+    // Its check relaxed, as the failure said.
+    expect(await run((t) => void (t.steps[4]!.expect = [{ check: "status", op: "contains", value: "saved" }]), 5)).toContain("step 5 was sent by the run before and may have written");
+    // A step added before it: the save is step 6 now.
+    const moved = await run((t) => void t.steps.splice(1, 0, { action: { do: "check", id: "chkZORD-RUSH", value: true } }), 6);
+    expect(moved).toContain("step 6 was sent by the run before and may have written");
+    expect(moved).toContain("its step 5 is taken as step 6 now");
+  });
+
+  test("where the steps a run sent are in the edited recording", () => {
+    const at = (n: number, ran: string, now: string) => sentNow([{ n, waits: "W: x" }], [...ran], [...now]);
+    for (const [n, ran, now, is] of [
+      [3, "abSc", "abSc", 3],
+      [3, "abSc", "xabSc", 4],
+      [3, "abSc", "abSxyz", 3],
+      [3, "abSc", "abTc", 3],
+      // Changed around it too: the last step it can be.
+      [3, "abScd", "axSyd", 4],
+      // A copy of it added: the later one.
+      [3, "abSc", "abSSc", 4],
+    ] as const)
+      expect([ran, now, at(n, ran, now)]).toEqual([ran, now, [{ n: is, waits: "W: x" }]]);
+    expect(at(3, "abSc", "abc")).toEqual([]);
   });
 
   test("a step that may have written and did not land: verify, never \"from\":N alone", () => {
