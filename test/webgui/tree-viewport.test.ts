@@ -156,7 +156,25 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
     await rename();
     expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "Area", how: "double" }).catch((e: Error) => e.message)).toContain(`"Area" fits 2 nodes of ${T}: "Area 51 (closed)" (K000), "Area 51" (K001). Give the key of the one meant, or its whole text.`);
     expect(await logged()).toEqual([]);
-    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "bill", how: "select" })).toContain("tree select K002");
+    // The start of one text: taken where the page holds every line, and the answer says the whole text.
+    await page.evaluate(() => {
+      document.getElementById("tree#7-scrollV")?.remove();
+      const t = document.getElementById("tree#7") as HTMLElement;
+      for (const n of ["lsdata", "data-ls"]) if (t.hasAttribute(n)) t.setAttribute(n, (t.getAttribute(n) ?? "").replace(/,\['K005'.*?\]\]/, "]"));
+    });
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "bill", how: "select" })).toStartWith('tree select K002 ("bill" is node K002 "Billing")');
+  });
+
+  test("the start of a node's text is refused while rows of the tree are not on the page: one of them may have it as its whole text", async () => {
+    await show();
+    await leave(0);
+    await page.evaluate(() => ((document.querySelector('tr[iidx="1"] [ct=TV]') as HTMLElement).textContent = "Sales and Distribution (archived)"));
+    const said = await webguiActInFrame(f(), { do: "tree", id: T, node: "Sales and Distribution", how: "double" }).catch((e: Error) => e.message);
+    expect(said).toContain(`"Sales and Distribution" is only the start of node "Sales and Distribution (archived)" (K001) of ${T}, and the page does not hold the rows from 5 on, where another node may be named so. Give the key of the one meant, or its "path".`);
+    expect(await logged()).toEqual([]);
+    // The whole text of a node on the page is that node.
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "Sales and Distribution (archived)", how: "double" })).toStartWith("tree double K001");
+    expect(await logged()).toEqual(["dbl K001"]);
   });
 
   test("a key the page holds no row of goes before a text that starts with it", async () => {

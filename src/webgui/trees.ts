@@ -8,7 +8,7 @@ import { matchNamed } from "../core/match.js";
 import { ActionError, type Action } from "../core/types.js";
 import { evalLs } from "./controls.js";
 import { scrollTo } from "./lists.js";
-import { type TreeRead, type TreeRow, treeRows } from "./page.js";
+import { scrollControl, type TreeRead, type TreeRow, treeRows } from "./page.js";
 import type { WebGuiSession } from "./session.js";
 
 const norm = (s: string) => s.replace(/[\s ]+/g, " ").trim().toLowerCase();
@@ -95,11 +95,12 @@ export async function treeNode(session: WebGuiSession, sid: string, node: string
 /**
  * The node of tree `sid` whose text is `text`, as the view shows it ("Dresden | 1,000": the node's own text comes
  * first), else the only one whose text starts with it, among the nodes the page holds. Nodes that share the text: the
- * one on screen, else the first one ("path" tells them apart). Texts that differ are refused, with the nodes that fit.
- * Undefined when none fits, or when `text` is the key of a node the page holds no row of.
+ * one on screen, else the first one ("path" tells them apart). Texts that differ are refused, with the nodes that fit;
+ * so is the start of a text (`part`) while the page does not hold every line: a node further down may have it as its
+ * whole text. Undefined when none fits, or when `text` is the key of a node the page holds no row of.
  */
-export async function nodeByText(session: WebGuiSession, sid: string, text: string): Promise<TreeRow | undefined> {
-  const { rows, keys } = await rowsOf(session, sid);
+export async function nodeByText(session: WebGuiSession, sid: string, text: string): Promise<(TreeRow & { part: boolean }) | undefined> {
+  const { rows, total, keys } = await rowsOf(session, sid);
   if (keys?.some((k) => norm(k) === norm(text)) && !rows.some((r) => norm(r.key) === norm(text))) return undefined;
   const named = rows.map((r) => ({ key: r.key, texts: [r.text] }));
   const whole = matchNamed(named, text, "start");
@@ -107,7 +108,16 @@ export async function nodeByText(session: WebGuiSession, sid: string, text: stri
   const fit = hits.map((i) => rows[i] as TreeRow);
   if (new Set(fit.map((r) => norm(r.text))).size > 1)
     throw new ActionError(`"${text}" fits ${fit.length} nodes of ${sid}: ${several}. Give the key of the one meant, or its whole text.`);
-  return fit.find((r) => r.drawn) ?? fit[0];
+  const hit = fit.find((r) => r.drawn) ?? fit[0];
+  if (!hit) return undefined;
+  const part = ![text, text.split(" | ")[0] ?? ""].some((t) => norm(t) === norm(hit.text));
+  const unread = part ? linesFrom(rows, 0, undefined, total).unread : undefined;
+  // A tree without a scrollbar has all its lines on the page.
+  if (unread !== undefined && !String(await evalLs(session, scrollControl, { sid, to: "here" })).startsWith("all rows"))
+    throw new ActionError(
+      `"${text}" is only the start of node "${hit.text}"${hit.key ? ` (${hit.key})` : ""} of ${sid}, and the page does not hold the rows from ${unread} on, where another node may be named so. Give ${hit.key ? "the key of the one meant" : "the whole text of the one meant"}, or its "path".`,
+    );
+  return { ...hit, part };
 }
 
 /**

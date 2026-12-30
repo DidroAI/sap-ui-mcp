@@ -945,7 +945,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       if (a.do === "tree" && a.node !== undefined && r.startsWith("no node ")) {
         const text = String(a.node);
         const named = await nodeByText(session, id, text);
-        if (named?.key && named.key !== text) return appendNote(await run(session, { ...a, node: named.key }), ` ("${clean(text)}" is node ${named.key})`);
+        if (named?.key && named.key !== text) return appendNote(await run(session, { ...a, node: named.key }), ` ("${clean(text)}" is node ${named.key}${named.part ? ` "${named.text}"` : ""})`);
         if (named) {
           line = target.line = named.at;
           r = await evalLs(session, markRow, target);
