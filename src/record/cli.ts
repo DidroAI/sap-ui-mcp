@@ -27,7 +27,7 @@ import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js
 import { importVbs, scriptText } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
-import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
+import { errorContextPath, notPreparedHere, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
 import { clearErrorContext, replayFailureContext, writeErrorContext } from "../runner/error-context.js";
 import { privateDir } from "../cli/local.js";
 import type { SaveBefore } from "./odata-proof.js";
@@ -109,6 +109,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   if ((verify || from !== undefined) && files.length !== 1) throw new Error(`${verify ? "--verify" : "--from"} takes one recorded test file`);
   // What SAP had before the person's Save, as the PREPARED run read it on Fiori (SAP-245): --verify compares with it.
   let saveBefore: SaveBefore | undefined;
+  // Where that run was: --verify judges no other system, client or surface.
+  let preparedOn: { system: string; surface: string } | undefined;
   if (verify) {
     // The step the last run of this file stopped at, PREPARED.
     const r = state ? await readReceipt(state, files[0] as string, tests[0] as SapTest) : undefined;
@@ -117,7 +119,10 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
         throw new Error(`${files[0]} has no PREPARED run to verify${r ? ` (its last run ${r.latest.status})` : ""}: replay it first with writes off, let the person save, then run --verify. Or name the step the person did: --verify --from <step>`);
       from = r.latest.prepared;
     }
-    if (r?.latest.status === "prepared" && r.latest.prepared === from) saveBefore = r.latest.before;
+    if (r?.latest.status === "prepared" && r.latest.prepared === from) {
+      saveBefore = r.latest.before;
+      preparedOn = r.latest;
+    }
   }
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
@@ -128,6 +133,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   try {
     const { driver } = await registry.session(flags.get("--session")?.[0]);
+    const elsewhere = preparedOn && notPreparedHere(preparedOn, await driver.refresh());
+    if (elsewhere) throw new Error(`${files[0]}: ${elsewhere} (--session <ref>; sap-ui-automation sessions lists them).`);
     const json = flags.has("--json");
     const results = await replayAll(driver, policy, tests, {
       variables,

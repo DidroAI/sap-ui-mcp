@@ -237,7 +237,8 @@ Stopped before the write at step 5: writes are off, so it was not sent, and the 
   too: the step needs a status check or a capture from the status bar of
   its own, or SAP must show the success message it showed when recorded
   (numbers may differ). Otherwise the step fails and the
-  receipt stays `prepared`. The receipt is `passed` only after this verify
+  receipt stays `prepared`. Verify on the system, client and surface of the
+  PREPARED run: on another one it is refused, and says both. The receipt is `passed` only after this verify
   run passes.
 - A verify run that fails stays on the screen, as `--from` does: no `/n`.
   Run before the save, it says `not saved yet`: save, then verify again.

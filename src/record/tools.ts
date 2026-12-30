@@ -26,7 +26,7 @@ import { atomicWrite, exists, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, inputsOf, type Step, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
-import { receiptWriter, revisionOf } from "./receipts.js";
+import { notPreparedHere, readReceipt, receiptWriter, revisionOf } from "./receipts.js";
 import { repairSchema } from "./repair.js";
 import { type StepResult, realVariablesOf, replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
@@ -360,6 +360,11 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           if (a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length && !resumed)
             return fail(`"from" without "variables": this server keeps no earlier run of "${test.name}" on session ${info.id} (it restarted, or the run was on another session or system). Pass "variables" again, as the Variables line of that run lists them ({} for the recorded values).`);
           const variables = a.variables ?? resumed;
+          if (a.verify && a.from !== undefined && state) {
+            const run = (await readReceipt(state, path, test))?.latest;
+            const elsewhere = run?.status === "prepared" && run.prepared === a.from ? notPreparedHere(run, await driver.refresh()) : undefined;
+            if (elsewhere) return fail(`"verify": ${elsewhere} ("session"; sap_sessions lists them).`);
+          }
           // A secret-named variable ("api_token") is *** in the ledger, from "variables" or the recording, as for the CLI's replay.
           const ledger = ledgerOf(driver);
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
