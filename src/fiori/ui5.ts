@@ -2110,6 +2110,12 @@ export interface ControlResult {
   edit?: boolean;
   /** select of an object-page section: its id, for the driver to see that the page stays there. */
   section?: string;
+  /**
+   * FACTS of the focus: it is on no SAPUI5 control, so nobody can say what a key does there (#368). "all": the page
+   * draws its own content (no SAPUI5 control is on it), and any key may run something. "press": a button, a link or a
+   * field of the page's own beside SAPUI5's controls, or straight in one that only holds others (HTML, a view, a page): Enter and Space press it.
+   */
+  foreign?: "all" | "press";
   /** FACTS: the whole id of the control a handle names (the one an action on it goes to), or of the focused one. */
   id?: string;
   /** SEVERAL: the controls the handle answers to, as the compact view writes them (type, #handle, text). */
@@ -3313,6 +3319,23 @@ export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult
     }
     return out;
   };
+  /** ControlResult.foreign: is the focus on no control? `c`: the control it is in. */
+  const foreignFocus = (c: C): "all" | "press" | undefined => {
+    let e: Element | null = document.activeElement;
+    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+    // A frame in this one is asked for itself.
+    if (e && /^i?frame$/i.test(e.tagName)) return undefined;
+    if (!all.some((x) => !!x?.getDomRef?.()) && !document.querySelector("[data-sap-ui]")) return "all";
+    if (!e || e === document.body || e === document.documentElement) return undefined;
+    // Controls that only hold others draw no button or field of their own.
+    if (c && !/^sap\.(ui\.core\.(HTML|ComponentContainer|mvc\.\w+)|ui\.layout\.\w+|m\.(Page|App|Shell|NavContainer|SplitApp|SplitContainer|ScrollContainer|FlexBox|HBox|VBox))$/.test(name(c))) return undefined;
+    const pressed =
+      /^(BUTTON|A|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(e.tagName) ||
+      e.tagName.includes("-") ||
+      (e as HTMLElement).isContentEditable ||
+      /^(button|link|menuitem\w*|tab|checkbox|radio|switch|option|combobox|textbox|searchbox|spinbutton|slider|treeitem|row|gridcell)$/.test((e.getAttribute("role") ?? "").trim());
+    return pressed ? "press" : undefined;
+  };
   let c: C = null;
   let several: C[] = [];
   // The focus in a frame of this page (the app in an iframe of the launchpad) is that frame's: nothing here has it.
@@ -3360,8 +3383,10 @@ export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult
   if (a.op === "facts") {
     const dd = dialogDefault();
     const lang = language();
-    if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
-    return { status: "FACTS", note: "", facts: factsOf(c), id: String(c.getId()), ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}) };
+    const own = h ? undefined : foreignFocus(c);
+    const page = { ...(dd ? { dialogDefault: dd } : {}), ...(lang ? { language: lang } : {}), ...(own ? { foreign: own } : {}) };
+    if (!c) return { status: h ? "NOTFOUND" : "FACTS", note: h, ...page };
+    return { status: "FACTS", note: "", facts: factsOf(c), id: String(c.getId()), ...page };
   }
 
   // ---- columns: a table's own column settings (a read): its Settings button, where it keeps its settings, and its

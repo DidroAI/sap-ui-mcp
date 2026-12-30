@@ -35,7 +35,9 @@ import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type AddressObject, addressObject, type DeepLink, otherObject, ui5DeepLink, ui5FilterList, ui5Landed, ui5ObjectShown } from "./deeplink.js";
 import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { masker } from "../core/mask.js";
 import { ui5Binding } from "./binding.js";
+import { drawsItsOwn, PLAIN_MAX, plainPart, plainText } from "./plain.js";
 import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
@@ -2055,7 +2057,7 @@ export class FioriDriver implements Driver {
       // Rows of a growing list past the ones it has loaded (20 at a time): loaded, then read (SAP-172). Not for a read
       // that must leave the page as it is (asIs: the recorder's, between the guard's judgement and the act).
       else if (options.id && options.rows && !options.asIs && LOADED_SHORT.test(r)) r = await this.growRows(f, options as LookOptions & { id: string; rows: { from: number; to: number } }, r);
-      if (r) parts.push(r);
+      if (r) parts.push(options.id ? r : await this.withPlain(f, r));
     }
     // The home page while the address names an app that has not opened: the header names the page shown.
     if (info.transaction && parts.some((x) => /^PAGE .*\(#Shell-home, the launchpad home: /.test(x))) parts[0] = head.replace(/^FIORI {2}\S+/, "FIORI  Shell-home");
@@ -2099,6 +2101,14 @@ export class FioriDriver implements Driver {
     const blank = blankPageNote(parts.slice(1));
     if (blank) parts.splice(1, parts.length - 1, ...parts.slice(1).map((p) => p.replace(/\s+$/, "")), blank);
     return parts.join("\n");
+  }
+
+  /** The part of a frame's view, with the page's text when it runs SAPUI5 but draws its content with controls of its own (#368). */
+  private async withPlain(f: Frame, part: string): Promise<string> {
+    if (!drawsItsOwn(part, f.url()) || (f !== this.page.mainFrame() && !(await frameShown(f)))) return part;
+    const text = await this.phases.time("read", () => this.quickOf(f, () => f.evaluate(plainText, PLAIN_MAX).catch(() => undefined), 3000, undefined));
+    if (!text || text.w < FRAME_MIN.w || text.h < FRAME_MIN.h) return part;
+    return `${part.trimEnd()}\n${plainPart(text, masker().on)}`;
   }
 
   /**
@@ -2561,11 +2571,11 @@ export class FioriDriver implements Driver {
     }
     // The focused control and the open dialog's default button (Enter and Space press them), and the page's language,
     // from every frame: the launchpad and the app in its iframe each have their own.
-    const { answers: here, unanswered } = await this.focusFacts(ui5);
+    const { answers: here, unanswered, foreignFocus } = await this.focusFacts(ui5);
     const [focused, ...alsoFocused] = here.flatMap((r) => (r.facts ? [r.facts] : []));
     const [dialogDefault, ...alsoDefaults] = here.flatMap((r) => (r.dialogDefault ? [r.dialogDefault] : []));
     const unreadFocus = action.do === "key" && (await focusIn(unread));
-    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + silent, unreadFocus, language: here.find((r) => r.language)?.language };
+    const ctx = { focused, alsoFocused, dialogDefault, alsoDefaults, unanswered: unanswered + silent, unreadFocus, foreignFocus, language: here.find((r) => r.language)?.language };
     // A page of UI5 alone, with no Web GUI, Web Dynpro or unread frame: whether a draft is open decides what a refusal
     // says. Not read where no refusal can follow (writes on), nor where a frame missed focusFacts: it would not answer.
     const editing = async (a: Assessment): Promise<Assessment> =>
@@ -2730,15 +2740,18 @@ export class FioriDriver implements Driver {
    * What each UI5 frame says about its focus and its open dialog (a frame whose focus is in a frame of its own says no
    * control), and how many did not answer: what a key lands on there is not known.
    */
-  private async focusFacts(ui5: Frame[]): Promise<{ answers: ControlResult[]; unanswered: number }> {
+  private async focusFacts(ui5: Frame[]): Promise<{ answers: ControlResult[]; unanswered: number; foreignFocus?: "all" | "press" | undefined }> {
     const answers: ControlResult[] = [];
     let unanswered = 0;
+    let foreignFocus: "all" | "press" | undefined;
     for (const f of ui5) {
       const r = await this.quick(() => f.evaluate(ui5Control, { handle: "", op: "facts" } as ControlRequest).catch((): null => null), 5000, null);
       if (!r) unanswered++;
       else if (r.status === "FACTS" && (r.facts || r.dialogDefault || r.language)) answers.push(r);
+      // A frame's own focus counts only while the frame has the page's.
+      if (r?.foreign && foreignFocus !== "all" && (f === this.page.mainFrame() || (await focusIn([f])))) foreignFocus = r.foreign;
     }
-    return { answers, unanswered };
+    return { answers, unanswered, foreignFocus };
   }
 
   /**
