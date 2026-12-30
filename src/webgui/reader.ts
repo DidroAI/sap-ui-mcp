@@ -26,6 +26,7 @@ import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } 
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
+import { matchNamed } from "../core/match.js";
 import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { tickOf, wantsOn } from "../core/tick.js";
@@ -1427,7 +1428,7 @@ async function closeWindow(session: WebGuiSession): Promise<boolean> {
 
 /**
  * The search helps of a field's value help: without a key they are listed;
- * with one (its letter, or its name or a part of it) that search help is
+ * with one (its letter, or its name or a part only one has) that search help is
  * chosen from the menu behind the button at the right of the tab's title.
  */
 async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unknown): Promise<string> {
@@ -1435,12 +1436,10 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
   if (typeof helps === "string") throw new ActionError(helps);
   const listed = helps.entries.map((e) => `${e.key}:${e.text.replace(/^\S{1,3}: /, "")}`).join(", ");
   if (wanted === undefined) return `${sid} has ${helps.entries.length} search helps: ${listed}`;
-  const want = clean(String(wanted)).toLowerCase();
-  const texts = helps.entries.map((e) => e.text.toLowerCase());
-  let idx = helps.entries.findIndex((e) => e.key.toLowerCase() === want);
-  if (idx < 0) idx = texts.findIndex((t) => t === want || t.replace(/^\S{1,3}: /, "") === want);
-  if (idx < 0 && want) idx = texts.findIndex((t) => t.includes(want));
-  const hit = helps.entries[idx];
+  // By its name with its letter ("M: Material by description") or without.
+  const { hits, several } = matchNamed(helps.entries.map((e) => ({ key: e.key, texts: [e.text.replace(/^\S{1,3}: /, ""), e.text] })), String(wanted));
+  if (several) throw new ActionError(`"${clean(String(wanted))}" fits several search helps of ${sid}: ${several}. Give the letter of the one meant.`);
+  const hit = helps.entries[hits[0] ?? -1];
   if (!hit) throw new ActionError(`no search help "${clean(String(wanted))}" in ${sid}: ${listed}`);
   if (hit.selected) return `${sid} already shows "${hit.text}": nothing changed`;
   // The menu opens a moment after the click (300 ms was not always enough, measured on ECC): its row is waited

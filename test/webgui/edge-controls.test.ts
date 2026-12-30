@@ -257,6 +257,10 @@ describe.skipIf(!exe)("Web GUI reader: edge cases of round 3, in a browser", () 
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "old material" })).toContain('chose search help "A: Material by old material number"');
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "m" })).toContain("already shows");
     expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "ZZ" }).catch((e: Error) => e.message)).toContain('no search help "ZZ"');
+    // A part that several have: refused with each, none chosen.
+    await P().evaluate(() => ((window as unknown as { chosen?: string | undefined }).chosen = undefined));
+    expect(await webguiActInFrame(f, { do: "combo", id: "critcol", key: "material by" }).catch((e: Error) => e.message)).toContain('"material by" fits several search helps of wnd[1]/shell/critcol: "Material by description" (M), "Material by old material number" (A), "Material by Material Type" (T)');
+    expect(await P().evaluate(() => (window as unknown as { chosen?: string }).chosen)).toBeUndefined();
   });
 
   test("ECCSCR-04: a menu of search helps that closes under the click is opened again, or refused quickly", async () => {
