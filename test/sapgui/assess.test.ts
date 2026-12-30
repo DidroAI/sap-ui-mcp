@@ -287,6 +287,33 @@ describe("SAP GUI: a word that acts outweighs a safe word (the rule of Web GUI a
     for (const text of WRITES) expect([text, assess(screen("va05"), { do: "toolbar", id: GRID, button: "ZBTN" }, tb(text)).risk]).toEqual([text, "commit"]);
     for (const text of ["Close Dialog", "Print Preview", "Display Details"]) expect([text, assess(screen("va05"), { do: "toolbar", id: GRID, button: "ZBTN" }, tb(text)).risk]).toEqual([text, "navigate"]);
   });
+  describe("a toolbar button whose function code is a safe one", () => {
+    const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
+    const judge = (id: string, text: string, tip = "", language = "EN") =>
+      assess({ ...screen("va05"), language }, { do: "toolbar", id: GRID, button: id }, { id: GRID, type: "GuiShell", name: "shell", text: "", tip: "", sub: "GridView", buttons: [{ id, text, tip, type: "Button" }] });
+    test("its words outweigh the code where they write or act, and a plain code says nothing beside other words", () => {
+      for (const id of ["PICK", "E", "ENTR", "BACK", "&DETAIL"])
+        for (const text of ["Release", "Post Items", "Print"]) expect([id, text, judge(id, text).risk, judge(id, "", text).risk, judge(id, text, "", "JA").risk]).toEqual([id, text, "commit", "commit", "commit"]);
+      expect(judge("PICK", "Settle").risk).toBe("commit");
+      // Only what ALV itself calls these functions is excused.
+      for (const [id, text] of [["&DELETE_FILTER", "Delete Items"], ["&LOAD", "Delete Layout"], ["&REFRESH", "Update Prices"]] as const) expect([text, judge(id, text).risk]).toEqual([text, "commit"]);
+    });
+    test("with no words, with its own words, or a code of SAP's own beside words that do not write, it runs", () => {
+      for (const id of ["PICK", "BACK", "&DETAIL", "&MB_SUM"]) expect([id, judge(id, "").risk]).toEqual([id, "navigate"]);
+      for (const [id, text] of [
+        ["BACK", "Back"], ["PICK", "Choose"], ["PICK", "Details"], ["ENTR", "Continue"], ["&DETAIL", "Details"], ["&INFO", "End User Documentation"], ["&DELETE_FILTER", "Delete Filter"],
+        ["&DELETE_FILTER", "Filter löschen"], ["&PRINT_BACK_PREVIEW", "List Output"], ["&RNT_PREV", "Print Preview"], ["&SAL", "Anular selección"], ["&LOAD", "Cargar disposición"],
+      ] as const)
+        expect([id, text, judge(id, text).risk]).toEqual([id, text, "navigate"]);
+      for (const [id, text] of [["BACK", "戻る"], ["&FIND", "検索"], ["&REFRESH", "Atualizar"]] as const) expect([id, text, judge(id, text, "", "JA").risk]).toEqual([id, text, "navigate"]);
+    });
+    test("Log Off needs its own switch whatever the code, and is never done together with a save", () => {
+      for (const id of ["PICK", "ZOFF", "&DETAIL"]) expect([id, judge(id, "Log Off")]).toEqual([id, expect.objectContaining({ risk: "commit", closes: true })]);
+      expect(judge("ZOFF", "", "Log Off").closes).toBe(true);
+      expect(() => judge("ZOFF", "Save and Log Off")).toThrow("would save and log off at once");
+      expect(() => judge("SAVE", "Log Off")).toThrow("and log off at once");
+    });
+  });
   test("a popup's button that does more than decline ('Close Period' on 'Do you want to save') is a write", () => {
     const ask = screen("ask");
     const b: Control = { id: "wnd[1]/usr/btnSPOP-OPTION3", type: "GuiButton", name: "btnSPOP-OPTION3", text: "Close Period", tip: "" };

@@ -265,6 +265,29 @@ describe("assess: a toolbar button by its function code, with or without btn and
     for (const button of ["DELETE_FILTER", "&DELETE_FILTER", `${A}/btn&DELETE_FILTER`])
       expect([button, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV)]).toEqual([button, "navigate"]);
   });
+  describe("a button whose function code is a safe one", () => {
+    const A = "wnd[0]/usr/cntlA/shellcont/shell";
+    const both = (name: string, text: string, ctx: AssessContext = EN) => {
+      const view = `${ALV}\n${A}/${name}  button  ${text}`;
+      const asked = name.replace(/^d?btn/, "");
+      return ([{ do: "toolbar", id: A, button: asked }, { do: "toolbar", id: A, button: `${A}/${name}` }, { do: "press", id: `${A}/${name}` }] as Action[]).map((a) => assessAction(a, view, [], ctx));
+    };
+    const risks = (name: string, text: string, ctx?: AssessContext) => both(name, text, ctx).map((a) => a.risk);
+    test("its words outweigh the code where they write or act, and a plain code says nothing beside other words", () => {
+      for (const name of ["btnPICK", "btnE", "btnENTR", "btnBACK", "PICK", "btn&ETA"])
+        for (const text of ["Release", "Post Items", "Print  (Print the items (F9))", "Details  (Release the items)"]) expect([name, text, risks(name, text)]).toEqual([name, text, ["commit", "commit", "commit"]]);
+      expect(risks("btnPICK", "Settle")).toEqual(["commit", "commit", "commit"]);
+    });
+    test("with its own words it runs", () => {
+      for (const [name, text] of [["btnBACK", "Back"], ["btnPICK", "Details"], ["btn&ETA", "Details  (Details (Ctrl+Shift+F3))"], ["btn&SAL", "Deselect All"], ["btn&PRINT_BACK_PREVIEW", "List Output"], ["btn&ILD", "Delete Filter"]] as const)
+        expect([name, text, risks(name, text)]).toEqual([name, text, ["navigate", "navigate", "navigate"]]);
+      expect(risks("btn&ETA", "詳細", { language: "JA" })).toEqual(["navigate", "navigate", "navigate"]);
+    });
+    test("Log Off needs its own switch whatever the code, and is never done together with a save", () => {
+      for (const name of ["btnPICK", "btnZOFF", "btn&ETA"]) for (const a of both(name, "Log Off")) expect([name, a]).toEqual([name, expect.objectContaining({ risk: "commit", closes: true })]);
+      for (const [name, text] of [["btnZOFF", "Save and Log Off"], ["btnPOST", "Log Off"]] as const) expect(() => both(name, text)).toThrow("and log off at once");
+    });
+  });
   test("a name that fits two buttons of one toolbar names none, and the refusal says which and what to write", () => {
     expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "FIND")).toBeUndefined();
     expect(risk({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV, MENUS, { language: "JA" })).toBe("commit");

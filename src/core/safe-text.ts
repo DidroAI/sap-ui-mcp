@@ -15,7 +15,7 @@
  * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
  *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, JOINED_RE, outsidePreview, plainText, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible, withoutTerms } from "./words.js";
+import { actWord, commitWord, JOINED_RE, languageCovered, outsidePreview, plainText, safeCode, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible, withoutTerms } from "./words.js";
 
 /** One space, and none of the characters that show nothing (core/words.ts visible). */
 const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
@@ -382,4 +382,31 @@ export function safeTexts(language: string | undefined | null, ...texts: (string
     if (act) return `"${act}" names a function that acts beyond the screen`;
   }
   return true;
+}
+
+/** What ALV itself calls some of its functions with a word that writes or acts anywhere else ("Delete Filter", "List Output"). */
+const ALV_NAMES: [codes: RegExp, names: RegExp][] = [
+  [
+    /^&(?:DELETE_FILTER|ILD)$/,
+    /^(?:(?:delete|remove|supprimer|effacer|annuler|borrar|eliminar|suprimir|anular|excluir|apagar|cancellare|eliminare|annullare)\s+(?:the\s+|le\s+|les\s+|el\s+|los\s+|o\s+|il\s+)?(?:filters?|filtres?|filtros?|filtri)|filter\s+(?:löschen|entfernen|verwijderen|wissen))$/iu,
+  ],
+  [/^&SAL$/, /^(?:annuler|anular|cancelar|annullare)\s+(?:la\s+|a\s+)?(?:sélection|selección|seleção|selezione)$/iu],
+  [/^&REFRESH$/, /^(?:update|mettre à jour|atualizar|aggiornare|aggiorna|bijwerken)$/iu],
+  [/^&(?:LOAD|OAD|MB_VARIANT)$/, /^(?:cargar|carregar|caricare)\s+(?:la\s+|o\s+|il\s+)?(?:layout|disposición|disposição|variante)$/iu],
+  [/^&(?:PRINT_BACK_PREVIEW|RNT_PREV|MB_VIEW)$/, /^(?:list output|listausgabe|(?:édition|sortie)\s+(?:de\s+|de la\s+)?liste|salida\s+de\s+(?:la\s+)?lista)$/iu],
+];
+/**
+ * Does the function code of a grid's or a tree's toolbar button decide that it only moves or shows (core/words.ts
+ * SAFE_CODES), given its texts (its text and tooltip)? Never against a text that writes or acts.
+ * - A code with "&" or "%" is SAP's own and decides beside any other text, in any language.
+ * - A plain code (BACK, ENTR, E, PICK) an application may give a function of its own: where it has words of a language the
+ *   tables cover, they decide, PICK named as Choose aside (namesF2).
+ */
+export function codeDecides(language: string | undefined | null, code: string | undefined, ...texts: (string | undefined)[]): boolean {
+  if (!safeCode(code)) return false;
+  const c = clean(code).toUpperCase().replace(/^=/, "");
+  const named = texts.map((t) => withoutShortcut(plainText(t)).replace(/[\s.…]+$/, "")).filter((t) => /[\p{L}\p{N}]/u.test(t));
+  if (named.some((t) => (commitWord(t) || actsIn(t)) && !ALV_NAMES.some(([codes, names]) => codes.test(c) && names.test(t)))) return false;
+  if (!named.length || /^[&%]/.test(c) || !languageCovered(language)) return true;
+  return c === "PICK" && named.every((t) => namesF2(bareWords(t)));
 }
