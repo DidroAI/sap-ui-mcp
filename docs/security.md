@@ -195,6 +195,15 @@ wherever it appears again: a window title, the status bar, a note (see the
 limits below). A value typed into a listed field is hidden the same way.
 Names stay: a field's label, a column title and its tooltip, a button.
 
+A text editor is listed by its id or handle (`cntlREMARK/shell`), by its
+container (`REMARK`), or by the label on the line before it. Its text is hidden
+whole, on one line or as numbered lines, and each line of it is then hidden
+elsewhere like any other value. How many lines it has still shows.
+
+In data (`structuredContent`, reports, OData answers), a number of 3 digits or
+more that is a hidden value reads `"[masked]"` too, but not one of the server's
+own counts and places: a row, a step, a duration, a port.
+
 `[masked]` is never sent to SAP. A recording and its exports keep a hidden
 value as a variable with no value, which a replay asks for
 (`--var masked=...`), as for a password: one variable per value, so two
@@ -235,10 +244,13 @@ with a list or without.
 - A value shorter than 3 characters is hidden in its own field and column
   only. An error message that quotes it can show it.
 - A value is found again as it was shown: `1.234,50` hides neither
-  `1234.50` nor `1,234.50`, and `0000004711` does not hide `4711`.
+  `1234.50` nor `1,234.50`, and `0000004711` does not hide `4711`. A
+  number in data is compared as it is written: `5000.00` does not hide `5000`.
 - A longer text is found again whole, not in parts. When a listed field
   holds a name, street and city in one text, the name alone in a field that
-  is not listed can still show: list that field too.
+  is not listed can still show: list that field too. A text of several lines
+  is found again by each line too, where the view reads or the agent types
+  them as lines: SAP GUI, DIAG and Fiori views show such a text on one line.
 - A currency or a unit is hidden in a listed field only: of
   `71.00 United States Dollar (USD)`, the amount is hidden wherever it
   appears again, `USD` and its name are not. So a listed value that is

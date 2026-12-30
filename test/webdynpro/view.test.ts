@@ -69,6 +69,11 @@ describe("the view", () => {
       "main/btn[0]  button  Refresh",
     ]);
   });
+  test("a text area's lines are on one line, \\n between them, as Web GUI writes a text", () => {
+    const page: WdaPage = { ms: 1, windows: [{ name: "main", title: "", controls: [field("f.v:form.remark", "Remark", 'Call first\r\nthen "write"\n\nBye')] }] };
+    expect(wdaView(facts, page, {}).split("\n")).toContain(`remark  field  Remark = "Call first\\nthen 'write'\\n\\nBye"  (edit)`);
+  });
+
   test("a section with nothing under it says nothing; messages on one line at the end of their window", () => {
     const page: WdaPage = {
       ms: 1,

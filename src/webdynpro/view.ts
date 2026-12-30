@@ -52,7 +52,9 @@ export interface WdaViewOptions {
  */
 export const WDA_BUSY = "NOTE SAP is still working on a step: this screen is from before it and will change. Look again in a moment, and act when the step has ended.";
 
-const quote = (s: string) => `"${s.replace(/"/g, "'")}"`;
+/** A text area's lines on one line, "\\n" between them (a backslash and an n), as Web GUI's view writes a text. */
+const oneLine = (s: string) => s.replace(/\r\n?|\n/g, "\\n");
+const quote = (s: string) => `"${oneLine(s).replace(/"/g, "'")}"`;
 
 /**
  * The line of the error page Lightspeed shows over the app (page.ts `WdaPage.error`, SAP-157): first after the header,
@@ -99,7 +101,7 @@ function controlLines(c: WdaControl, id: string, compact: boolean, short = false
       return [`${at}${c.kind}  [${box}] ${c.label}${st(rest)}`];
     }
     case "text":
-      return [`${at}text  ${c.value ?? ""}`];
+      return [`${at}text  ${oneLine(c.value ?? "")}`];
     case "section":
       return [`SECTION ${c.label}`];
     case "tabs":

@@ -24,6 +24,7 @@
  * (`watch`), whether a list is set or not. A recording keeps a variable in its place (record/format.ts `maskTest`).
  */
 import { createHash } from "node:crypto";
+import { idSegments, names } from "./ids.js";
 import { legendColumns } from "./reads.js";
 import { type Action, ActionError, type Driver } from "./types.js";
 import { amountOf, isUnit } from "./units.js";
@@ -113,7 +114,19 @@ const SHAPE = /^\^?(?:\\d(?:\{\d+\})?|\\[./: -]|[/: -])+\$?$/;
 /** SAP GUI's type prefixes of a field id: "txtQ0008-BET01" is the field Q0008-BET01. */
 const TYPE_PREFIX = /^(?:txt|ctxt|cmb|chk|rad|lbl|pwd|cntl|tbl|btn)(?=[A-Z0-9_/])/i;
 
-/** The names an id stands for: whole, its last segment, without a cell index, without its type prefix, the field after "-", Fiori parts. */
+/**
+ * The container that names a control of its own and the control's handle, of an id that ends in "shell" (which names
+ * none): "wnd[0]/usr/cntlNOTE/shellcont/shell" is in "cntlNOTE", with the handle "cntlNOTE/shell".
+ */
+function shellOf(id: string): { container: string; handle: string } | undefined {
+  const segs = idSegments(id);
+  if (segs.length < 2 || segs.at(-1) !== "shell") return undefined;
+  const at = segs.findLastIndex((s) => /^cntl./i.test(s));
+  if (at < 0) return undefined;
+  return { container: segs[at] as string, handle: [...segs.slice(at, -1).filter((s) => s !== "shell" && s !== "shellcont"), "shell"].join("/") };
+}
+
+/** The names an id stands for: whole, its last segment, without a cell index, without its type prefix, the field after "-", its container (a "shell"), Fiori parts. */
 export function idNames(id: string): string[] {
   const out = new Set<string>();
   const add = (x: string | undefined) => {
@@ -130,12 +143,22 @@ export function idNames(id: string): string[] {
   add(field);
   // "Q0008-BET01": the field alone, as a grid column names it.
   if (field.includes("-")) add(field.slice(field.lastIndexOf("-") + 1));
+  const shell = shellOf(whole);
+  if (shell) for (const n of [shell.handle, shell.container, shell.container.slice(4)]) add(n);
   // Fiori ids: "fe::ObjectPage::FieldGroup::NetAmount::Field" and "PurchaseOrderNetAmount::Value", with UI5's own part after them.
   for (const part of whole.split(/::|--/)) {
     add(part);
     add(part.replace(/-(?:inner|content|input|text|display)$/, ""));
   }
   return [...out];
+}
+
+/** The names a control seen with a listed label is known by again: whole, its last segment, without cell index or type prefix; a "shell" by its handle. */
+function ownNames(whole: string): string[] {
+  const last = whole.slice(whole.lastIndexOf("/") + 1);
+  if (last === "shell") return [whole, shellOf(whole)?.handle ?? whole];
+  const noCell = withoutCell(last);
+  return [whole, last, noCell, noCell.replace(TYPE_PREFIX, "")];
 }
 
 /** A part of a line: a caption (a label, a button, a column title) or text that may hold a value. */
@@ -161,19 +184,24 @@ export class Masker {
   private readonly joinedGlobs: RegExp[] = [];
   /** Entries that are DDIC names: their field part names a grid column too ("VBAK-NETWR" -> NETWR). */
   private readonly fields = new Set<string>();
+  /** Entries that are a path of SAP GUI ("wnd[0]/usr/cntlNOTE/shellcont/shell", "cntlSPLIT/shellcont[1]/shell"). */
+  private readonly paths: string[];
   /** Ids seen on a line whose label is listed: an action on them types a listed value. */
   private readonly ids = new Set<string>();
   /** Fiori charts seen, by id: does their data have a listed property? */
   private readonly charts = new Map<string, boolean>();
   private readonly learned = new Set<string>();
-  /** The learned values by their first 3 characters, longest first: one look per word start, however many there are. */
-  private readonly byStart = new Map<string, string[]>();
+  /** The lines learned of texts of several lines, apart: a long text pushes out no field's value. */
+  private readonly learnedLines = new Set<string>();
+  /** Every learned value by its first 3 characters, then by its length, longest first: one look per length, however many there are. */
+  private readonly byStart = new Map<string, { length: number; values: Set<string> }[]>();
   /** The table, grid or tree last seen per id: a diff answer gives rows without their head, or says "as before". */
   private readonly tables = new Map<string, Table>();
   /** The columns of a Fiori row, by its id: a diff answer gives the row alone. */
   private readonly rowTables = new Map<string, Table>();
 
   constructor(readonly entries: readonly string[]) {
+    this.paths = entries.filter((e) => !e.includes("*") && (e.startsWith("wnd[") || /.\/shell$/.test(e)));
     const glob = (e: string) => new RegExp(`^${e.split("*").map(escRe).join(".*")}$`, "i");
     for (const e of entries) {
       // A blank goes only between two other characters: "* Value" stays a label that ends in " Value", not every "::Value".
@@ -209,11 +237,11 @@ export class Masker {
   listedId(id: string | undefined): boolean {
     if (!this.on || !id) return false;
     if (idNames(id).some((n) => this.hit(n))) return true;
+    // Listed by its whole id, or by a handle that names it: the full and the compact view write it differently.
+    if (this.paths.some((p) => names(id.toLowerCase(), p) || names(p, id.toLowerCase()))) return true;
     // An id seen beside a listed label, or a part of it (a UI5 control's "<id>-text", "<id>-inner").
     const whole = id.replace(/^#/, "").toLowerCase();
-    const last = whole.slice(whole.lastIndexOf("/") + 1);
-    const noCell = withoutCell(last);
-    if ([whole, last, noCell, noCell.replace(TYPE_PREFIX, "")].some((n) => this.ids.has(n))) return true;
+    if (ownNames(whole).some((n) => this.ids.has(n))) return true;
     for (let at = whole.lastIndexOf("-"); at > 0; at = whole.lastIndexOf("-", at - 1)) if (this.ids.has(whole.slice(0, at))) return true;
     return false;
   }
@@ -264,20 +292,42 @@ export class Masker {
    * it is hidden so, now or before; false when it is hidden in its own field and column only, if at all.
    */
   learn(value: unknown): boolean {
+    return this.learnIn(this.learned, value);
+  }
+
+  private learnIn(store: Set<string>, value: unknown): boolean {
     if (!this.on || typeof value !== "string") return false;
     const v = value.trim();
     if (v.length < LEARN_MIN || v === MASKED || !/[\p{L}\p{N}]/u.test(v)) return false;
-    if (this.learned.has(v)) return true;
+    if (this.learned.has(v) || store.has(v)) return true;
     if (isUnit(v)) return false;
-    this.learned.add(v);
-    const start = v.slice(0, LEARN_MIN);
-    this.byStart.set(start, [...(this.byStart.get(start) ?? []), v].sort((a, b) => b.length - a.length));
-    if (this.learned.size > LEARN_MAX) this.forget(this.learned.values().next().value as string);
+    // A line of a text that is a field's value too is kept as that.
+    if (!this.learnedLines.delete(v)) this.index(v);
+    store.add(v);
+    if (store.size > LEARN_MAX) this.forget(store, store.values().next().value as string);
     // "Example Supplies Ltd (SUPP-01)", as Fiori writes a text with its key: each stands alone elsewhere.
     const both = /^(\S.*\S) \(([^()]+)\)$/.exec(v);
-    if (both) (this.learn(both[1]), this.learn(both[2]));
-    this.learn(amountOf(v));
+    if (both) (this.learnIn(store, both[1]), this.learnIn(store, both[2]));
+    this.learnIn(store, amountOf(v));
     return true;
+  }
+
+  private index(v: string): void {
+    const start = v.slice(0, LEARN_MIN);
+    const lengths = this.byStart.get(start) ?? [];
+    const same = lengths.find((l) => l.length === v.length);
+    if (same) return void same.values.add(v);
+    this.byStart.set(start, [...lengths, { length: v.length, values: new Set([v]) }].sort((a, b) => b.length - a.length));
+  }
+
+  /**
+   * A text of several lines: whole, and each line, as another view shows them (on one line, blanks as one). `part`: it
+   * is a part of such a text, though it is one line.
+   */
+  private learnText(text: string, part = false): void {
+    const lines = text.split(/\r\n?|\n/);
+    const store = part || lines.length > 1 ? this.learnedLines : this.learned;
+    for (const l of lines.length > 1 ? [text, ...lines] : lines) (this.learnIn(store, l), this.learnIn(store, oneBlank(l)));
   }
 
   /** A filter's token: its value without the operator too ("=4711", "!(=4711)", "10...20"), as the page shows it elsewhere. */
@@ -286,20 +336,19 @@ export class Masker {
     for (const part of v.split("...")) this.learn(withoutOpenEnd(part.replace(/^[!(=<>*]+/, "")));
   }
 
-  private forget(v: string): void {
-    this.learned.delete(v);
+  private forget(store: Set<string>, v: string): void {
+    store.delete(v);
     const start = v.slice(0, LEARN_MIN);
-    const left = (this.byStart.get(start) ?? []).filter((x) => x !== v);
+    const lengths = this.byStart.get(start) ?? [];
+    lengths.find((l) => l.length === v.length)?.values.delete(v);
+    const left = lengths.filter((l) => l.values.size);
     if (left.length) this.byStart.set(start, left);
     else this.byStart.delete(start);
   }
 
   /** An id seen with a listed label: whole, its last segment, without cell index or type prefix (not its Fiori parts, "Value" is everyone's). */
   private remember(id: string): void {
-    const whole = id.replace(/^#/, "").toLowerCase();
-    const last = whole.slice(whole.lastIndexOf("/") + 1);
-    const noCell = withoutCell(last);
-    for (const n of [whole, last, noCell, noCell.replace(TYPE_PREFIX, "")]) if (n) this.ids.add(n);
+    for (const n of ownNames(id.replace(/^#/, "").toLowerCase())) if (n) this.ids.add(n);
   }
 
   /**
@@ -308,18 +357,25 @@ export class Masker {
    * `code`: a text of code, where "_" and "$" join a one-word value without a digit to the word beside it (CODE_WORD).
    */
   private hideLearned(text: string, caption = false, spare = true, code = false): string {
-    if (!this.learned.size || text.length < LEARN_MIN) return text;
+    if (!this.byStart.size || text.length < LEARN_MIN || text === MASKED) return text;
     let out = "";
     let from = 0;
     let places: [number, number][] | undefined;
     for (let i = 0; i + LEARN_MIN <= text.length; i++) {
       const known = this.byStart.get(text.slice(i, i + LEARN_MIN));
       if (!known) continue;
-      const before = i > 0 ? charBefore(text, i) : "";
-      const v = known.find((x) => {
+      // "\\n" written as two characters (an editor's text on one line, a string of code) ends a line: its "n" is no letter.
+      const before = i > 1 && /^\\[nrt]$/.test(text.slice(i - 2, i)) ? "" : i > 0 ? charBefore(text, i) : "";
+      if (WORD.test(before)) continue;
+      let v: string | undefined;
+      for (const { length, values } of known) {
+        const x = text.slice(i, i + length);
+        if (!values.has(x)) continue;
         const word = code && !/[\d\s]/.test(x) ? CODE_WORD : WORD;
-        return !word.test(before) && text.startsWith(x, i) && !word.test(charAt(text, i + x.length)) && (!caption || /[\d\s]/.test(x));
-      });
+        if (word.test(before) || word.test(charAt(text, i + length)) || (caption && !/[\d\s]/.test(x))) continue;
+        v = x;
+        break;
+      }
       if (!v) continue;
       // Not inside an id, a row's number or a screen's: the agent could not name that control or row any more.
       places ??= spare ? Array.from(text.matchAll(PLACES), (m) => [m.index, m.index + m[0].length]) : [];
@@ -398,7 +454,7 @@ export class Masker {
     const hide = (o: Record<string, unknown>, k: string) => {
       const v = o[k];
       if (v === undefined || v === null || v === "" || typeof v === "boolean" || typeof v === "object" || (typeof v === "string" && isVariable(v))) return;
-      this.learn(String(v));
+      this.learnText(String(v));
       o[k] = MASKED;
       hid = true;
     };
@@ -443,6 +499,7 @@ export class Masker {
    * `action` hides it. A step's `action`, a ledger entry, a lock entry, a test result. What only names a place (a
    * transaction, a program, a system, a SAP GUI id) stays, and a label is a caption. `data`: SAP's data (an OData
    * answer), which names no control or place: every string is a text there, an `id` too (`__metadata.id` holds the key).
+   * A number that is a learned value is MASKED too, but for one that counts or places something (COUNTS).
    */
   json<T>(value: T, data = false): T {
     if (!this.on) return value;
@@ -457,7 +514,9 @@ export class Masker {
       Object.values(o).forEach(learnActions);
     };
     learnActions(value);
-    const walk = (v: unknown, name = ""): unknown => {
+    // `counts`: the number stands under a key of this server that counts or places. `own`: a person or SAP named the keys.
+    const walk = (v: unknown, name = "", counts = false, own = data): unknown => {
+      if (typeof v === "number") return !counts && this.hidesNumber(v) ? MASKED : v;
       if (typeof v === "string") {
         if (data) return this.text(v);
         if (PLACE.has(name) && PLACE_VALUE.test(v)) return v;
@@ -465,7 +524,7 @@ export class Masker {
         return id && GUI_ID.test(v) ? v : id || name === "label" ? this.hideLearned(v, true) : this.text(v);
       }
       if (!v || typeof v !== "object") return v;
-      if (Array.isArray(v)) return v.map((x) => walk(x));
+      if (Array.isArray(v)) return v.map((x) => walk(x, "", counts, own));
       // A Date, a Buffer, a RegExp: as it is (JSON data has none; a run's config has RegExps).
       if (!plain(v)) return v;
       const o = v as Record<string, unknown>;
@@ -474,10 +533,18 @@ export class Masker {
       // Names a person chose (an output called "number") say nothing of what the value is.
       // The label of a cell, a link or a text is the text it shows: a value.
       const shown = typeof o.label === "string" && ((typeof o.id === "string" && CELL_END.test(o.id)) || VALUE_TYPE.test(String(o.type ?? "")));
-      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k);
+      const named = own || NAMED_BY_USER.has(name);
+      // A key's own number (`{"do":"key","key":113}`) says which key it is.
+      for (const [k, x] of Object.entries(masked)) out[k] = walk(x, NAMED_BY_USER.has(name) || (k === "label" && shown) ? "" : k, !named && (COUNTS.test(k) || (k === "key" && o.do === "key")), named);
       return out;
     };
     return walk(value) as T;
+  }
+
+  /** Is this number a learned value, as its text would be? One of 1 or 2 digits is not hidden outside its field. */
+  private hidesNumber(v: number): boolean {
+    const digits = String(Math.abs(v));
+    return Number.isFinite(v) && digits.replace(/\D/g, "").length >= LEARN_MIN && [digits, String(v)].some((x) => this.learned.has(x) || this.learnedLines.has(x));
   }
 
   /**
@@ -604,6 +671,8 @@ export class Masker {
     d.look = async (options) => {
       const v = await look(options);
       this.learnView(v);
+      // An editor's label is on the line before it, which a look at the editor alone leaves out: the whole view has it.
+      if (options.id && v.split("\n").some((l) => this.editorHead(l, "")?.listed === false)) this.learnView(await look({ compact: false, keep: true }));
       return v;
     };
     return d;
@@ -618,10 +687,39 @@ export class Masker {
     let label: { text: string; indent: number } | undefined;
     // Fiori: the tokens after a listed field are its values; their own lines have no label ("Token #__token1 "=1000"").
     let tokens = false;
+    // A text editor whose lines follow, numbered; the label a line before gave, which names the editor.
+    let editor: { listed: boolean } | undefined;
+    let caption = "";
+    // A listed field's value that goes on in the next line (a text area as Web Dynpro's view wrote it once).
+    let goesOn = false;
     return text.split("\n").map((line) => {
+      // Only under an editor's head: a tree's node or a line of code may read the same.
+      const numbered = editor && EDITOR_LINE.exec(line);
+      if (numbered) {
+        const [, lead = "", body = ""] = numbered;
+        if (editor?.listed) this.learnText(body, true);
+        return [raw(lead), val(editor?.listed ? MASKED : this.typedCalls(body))];
+      }
+      if (goesOn && !this.startsLine(line)) {
+        const end = line.indexOf('"');
+        this.learnText(end < 0 ? line : line.slice(0, end), true);
+        goesOn = end < 0;
+        return [val(`${MASKED}${end < 0 ? "" : line.slice(end)}`)];
+      }
+      goesOn = false;
+      if (indentOf(line) === 0) editor = undefined;
+      const above = caption;
+      caption = labelText(line);
+      const ed = this.editorHead(line, above);
+      if (ed) {
+        editor = ed;
+        table = undefined;
+        return ed.parts;
+      }
       const head = this.tableHead(line, table);
       if (head) {
         table = head.table;
+        editor = undefined;
         return head.parts;
       }
       const row = this.row(line, table);
@@ -633,8 +731,40 @@ export class Masker {
       if (f) label = FIORI_LABEL.test(f[1] ?? "") ? { text: /^ "([^"]*)"/.exec(f[3] ?? "")?.[1] ?? "", indent: indentOf(line) } : undefined;
       const token = !!f && FIORI_TOKEN.test(f[1] ?? "");
       if (f && !token) tokens = this.fioriListed(f, before);
-      return f && token && tokens ? this.fioriLine(f, before, true) : this.field(line, before);
+      const parts = f && token && tokens ? this.fioriLine(f, before, true) : this.field(line, before);
+      goesOn = OPEN_FIELD.test(line) && line.indexOf('"') === line.lastIndexOf('"') && parts.some((p) => p.t.startsWith(MASKED));
+      return parts;
     });
+  }
+
+  /** Does this line start a control or a window of its own? */
+  private startsLine(line: string): boolean {
+    const type = GUI_LINE.exec(line)?.[3] ?? "";
+    return CAPTION.has(type) || NO_VALUE.has(type) || VALUE.has(type) || EDITOR_HEAD.test(line) || DIAG_EDITOR.test(line) || /^(?:[+~=-] )?(?:(?:WINDOW|SECTION|NOTE) |TRANSACTION \S*  PROGRAM )/.test(line);
+  }
+
+  /**
+   * A text editor's line: `<id>  text-editor  "text"  (read-only)`, DIAG's `r8  text-editor NAME (shell 105)  "text"`,
+   * or `<id>  text-editor  300 lines` (`abap-editor  40 lines, cursor 3:1; ...`), whose lines follow. `label`: the
+   * label on the line before.
+   */
+  private editorHead(line: string, label: string): { listed: boolean; parts: Part[] } | undefined {
+    const m = EDITOR_HEAD.exec(line);
+    const d = m ? null : DIAG_EDITOR.exec(line);
+    if (!m && !d) return undefined;
+    const [, lead = "", id = ""] = (m ?? d) as RegExpExecArray;
+    const body = line.slice(lead.length);
+    const ids = m ? [id] : [...(id ? [`cntl${id}/shell`] : []), /\((shell \d+)\)/.exec(lead)?.[1] ?? ""];
+    const byLabel = this.listedLabel(label);
+    const listed = byLabel || ids.some((x) => this.listedId(x));
+    if (byLabel) for (const x of ids) if (x) this.remember(x);
+    // How many lines there are is no value: the lines under it show it, and a read of more of them needs it.
+    if (!listed || !body.startsWith('"')) return { listed, parts: [raw(lead), val(body)] };
+    const end = body.lastIndexOf('"');
+    const text = body.slice(1, end > 0 ? end : undefined);
+    this.learnText(text, true);
+    this.learnText(text.replace(/\\(["n])/g, (_, c: string) => (c === "n" ? "\n" : c)), true);
+    return { listed, parts: [raw(lead), val(`"${MASKED}"${end > 0 ? body.slice(end + 1) : ""}`)] };
   }
 
   /** A field's line (SAP GUI, Web GUI, DIAG, Web Dynpro; Fiori), with its value hidden when the field is listed. */
@@ -657,6 +787,7 @@ export class Masker {
   private typedCalls(line: string): string {
     return line
       .replace(/(\.(?:set|combo)\()("(?:[^"\\]|\\.)*")(, )("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, call: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, upTo(line.slice(at + all.length), /\)/)) ? `${call}${id}${sep}"${MASKED}"` : all))
+      .replace(FILL_IN, (all, lead: string, label: string | undefined, id: string, sep: string) => (this.listed(id, label) ? `${lead}${sep}"${MASKED}"` : all))
       .replace(/("id":)("(?:[^"\\]|\\.)*")([^{}]*?"(?:value|key)":)("(?:[^"\\]|\\.)*"|-?\d[\d.]*)/g, (all, k: string, id: string, sep: string, v: string, at: number) => (this.typed(id, v, sep + upTo(line.slice(at + all.length), /\}/)) ? `${k}${id}${sep}"${MASKED}"` : all));
   }
 
@@ -665,7 +796,7 @@ export class Masker {
     const v = unJson(value);
     const col = /"?\bcol"?: ?("(?:[^"\\]|\\.)*"|\d+)/.exec(more)?.[1];
     if (!v || !(this.listedId(unJson(id)) || this.listedCell(unJson(id), col && unJson(col))) || isVariable(v)) return false;
-    this.learn(v);
+    this.learnText(v);
     return true;
   }
 
@@ -1066,6 +1197,18 @@ const decoded = (s: string): string => {
   }
 };
 
+/** The text on one line, each run of blanks as one. */
+const oneBlank = (s: string): string => s.split(/\s+/).filter(Boolean).join(" ");
+
+/** The text of a line that is a label and nothing else (DIAG's full view: "r4  Internal note"); "" for any other line. */
+function labelText(line: string): string {
+  const g = GUI_LINE.exec(line);
+  if (g?.[3] === "label") return CELL_END.test(g[2] ?? "") ? "" : (g[4] ?? "").trim();
+  const row = DIAG_ROW.exec(line);
+  const text = row ? line.slice(row[0].length).trim() : "";
+  return text.includes("  ") || /@\d+=/.test(text) ? "" : text;
+}
+
 const lastOf = (id: string): string => id.slice(id.lastIndexOf("/") + 1);
 /** An id of a cell: "lbl[6,5]", "txtX-Y[2,0]". */
 const CELL_END = /\[\d+,\d+\]$/;
@@ -1102,6 +1245,15 @@ const TABLES_MAX = 200;
 
 /** "<diff mark?><indent><id>  <type>  <rest>": the SAP GUI, Web GUI, DIAG and Web Dynpro line. */
 const GUI_LINE = /^((?:[+~=-] )?\s*)(\S+)  ([a-z][a-z-]*)  ([^]*)$/;
+/** "<id>  text-editor  ..." and "<id>  abap-editor  ..." (DIAG's id may be "shell 8"), up to the text; DIAG's full "r8  text-editor NAME (shell 105) (read-only)  ...". */
+const EDITOR_HEAD = /^((?:[+~=-] )?\s*(shell \d+|\S+)  (?:text|abap)-editor  )/;
+const DIAG_EDITOR = /^((?:[+~=-] )?\s*(?:r\d+  )?text-editor (?:([^\s(]+) )?\(shell \d+\)(?: \(read-only\))?  )(?=")/;
+/** A line of a text editor under its head: "  line 12: ...", also in a diff. */
+const EDITOR_LINE = /^((?:[+~=-] )?\s{2,}line \d+: )([^]*)$/;
+/** A field's line, whose value may go on in the next line. */
+const OPEN_FIELD = /^(?:[+~=-] )?\s*\S+  field  /;
+/** The guard's words for a value typed: `fill in "Note" (cntlNOTE/shell) with "..."`, its value cut short. */
+const FILL_IN = /(\bfill in (?:"([^"]{1,80})"(?: \(|(?= with )))?([^\s")]*)\)?)( with )"(?:[^"\\]|\\.)*"/g;
 /** "<id>  grid  ..." (also table, tree) or DIAG's full "r3  grid <name>  ...". */
 const TABLE_LINE = /^(?:[+~=-] )?(?:(\S+) {2}(table|grid|tree) {2}|(?:r\d+ {2})?(table|grid|tree) (\S+))/;
 /** A row: "  row 3 (selected): ", DIAG's "  row 0 r8: ", Fiori's "Row #id row 3: " and "  row 3 #id (open): ". */
@@ -1207,6 +1359,9 @@ const NO_VALUE = new Set(["table", "grid", "tree", "list", "status", "mainwindow
 const VALUE = new Set(["field", "dropdown", "label", "text", "textview", "value"]);
 /** Records whose keys a person or a program named, not this server. */
 const NAMED_BY_USER = new Set(["outputs", "inputs", "variables", "vars", "key"]);
+/** Keys of this server's data whose number counts, places or times something: a row, a step, a duration, a port. */
+const COUNTS =
+  /^(?:n|i|x|y|ms|\w+Ms|rows?|cols?|columns?|lines?|steps?|lastSteps|index|ordinal|level|count|total|ran|passed|failed|skipped|flaky|prepared|verified|unverified|runs|retr(?:y|ies)|attempts?|timed|timeout|to|from|at|since|first|last|visible|width|height|ports?|pid|tabId|vkey|format|version|revision|workers?)$/;
 /** Keys of JSON data that say a place or a kind, never a field's value. */
 const PLACE = new Set(["do", "risk", "outcome", "transaction", "program", "screen", "number", "system", "client", "surface", "method", "at", "type", "format", "write", "via"]);
 const PLACE_VALUE = /^[\w/.:*+-]{0,40}$/;
