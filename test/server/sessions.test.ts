@@ -277,6 +277,58 @@ describe("a call keeps to the session it queued for (review, 2026-11-24)", () =>
     await Promise.all([first, second]);
     expect(ran).toEqual(["chrome:1 a", "chrome:1 b"]);
   });
+
+  // sap_act asks for its session before it acts too (what "app" means there): the action goes to that same session.
+  for (const [name, args] of [
+    ['"app" alone', { app: "VA03" }],
+    ['"app" with "do":"open"', { do: "open", app: "VA03" }],
+    ["an open step of a batch", { actions: [{ do: "open", app: "VA03" }] }],
+    ["a session named by its surface", { app: "VA03", session: "webgui" }],
+    ["a session said as the active one", { app: "VA03", session: "active" }],
+  ] as const)
+    test(`${name}: a parallel sap_use does not move the action to the other session`, async () => {
+      const { surface, call } = await setup();
+      const ran: string[] = [];
+      const onAct = (a: Action, s: { info: { id: string } }) => void ran.push(`${s.info.id} ${String(a.id ?? a.value)}`);
+      surface.add({ id: "chrome:1", system: "ABA", transaction: "MM03" }, { actMs: 100, onAct });
+      surface.add({ id: "chrome:2", system: "PRD", transaction: "MM03" }, { onAct });
+      await call("sap_use", { session: "chrome:1" });
+      const first = call("sap_act", { do: "set", id: "a", value: "1" });
+      await new Promise((r) => setTimeout(r, 20));
+      const second = call("sap_act", args);
+      await new Promise((r) => setTimeout(r, 20));
+      await call("sap_use", { session: "chrome:2" });
+      await Promise.all([first, second]);
+      expect(ran).toEqual(["chrome:1 a", "chrome:1 /nVA03"]);
+      // The sap_use stands for the calls after it.
+      await call("sap_act", { do: "set", id: "c", value: "1" });
+      expect(ran.at(-1)).toBe("chrome:2 c");
+    });
+  test("the application opened after an okcode SAP did not know: in the session of the okcode", async () => {
+    const { surface, call } = await setup();
+    const ran: string[] = [];
+    const onAct = (a: Action, s: { info: { id: string }; view?: string }) => {
+      ran.push(`${s.info.id} ${a.do}`);
+      if (a.do === "okcode") s.view = 'TRANSACTION SESSION_MANAGER  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 100\nWINDOW wnd[0]  "SAP Easy Access"\nwnd[0]/sbar  status  E: Transaction /ZTEST/ORDER does not exist';
+    };
+    for (const id of ["chrome:1", "chrome:2"]) surface.add({ id, system: "ABA", transaction: "SESSION_MANAGER" }, { actMs: 60, onAct });
+    await call("sap_use", { session: "chrome:1" });
+    const opened = call("sap_act", { app: "/ZTEST/ORDER" });
+    await new Promise((r) => setTimeout(r, 30));
+    await call("sap_use", { session: "chrome:2" });
+    expect((await opened).text).toContain("is opened as a Web Dynpro application");
+    expect(ran).toEqual(["chrome:1 okcode", "chrome:1 open"]);
+  });
+  test("a reference that names no session, and one that fits several, are answered as before", async () => {
+    const { surface, call } = await setup();
+    surface.add({ id: "chrome:1", system: "ABA", transaction: "MM03" });
+    surface.add({ id: "chrome:2", system: "QAS", transaction: "MM03" });
+    surface.add({ id: "chrome:3", system: "QAS", transaction: "MM03" });
+    await call("sap_use", { session: "chrome:1" });
+    expect((await call("sap_act", { do: "open", app: "VA03", session: "XYZ" })).text).toContain('No open SAP session matches "XYZ"');
+    expect((await call("sap_act", { do: "open", app: "VA03", session: "QAS" })).text).toContain('"QAS" fits 2 sessions');
+    expect(surface.acts()).toEqual([]);
+  });
 });
 
 describe("a new logon in the same session id starts afresh (review, 2026-11-24)", () => {
@@ -322,6 +374,14 @@ describe("SessionState", () => {
 });
 
 describe("parallel sessions", () => {
+  test('"/oVA03" sent, and the screen after it cannot be read: it ran, a session may be open, list before another', async () => {
+    const { surface, call } = await setup();
+    let gone = false;
+    surface.add({ id: "chrome:1", system: "ABA", client: "800", transaction: "SMEN" }, { onAct: () => void (gone = true), failLook: () => (gone ? new Error("the tab closed.") : undefined) });
+    const r = await call("sap_act", { do: "okcode", value: "/oVA03" });
+    expect(r).toEqual({ error: true, text: "did okcode\nIt ran, but what it opened could not be read (the tab closed). A new session may be open: list sap_sessions before you send it again. Source: chrome:1." });
+    expect(surface.acts()).toHaveLength(1);
+  });
   test('"/oVA03" in Web GUI follows the new browser window SAP opened, as in SAP GUI', async () => {
     const { surface, call } = await setup();
     surface.add(
@@ -415,6 +475,41 @@ describe("parallel sessions", () => {
     expect(opened.text).toContain('Original session: "source". New session: "child".');
     expect((await call("sap_look", { session: "source" })).text).toContain("order A");
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nVA03" }]);
+  });
+
+  test("newSession whose new tab cannot be read after the transaction was sent: said so, and its actions do not run", async () => {
+    const { surface, call } = await setup();
+    let gone = false;
+    surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+      surface.add({ id: "child", transaction: "SMEN" }, { onAct: (_a, s) => { s.info.transaction = "MMBE"; gone = true; }, failLook: () => (gone ? new Error("the tab closed") : undefined) });
+      return { id: "child", verified: true };
+    } });
+    const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] });
+    expect(r.error).toBe(true);
+    expect(r.text).toContain("It ran, but the screen after it could not be read (the tab closed).");
+    expect(r.text).toContain("Inspect this tab with sap_sessions and sap_look before opening another.");
+    expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
+  });
+
+  test("newSession whose new tab's logon cannot be read after the transaction was sent: said so, not as another logon", async () => {
+    // Right after the act, and once the screen after it was read.
+    for (const when of ["act", "look"]) {
+      const { surface, call } = await setup();
+      let sent = false;
+      surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+        const child = surface.add({ id: "child", transaction: "SMEN" }, {
+          onAct: (_a, s) => { s.info.transaction = "MMBE"; sent = true; if (when === "act") s.broken = "the tab closed"; },
+          failLook: () => { if (sent) child.broken = "the tab closed"; return undefined; },
+        });
+        return { id: "child", verified: true };
+      } });
+      const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] });
+      expect(r.error).toBe(true);
+      expect(r.text).toContain(when === "act" ? "It ran, but the screen after it could not be read (the tab closed)." : "/nMMBE was sent, but the new tab could not be read after it, so its logon is not verified.");
+      expect(r.text).not.toContain("logon changed");
+      expect(r.text).toContain("Inspect this tab with sap_sessions and sap_look before opening another.");
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
+    }
   });
 
   test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {

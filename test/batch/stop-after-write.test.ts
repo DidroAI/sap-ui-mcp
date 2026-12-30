@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { Action, SurfaceName } from "../../src/core/types.js";
+import { timeoutText } from "../../src/sapgui/host.js";
 import { createServer } from "../../src/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
@@ -163,6 +164,92 @@ for (const format of ["sapgui", "webgui", "fiori", "webdynpro"] as const) {
     }
   });
 }
+
+describe("the screen after an action of a batch could not be read", () => {
+  const LOST = new Error("The tab closed while it was read");
+  /** FB50 whose reads fail once the action `after` ran. */
+  async function lost(after: (a: Action) => boolean, status = "", error = LOST, failEnter?: (n: number) => Error | undefined) {
+    const surface = new FakeSurface("webgui");
+    let gone = false;
+    let enters = 0;
+    surface.add(
+      { id: "webgui:1", system: "ABA", client: "800", transaction: "FB50" },
+      {
+        view: view("webgui", {}, ""),
+        assess: (a) => (isSave(a) ? { risk: "commit", reason: "Post (Ctrl+S)" } : { risk: "navigate", reason: a.do }),
+        onAct: (a, s) => {
+          if (after(a)) gone = true;
+          if (isEnter(a) && status) s.view = view("webgui", {}, status);
+          const failed = isEnter(a) ? failEnter?.(++enters) : undefined;
+          if (failed) {
+            s.view = view("webgui", {}, "S: Document 1 was posted");
+            throw failed;
+          }
+        },
+        failLook: () => (gone ? error : undefined),
+      },
+    );
+    const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "on" }), surfaces: [surface], pollMs: 5, busyWaitMs: 200, structured: true, code: false });
+    const client = new Client({ name: "test", version: "0" });
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const batch = async (actions: unknown[]) => {
+      const r = (await client.callTool({ name: "sap_act", arguments: { actions } })) as { isError?: boolean; content: { text?: string }[]; structuredContent?: { ran?: number; total?: number; stopped?: { why: string }; screen?: unknown } };
+      return { error: r.isError === true, text: r.content.map((c) => c.text ?? "").join("\n"), data: r.structuredContent };
+    };
+    return { batch, surface };
+  }
+  const AMOUNT = { do: "set", id: "txtWRBTR", value: "100" };
+  const SAVE = { do: "key", key: "Ctrl+S" };
+  const ENTER = { do: "key", key: "Enter" };
+
+  for (const [name, actions, rest] of [
+    ["with a step after it", [AMOUNT, SAVE, ENTER], " Action 3 did not run."],
+    ["as the last action", [AMOUNT, SAVE], ""],
+  ] as const)
+    test(`a write ${name}: the steps that ran, which one it was, and that it may have written`, async () => {
+      const { batch, surface } = await lost(isSave);
+      const r = await batch([...actions]);
+      expect(r.error).toBe(false);
+      expect(r.text).toBe(
+        `Ran 2 of ${actions.length} actions. Stopped: after action 2: it ran and may have written, but the screen after it could not be read (The tab closed while it was read), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice.${rest}\n1. did set\n2. did key`,
+      );
+      expect(r.data).toMatchObject({ ran: 2, total: actions.length, stopped: { why: "unread" }, screen: {} });
+      expect(surface.acts()).toHaveLength(2);
+    });
+  test("a step that is no write: it ran, and the batch ends there", async () => {
+    const { batch, surface } = await lost((a) => a.do === "set");
+    const r = await batch([AMOUNT, SAVE]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toBe("Ran 1 of 2 actions. Stopped: after action 1: it ran, but the screen after it could not be read (The tab closed while it was read). Look at the screen (sap_look) before you send anything. Action 2 did not run.");
+    expect(surface.acts().map((a) => a.do)).toEqual(["set"]);
+  });
+  test("after the Enter that accepted a warning: said with the warning, and nothing after it runs", async () => {
+    let enters = 0;
+    const { batch, surface } = await lost((a) => isEnter(a) && ++enters === 2, "W: Check the date");
+    const r = await batch([AMOUNT, ENTER, SAVE]);
+    expect(r.error).toBe(false);
+    expect(r.text.split("\n")[0]).toStartWith('Ran 2 of 3 actions. Stopped: after action 2, whose warning "W: Check the date" Enter accepted: it ran, but the screen after it could not be read');
+    expect(r.data).toMatchObject({ ran: 2, total: 3, stopped: { why: "unread" } });
+    expect(surface.acts().map((a) => a.do)).toEqual(["set", "key", "key"]);
+  });
+  test("SAP did not answer in time: the screen is read once, not twice", async () => {
+    const { batch, surface } = await lost(isSave, "", new Error(timeoutText(60, undefined)));
+    const r = await batch([AMOUNT, SAVE]);
+    expect(r.text).toContain("could not be read (SAP GUI did not answer within 60 s (a step still running, or a dialog box waiting for a person)), so whether it saved is not known");
+    expect(surface.log.slice(surface.log.findLastIndex((l) => l.op === "act")).filter((l) => l.op === "look")).toHaveLength(1);
+  });
+  test("the Enter that accepts a warning fails: it may have reached SAP, the screen from before it is not shown, nothing after it runs", async () => {
+    const { batch, surface } = await lost(() => false, "W: Check the date", LOST, (n) => (n === 2 ? new Error(timeoutText(60, undefined, true)) : undefined));
+    const r = await batch([AMOUNT, ENTER, AMOUNT]);
+    expect(r.error).toBe(true);
+    expect(r.text).toBe(
+      `Ran 2 of 3 actions. Stopped: after action 2: Enter to accept SAP's warning "W: Check the date" failed (SAP GUI did not answer within 60 s (a step still running, or a dialog box waiting for a person)); it may have reached SAP. Look at the screen (sap_look) before you send anything. Action 3 did not run.\n1. did set\n2. did key`,
+    );
+    expect(r.data).toMatchObject({ ran: 2, total: 3, stopped: { why: "failed" }, screen: {} });
+    expect(surface.acts().map((a) => a.do)).toEqual(["set", "key", "key"]);
+  });
+});
 
 describe("after a write the screen is not SAP's answer, or a popup holds it", () => {
   test("SAP still working after the write: the batch stops as busy, and does not say that nothing was saved", async () => {
