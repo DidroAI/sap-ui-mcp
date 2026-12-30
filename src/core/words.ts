@@ -1448,7 +1448,7 @@ export function listTitle(title: string | undefined): boolean {
  * A report that can update the database usually has a switch for it on its
  * selection screen: a "Test Run" box (ticked: nothing is written), or an
  * "Update Run" choice. They are known by their label, in the languages of
- * COMMIT_WORDS, and by the name of the parameter in their id (TESTRUN,
+ * COMMIT_WORDS (a negation turns them round: "No Test Run"), and by the name of the parameter in their id (TESTRUN,
  * P_TEST, X_TESTL, P_SIMU; ECHTL, P_UPDATE, P_PROD), which is the same in every
  * logon language. PROD is a whole part of the name: COOIS's SELECT_PRODORDS
  * selects production orders.
@@ -1459,11 +1459,57 @@ const UPDATE_RUN_RE =
   /(?<!\p{L})(update run|production run|productive run|live run|real run|update (the )?database|echtlauf|produktivlauf|verbuchungslauf|exécution réelle|mode réel|ejecución real|modo real|execução (real|produtiva)|esecuzione (reale|produttiva)|productierun)/iu;
 const TEST_RUN_ID_RE = /(?:^|_)X?(TEST|SIMU)/i;
 const UPDATE_RUN_ID_RE = /(?:^|_)X?(ECHT|UPDAT|PROD(?:UKTIV|UCTIVE|RUN|LAUF)?(?:$|_))/i;
+/** The rest of the test words TEST_RUN_RE finds the start of: "simul" -> "simulation run", "Test Runs". */
+const TEST_TAIL = "(?:(?:at(?:e|ion|ions|ie|ing)|ations?(?:lauf|modus)|er|ier(?:en|t)|ieren|ación|aciones|ar|ação|azione|are|eren|atielauf)(?:\\s+(?:run|mode))?|s)?";
+/** Small words beside a negation or the test words: articles, prepositions, "mode". */
+const SMALL = "(?:an?|any|the|in|as|im|den|dem|der|die|das|als|zum|de|du|des|le|la|les|une?|en|mod[eo]|el|los|las|una|uno|o|os|uma?|em|il|lo|di|per|het|een)\\s+|[dl]['’]\\s*";
+/** Running, between a negation and the test words, with the report it runs: "Do not run (the report) in test mode", "Kein Lauf im Testmodus". */
+const RUNS_IT = `(?:run|execute|execution|perform|carry\\s+out|start|launch|lauf|ausführ(?:en|ung)|durchführ(?:en|ung)|starten|exécut(?:er|ion)|lancer|effectuer|réaliser|ejecutar|ejecución|lanzar|iniciar|realizar|executar|execução|eseguire|esecuzione|avviare|uitvoeren)[\\s:-]+(?:${SMALL})*(?:(?:report|program|programme?|bericht|programm|rapport|informe|programa|it|this)\\s+(?:${SMALL})*)?`;
+/** A negation right before the test words, a run and one word of emphasis aside: "No", "Without a", "No real", "Kein echter", "Deactivate the", "Do not run in". */
+const NO_TEST = `(?:no|not|non|never|without|skip|omit|suppress|deactivate|disable|(?:switch|turn)\\s+off|don['’]?t|ohne|nicht|nie|niemals|kein(?:e|en|em|er)?|deaktivieren?|unterdrücken?|sans|pas|jamais|aucune?|désactiver|supprimer|omettre|sin|nunca|jamás|ningun[ao]?|ningún|desactivar|suprimir|omitir|sem|não|nenhuma?|desativar|senza|nessuna?|disattivare|disattiva|omettere|mai|zonder|geen|niet|nooit|deactiveren|deactiveer)[\\s:-]+(?:${SMALL})*(?:${RUNS_IT})?(?:(?:real|actual|echte[mnrs]?|vraie?|véritable|verdader[oa]|vero|vera)\\s+)?`;
+/** Words after the test words that say they are off: "off", "is disabled", "inactive", "nicht aktiv", "deaktivieren". */
+const TEST_OFF =
+  "(?:(?:is|ist|est|está|è)\\s+)?(?:off|inactive|not\\s+(?:active|run|executed|performed|carried\\s+out)|nicht\\s+(?:ausführen|durchführen|starten|ausgeführt|durchgeführt)|(?:do\\s+)?not\\s+(?:execute|perform|start)|(?:ne\\s+)?pas\\s+(?:exécuter|lancer)|no\\s+ejecutar|disabled?|deactivated?|aus|inaktiv|nicht\\s+aktiv|ausschalten|ausgeschaltet|abschalten|abgeschaltet|deaktivier(?:en|t)|unterdrücken|auslassen|weglassen|überspringen|inacti(?:f|ve)|désactivée?|désactiver|inactiv[ao]|desactivad[ao]|desactivar|inativ[ao]|desativad[ao]|desativar|inattiv[ao]|disattivat[ao]|disattivare|uit|uitgeschakeld|uitschakelen|deactiveren)";
+/** The whole label turns the test words round: "No Test Run", "Execute without test run", "Ohne Testlauf", "Do not simulate". */
+const NO_TEST_BEFORE_RE = new RegExp(`^[^\\p{L}\\p{N}]*(?:(?:do|please|bitte|ne|execute|run|ausführen|exécuter|lancer|ejecutar)\\s+)?${NO_TEST}$`, "iu");
+const TEST_END_RE = new RegExp(`^${TEST_TAIL}[\\s.:]*$`, "iu");
+/** "Test run off", "Test run: off", "Switch test run off", "Testlauf deaktivieren". */
+const TEST_START_RE = new RegExp(`^[^\\p{L}\\p{N}]*(?:(?:switch|turn)\\s+)?(?:${SMALL})*$`, "iu");
+const TEST_OFF_AFTER_RE = new RegExp(`^${TEST_TAIL}[\\s:=]+${TEST_OFF}[\\s.]*$`, "iu");
+/** A negation or an off word at the test words, in a label that says more or says it another way: "Send mail (not in test mode)", "Test run: no". */
+const NO_TEST_NEAR_RE = new RegExp(`(?<![\\p{L}\\p{N}])${NO_TEST}$`, "iu");
+/** ...and that say it is not wanted or is left out: "is not required", "umgehen". */
+const NOT_WANTED =
+  "(?:(?:is|was|ist|wird|est|está|è)\\s+)?(?:not|nicht|non|no|não|niet)\\s+(?:required|requested|needed|necessary|wanted|selected|chosen|set|ticked|possible|erforderlich|nötig|notwendig|gewünscht|gewählt|ausgewählt|markiert|möglich|requise?|nécessaire|souhaitée?|sélectionnée?|requerid[oa]|necesari[oa]|desead[oa]|seleccionad[oa])|(?:(?:is|ist)\\s+)?(?:no\\s+longer|nicht\\s+mehr)\\s+(?:active|aktiv)|umgehen|übergehen|abbrechen|beenden|verlassen";
+const TEST_OFF_NEAR_RE = new RegExp(`^${TEST_TAIL}(?:[\\s:=,(–-]+(?:${TEST_OFF}|${NOT_WANTED}|no|nein|non|não|nee)|\\s*[:=(]\\s*[n0])[\\s.)]*$`, "iu");
+/** A label that leaves the test run out or only says there was none before: "Bypass test run", "Exit test mode", "Update instead of test run", "Without prior test run". */
+const LEAVES_TEST_RE = new RegExp(
+  `^[^\\p{L}\\p{N}]*(?:please\\s+)?(?:bypass|cancel|exit|leave|end|stop|quit|avoid|ignore|prevent|deselect|quitter|annuler|ignorer|contourner|salir|cancelar|evitar|ignorar)\\s+(?:${SMALL})*$|(?<![\\p{L}\\p{N}])(?:no|not|without|ohne|nicht|kein(?:e|en|em|er)?|sans|sin)\\s+(?:${SMALL})*(?:longer|more|any\\s+more|prior|previous|preceding|mehr|länger|vorherige[nrsm]?|vorige[nrsm]?|previ[oa])\\s+(?:${SMALL})*$|(?<![\\p{L}\\p{N}])(?:instead\\s+of|rather\\s+than|(?:an)?statt|anstelle|au\\s+lieu|hors|en\\s+(?:lugar|vez)\\s+de)\\s+(?:(?:von|eines?|einer)\\s+)?(?:${SMALL})*$`,
+  "iu",
+);
+/** A run that is not to be done and up to five words more before the test words: "Do not run postings in test mode". */
+const NOT_RUN_RE =
+  /(?<![\p{L}\p{N}])(?:not|don['’]?t|never|pas|jamais|no(?!\s+(?:run|start))|nunca|não|non|niet)\s+(?:run|execute|perform|carry\s+out|start|launch|exécuter|lancer|ejecutar|lanzar|iniciar|executar|eseguire|uitvoeren)\s+(?:\p{L}+\s+){1,5}$/iu;
+const NO_TEST_ID_RE = /(?:^|_)X?(?:NO|NOT|OHNE|KEIN|SANS|SIN|WO)_?(?:TEST|SIMU)/i;
 
-/** What a checkbox or radio button of a selection screen switches: a run without writing, a run that writes, or neither. */
-export function runSwitch(name: string, label: string): "test" | "update" | undefined {
-  if (UPDATE_RUN_RE.test(label)) return "update";
-  if (TEST_RUN_RE.test(label)) return "test";
+/**
+ * What a checkbox or radio button of a selection screen switches: a run without writing, a run that writes, or neither.
+ * A negated test run is an update run only where the whole label says so. "unclear": a negation stands at the test words
+ * but the label says more ("No simulation log"), or an update run is negated ("No update run"), so neither its tick nor
+ * its absence shows a run that writes nothing.
+ */
+export function runSwitch(name: string, label: string): "test" | "update" | "unclear" | undefined {
+  const update = UPDATE_RUN_RE.exec(label);
+  if (update) return NO_TEST_NEAR_RE.test(label.slice(0, update.index)) ? "unclear" : "update";
+  const test = TEST_RUN_RE.exec(label);
+  if (test) {
+    const before = label.slice(0, test.index);
+    const after = label.slice(test.index + test[0].length);
+    if (NO_TEST_BEFORE_RE.test(before) && TEST_END_RE.test(after)) return "update";
+    if (TEST_START_RE.test(before) && TEST_OFF_AFTER_RE.test(after)) return "update";
+    return [NO_TEST_NEAR_RE, LEAVES_TEST_RE, NOT_RUN_RE].some((r) => r.test(before)) || TEST_OFF_NEAR_RE.test(after) ? "unclear" : "test";
+  }
+  if (NO_TEST_ID_RE.test(name)) return "update";
   if (TEST_RUN_ID_RE.test(name)) return "test";
   if (UPDATE_RUN_ID_RE.test(name)) return "update";
   return undefined;
@@ -1502,7 +1548,7 @@ export interface RunScreen {
  * Why Execute (F8, or Enter on a popup's selection screen) may write, or undefined when the selection screen is
  * like any list's. Execute is counted safe because reports read; a report that updates the database shows it in
  * one of two ways, and then Execute is a write:
- * - a switch on the screen (runSwitch): "Test Run" not ticked, or "Update Run" chosen;
+ * - a switch on the screen (runSwitch): "Test Run" not ticked, "Update Run" chosen, or only one that is unclear;
  * - its title names what it does ("Deletion of Jobs") and not that it lists something, read in a covered language,
  *   where the title names the report and the screen does not ask how the list is to look (listChoice).
  * A report that updates without either sign is not caught: SAP_BLOCK_TCODES is the tool for known update programs.
@@ -1516,6 +1562,8 @@ export function updateRunReason(s: RunScreen): string | undefined {
   if (update) return `${quote(update.label)} is chosen on this selection screen, so the report updates SAP when it runs`;
   const tests = switches.filter((x) => x.is === "test");
   if (tests.length && !tests.some((x) => x.on)) return `this report can update SAP and ${quote(tests[0]?.label ?? "")} is not chosen: choose it to run the report without writing`;
+  const unclear = tests.length ? undefined : switches.find((x) => x.is === "unclear");
+  if (unclear) return `this report can update SAP, and ${quote(unclear.label)} does not say clearly which choice runs it without writing`;
   if (tests.some((x) => x.on) || !s.titleNamesReport) return undefined;
   if (s.inputs.some((x) => listChoice(x.name, x.label))) return undefined;
   if (languageCovered(s.language) && !listTitle(s.title)) {

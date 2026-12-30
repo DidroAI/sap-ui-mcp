@@ -171,6 +171,9 @@ const TABLE: [string, ControlFacts, "read" | "navigate" | "commit", string][] = 
   ["Refresh and Settle", button("Refresh and Settle"), "commit", "button that is not known to be safe"],
   ["Refresh/Settle", button("Refresh/Settle"), "commit", "button that is not known to be safe"],
   ["Display and Settle", button("Display and Settle"), "commit", "button that is not known to be safe"],
+  ["Reset Status", button("Reset Status"), "commit", "button that is not known to be safe"],
+  ["Purge History", button("Purge History"), "commit", "button that is not known to be safe"],
+  ["Reset Filter", button("Reset Filter"), "navigate", "text says it does not write"],
   ["Refresh with Posting", button("Refresh with Posting"), "commit", "text says it writes"],
   ["Other G/L Account", button("Other G/L Account"), "navigate", "text says it does not write"],
   // review round 2, F4: a question in a popover or an action sheet; a question that also says input will be lost
@@ -275,6 +278,54 @@ describe("fiori risk table", () => {
     expect(assessControl(button("Zurück"), { language: "de-DE" }).risk).toBe("navigate");
     expect(assessControl(button("Actualiser"), { language: "fr" }).risk).toBe("navigate");
     expect(assessControl(button("Buscar"), { language: "es-ES" }).risk).toBe("navigate");
+  });
+
+  test("an id that an app may give its own control decides only where its text and its handlers do not write or act", () => {
+    const at = (id: string, text: string, more: Partial<ControlFacts> = {}, language = "en-US") => assessControl(button(text, { id, ...more }), { language }).risk;
+    for (const [id, text] of [
+      ["app--share", "Release"],
+      ["app--close", "Post Document"],
+      ["app--close", "Print"],
+      ["app--cancel", "Cancel Order"],
+      ["app--back", "Freigeben"],
+      ["app--bar-btnClear", "Release Items"],
+      ["app--bar-btnClear", "Löschen"],
+      ["app--bar-btnGo", "Post"],
+      ["app--btnGo", "Execute"],
+      ["app--btnGo", "Start"],
+      ["app--items-btnSearch", "Run"],
+      ["app--close", "Settle"],
+      ["app--cancel", "Purge"],
+      ["app--share", "Reset Status"],
+      ["app--cancel", "Rejeter"],
+      ["app--supplier-valueHelp", "Create"],
+      ["app--supplier-valueHelp-settle", "Settle"],
+      ["app--items-searchField-settle", "Settle"],
+    ] as const)
+      expect([id, text, at(id, text)]).toEqual([id, text, "commit"]);
+    for (const h of ["onApprove", "onPostInvoice", "onExecutePayment", "onSettle", "onPay"]) expect([h, at("app--close", "締め", { handlers: [h] }, "ja")]).toEqual([h, "commit"]);
+    // The plain texts, a language the lists do not cover, and handlers that only close or answer the event.
+    for (const [id, text] of [["app--cancel", "Cancel"], ["app--close", "Close"], ["app--bar-btnClear", "Clear"], ["app--share", "Share"], ["app--supplier-valueHelp", ""], ["app--items-searchField", ""]] as const)
+      expect([id, text, at(id, text)]).not.toEqual([id, text, "commit"]);
+    for (const h of ["onCancelPress", "onCancelEdit", "onCloseCreateDialog", "onCreateDialogCancel", "(anonymous)", "e"]) expect([h, at("app--cancel", "キャンセル", { handlers: [h] }, "ja")]).toEqual([h, "navigate"]);
+    expect(at("app--release-vhi", "", { type: "sap.ui.core.Icon", icon: "value-help", handlers: ["onValueHelpReleaseCode"] })).toBe("read");
+    // What SAP calls a filter bar's Go and Clear, and Discard Draft, where the word acts or deletes elsewhere.
+    for (const [text, language] of [["Start", "de-DE"], ["Lancer", "fr-FR"], ["Ejecutar", "es-ES"]] as const) expect([text, at("app--bar-btnGo", text, { inFilterBar: true }, language)]).toEqual([text, "read"]);
+    for (const text of ["Löschen", "Borrar", "Limpiar"]) expect([text, at("app--bar-btnClear", text, { inFilterBar: true })]).toEqual([text, "read"]);
+    expect(at(`${V2}discard`, "Rejeter", {}, "fr-FR")).toBe("navigate");
+    for (const id of ["cancel", "discard"]) expect([id, at(`${V2}${id}`, "Annuler les modifications", {}, "fr-FR")]).toEqual([id, "navigate"]);
+    // A plain Cancel whose handler says what it leaves; one that names more is judged by it.
+    for (const h of ["onCancelCreate", "onCreateCancel", "onCancelSaveVariant", "onCancelDelete"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "navigate"]);
+    for (const h of ["onCancelAndDelete", "onCancelPost"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "commit"]);
+    for (const text of ["Cancel Editing", "Cancel Edit", "Cancel Changes"]) expect([text, at(`${V2}cancel`, text)]).toEqual([text, "navigate"]);
+    for (const [text, language] of [["Elimina bozza", "it-IT"], ["Concept verwijderen", "nl-NL"]] as const) expect([text, at(`${V2}discard`, text, {}, language)]).toEqual([text, "navigate"]);
+    // "Close" with an object ends the object; with a part of the screen, or alone, it leaves the screen.
+    for (const id of ["app--close", "app--cancel", "app--back"]) {
+      for (const text of ["Close Order", "Close Order and Show Next", "Finish Task", "Auftrag schließen", "Vorgang beenden", "Fermer la commande", "Terminer la commande", "Cerrar pedido", "Finalizar pedido"]) expect([id, text, at(id, text)]).toEqual([id, text, "commit"]);
+      for (const text of ["Close", "Close Dialog", "Close Overview", "Close (Esc)", "Exit without saving", "Back", "Fenster schließen", "Ohne Speichern beenden", "Fermer l'aperçu", "Terminer", "Cerrar ventana", "閉じる"]) expect([id, text, at(id, text)]).toEqual([id, text, "navigate"]);
+    }
+    // SAP's own standard actions decide whatever their text says.
+    expect(at(`${V4}FooterBar::StandardAction::Cancel`, "Annuler les modifications", {}, "fr-FR")).toBe("navigate");
   });
 
   test("review round 2, F6: in German, French and Spanish, Close with an object acts on it, and Terminer, Finalizar finish", () => {

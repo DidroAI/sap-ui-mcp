@@ -265,20 +265,27 @@ is a commit unless it is known to be safe:
   toolbar count as safe by their key;
 - by its function code, such as the standard functions of ALV grids (sort,
   filter, find, details) and choosing or changing a classic list's layout
-  (saving or deleting a layout stays a commit);
+  (saving or deleting a layout stays a commit). On a grid's or a tree's
+  toolbar (SAP GUI scripting and Web GUI), a text that writes or acts
+  decides before the code, and a code an application may reuse (`PICK`,
+  `ENTR`, `BACK`) counts only where the text cannot be read; the same holds
+  for a push button on DIAG;
 - by its menu: entries under a list's Settings > Layout (SAP GUI
   scripting and Web GUI), and on Web GUI further selection criteria or
   dynamic selections;
 - by its text, when the logon language is one the word lists cover;
 - by its place: a screen that only displays (SAP GUI scripting, Web GUI
   and DIAG; below), and on Web GUI the Goto menu, value help, a message
-  popup, a report's selection screen.
+  popup, a report's selection screen (its own buttons, but not one named for
+  a function that acts or changes something).
 
 A text that holds a commit word is a commit even when the rest of it is
 safe ("Save and back"). On every surface, a word for a function that acts
 beyond the screen (print, issue output, execute, start, assign,
 distribute) outweighs a safe word too ("Print Overview", "Show and
-Assign"); a preview excuses only its own print or output words ("Print
+Assign"), and so does a verb that changes what the safe word names ("Purge
+History", "Reset Status"; "Reset Filter" changes only the view); a preview
+excuses only its own print or output words ("Print
 preview" is safe, "Preview and Print" and "Email Preview" are not); every
 part joined to a safe word must be safe itself on SAP GUI and DIAG
 ("Refresh and Settle" is a commit there); and "Close" with another word is
@@ -363,7 +370,8 @@ words are Choose, Select, Details and what they name; other words decide
 Execute on a selection screen is a commit when the screen shows that the
 report updates: a "Test Run" box that is not
 ticked (tick it, and the report runs without writing), an "Update Run"
-choice that is selected, or a title that names what the report does and not
+or "No Test Run" choice that is selected, a switch that names a test run but
+not clearly which way ("No simulation log") with no test run ticked beside it, or a title that names what the report does and not
 a list ("Deletion of Jobs", "Batch Input: Process All Sessions"). A report
 that updates without any of these signs still runs: put known update
 programs in `SAP_BLOCK_TCODES`.

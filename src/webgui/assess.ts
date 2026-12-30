@@ -29,7 +29,7 @@
 import { buttonText, normalizeKey } from "../core/action.js";
 import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
-import { actsIn, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
+import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -584,6 +584,13 @@ function safeText(language: string | undefined, named: string): true | string | 
   return core === true ? true : (core ?? undefined);
 }
 
+/** A button's label and its tooltip, each without its shortcut: "Details  (Show details (Ctrl+F3))" -> "Details", "Show details". */
+function labelAndTip(named: string): string[] {
+  const text = withoutShortcuts(named);
+  const tipped = /^(.+?) {2}\((.+)\)\s*$/.exec(text);
+  return tipped ? [tipped[1]!, tipped[2]!] : [text];
+}
+
 /** What one action is judged on: the windows of the full view, the screen's header, the menu entries. */
 interface Scene {
   windows: ViewWindow[];
@@ -737,12 +744,14 @@ function discardQuestion(windows: ViewWindow[], language?: string): string | und
 
 /**
  * The question of the popup in front when it asks whether to log off, under any title ("Log Off", "Confirmer" /
- * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface.
+ * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface. The text of an HTML viewer
+ * asks too where the popup has answers in its body, as in commitQuestion: help shown in a popup without them asks nothing.
  */
 function logoffAsked(windows: ViewWindow[]): string | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
   const lines = [top.title, ...top.controls.filter((c) => c.kind === "label" || c.kind === "field").map((c) => c.text.split(' = "')[0] ?? "")];
+  if (top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) lines.push(...viewerText(top));
   const whole = lines.join(" ").replace(/\s+/g, " ").trim();
   return asksLogoff(...lines, whole) ? whole : undefined;
 }
@@ -1101,11 +1110,15 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   }
   // Ending the logon, before Save keys and function codes: a button that both saves and logs off ("Save and Log Off",
   // or btn[11] / Ctrl+S labelled Log Off) is refused under both SAP_WRITE=off and SAP_ALLOW_LOGOFF=off (ending).
-  if (endsLogon(text)) return ending(named, besidesLogoff(false, text) ?? (saveKey ? "save" : undefined) ?? (code && commitCode(code) ? code : undefined));
+  if (endsLogon(text)) {
+    const own = control && code && !safeCode(code) ? [code, buttonName(control.id)].find((c) => commitCode(c)) : undefined;
+    return ending(named, besidesLogoff(false, text) ?? (saveKey ? "save" : undefined) ?? (own ? `write (function code ${own})` : undefined));
+  }
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);
   if (sc && SAVE_KEYS.has(sc)) return commit(named);
-  if (code && safeCode(code)) return NAVIGATE;
+  // A grid's or a tree's toolbar button by its code, unless its words write or act (core/safe-text.ts codeDecides).
+  if (code && codeDecides(ctx.language, code, ...labelAndTip(text))) return NAVIGATE;
   if (code && commitCode(code)) return commit(`${named} {${code}}`);
   const win = control ? windowOf(scene, control) : undefined;
   // The Enter button of a message popup acknowledges the message (isMessagePopup), also when it says "Confirm".
@@ -1207,7 +1220,17 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // field test 2026-12-16 CR03): it opens that search help's criteria, as SAP GUI's rule (sapgui/assess.ts).
   if (control && control.kind === "button" && control.window > 0 && control.window === topOf(scene.windows)?.number && sapName(control.id) === "G_SELONE_STATE-BUTTON_TEXT" && !webActsIn(text))
     return navigate(`${named} chooses the value help's search help`);
-  if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) return navigate(`${named} of a selection screen`);
+  // A selection screen's own pushbutton. One that executes is judged as F8 is there (updateRun). Held back: a function named
+  // as one that acts or changes something, "Close" with an object, and a verb that changes what the safe word names. A word
+  // that is only unknown runs here, alone or joined to a safe one ("Date and Period").
+  if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) {
+    const executes = control.kind === "button" && runsReport(...labelAndTip(text));
+    const writes = executes ? updateRun(scene, ctx) : undefined;
+    if (writes) return commit(`${named}: ${writes}`);
+    const words = withoutShortcuts(text);
+    const held = maintainsSelection(words) || labelAndTip(text).every(namesSetting) ? undefined : webActsIn(text) ?? changeVerb(words) ?? (safe ? (exitWord(words) ?? changesWhatItNames(words)) : undefined);
+    if (executes || !held) return navigate(`${named} of a selection screen`);
+  }
   // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.
   if (control && !safe && !webActsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
   // A button of the transaction on a screen that only displays (isDisplayScreen): its own toolbar or the
@@ -1720,12 +1743,13 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       // The code of the button pressed decides (POST names an application's btnPOST: a commit, whatever its text);
       // DELETE_FILTER names btn&DELETE_FILTER, whose code is a safe one, not a delete. A write is handed over as the
       // button the user presses: its text and its own id, not the toolbar's (SM59's Delete, PR #353 review).
+      // A button that ends the logon is judged as one first, whatever its code (assessFunction).
       const named = buttonName(control.id);
       const text = control.text.split("  ")[0]?.trim();
       const judged =
-        (commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))
+        !endsLogon(control.text) && (commitCode(code) || commitCode(named)) && !safeCode(toolbarCode(control.id))
           ? commit(`toolbar button ${text && text !== named ? `"${text}" {${named}}` : named}`)
-          : safeCode(code) && safeCode(named)
+          : !endsLogon(control.text) && codeDecides(ctx.language, code, ...labelAndTip(control.text)) && safeCode(named)
             ? NAVIGATE
             : assessFunction("toolbar button", control.text, control, scene, ctx);
       return judged.risk === "commit" ? { ...judged, userPresses: control.id } : judged;
