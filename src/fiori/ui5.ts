@@ -17,8 +17,10 @@
  * - `ui5Idle(options)`: resolves when UI5 is idle.
  * - `ui5Info()`: what the page knows about itself (user, system, client, app).
  *
- * Each function must stay self-contained: no imports, no outer variables.
+ * Each function must stay self-contained: no imports, no outer variables. ui5Control takes the matcher of
+ * core/match.ts as its second argument, which its source text brings along (carriesMatcher).
  */
+import { carriesMatcher, matchNamed } from "../core/match.js";
 
 // In-page UI5 globals and controls are untyped.
 // biome-ignore lint/suspicious/noExplicitAny: UI5 controls
@@ -2118,7 +2120,7 @@ export interface ControlResult {
   columns?: ColumnSettings;
 }
 
-export function ui5Control(a: ControlRequest): ControlResult {
+export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult {
   const sap = (window as C).sap;
   if (!sap?.ui?.getCore) return { status: "NOUI5", note: "no UI5 in this frame" };
   /** An action done through a control's API (no mouse, no key): the wait after it holds as after a press (ui5Idle). */
@@ -3593,29 +3595,23 @@ export function ui5Control(a: ControlRequest): ControlResult {
   // A field's wrapper that draws no field for input: shown for display (or kept read-only by the app).
   const wrapperReadOnly = isWrapper(c) && (prop(c, "editable") === false || prop(c, "contextEditable") === false || /^(Display|ReadOnly|Disabled)$/.test(String(prop(c, "editMode") ?? "")));
   if (wrapperReadOnly && (a.op === "fill" || a.op === "combo" || a.op === "check" || a.op === "f4" || (a.op === "select" && pick))) return { status: "DISABLED", note: `${what} is read-only${displayHint()}` };
-  /**
-   * A dropdown's entry by key or text, then by the start of its text, then by a part of it. `only`: a start or a part
-   * must name one entry ("Standard PO" is not "Standard PO DFPS" when both are there).
-   */
-  const entryOf = (items: C[], want: string, only = false): C => {
-    // A key first, then a text one entry has alone: entries may share a text (G2 and JGL, both "Credit Memo").
-    const byKey = items.find((x: C) => norm(x.getKey?.()) === norm(want));
-    if (byKey || !want) return byKey;
-    const same = items.filter((x: C) => norm(x.getText?.()) === norm(want));
-    if (same.length) return same.length === 1 ? same[0] : undefined;
-    for (const fits of [(t: string) => t.startsWith(norm(want)), (t: string) => t.includes(norm(want))]) {
-      const hits = items.filter((x: C) => fits(norm(x.getText?.())));
-      if (hits.length) return only && hits.length > 1 ? undefined : hits[0];
-    }
-    return undefined;
+  /** The entries of a dropdown `want` names, by key or text (core/match.ts); a key "" is the entry whose key is empty. */
+  const entriesFor = (items: C[], want: string): C[] =>
+    norm(want) ? match(items.map((x: C) => ({ key: text(x.getKey?.()), texts: [text(x.getText?.())] })), want).hits.map((i) => items[i]) : items.filter((x: C) => !norm(x.getKey?.())).slice(0, 1);
+  /** The one entry `want` names; undefined when none or several fit (noEntry says which). */
+  const entryOf = (items: C[], want: string): C => {
+    const hits = entriesFor(items, want);
+    return hits.length === 1 ? hits[0] : undefined;
   };
   const noEntry = (items: C[], want: string): ControlResult => {
-    const list = items
+    const fit = entriesFor(items, want);
+    const several = fit.length > 1;
+    const from = several ? fit : items;
+    const list = from
       .slice(0, 40)
       .map((x: C) => `${x.getKey?.() ?? ""}:${text(x.getText?.())}`)
       .join(", ");
-    const several = want && items.filter((x: C) => norm(x.getText?.()).includes(norm(want))).length > 1;
-    return { status: "NOITEM", note: `${several ? `"${want}" is in more than one entry of ${what}: send its key` : `no entry "${want}" in ${what}`}. Entries (key:text): ${list}${items.length > 40 ? `, ... (${items.length} in all)` : ""}` };
+    return { status: "NOITEM", note: `${several ? `"${want}" is in more than one entry of ${what}: send its key` : `no entry "${want}" in ${what}`}. ${several ? "Those that fit" : "Entries"} (key:text): ${list}${from.length > 40 ? `, ... (${from.length} in all)` : ""}` };
   };
   const listLike = isA(c, "sap.m.Select") || isA(c, "sap.m.ComboBox") || isA(c, "sap.m.MultiComboBox");
   if (a.op === "combo" || (a.op === "select" && listLike && pick)) {
@@ -3708,11 +3704,11 @@ export function ui5Control(a: ControlRequest): ControlResult {
         c.fireSelectionFinish?.({ selectedItems: [] });
         return acted({ status: "DONE", note: `${what}: cleared ${had.map((x) => `"${text(x.getText?.())}"`).join(", ")}` });
       }
-      const whole = entryOf(items, pick, true);
+      const whole = entryOf(items, pick);
       const parts = whole ? [pick] : pick.split(/\s*[,;]\s*/).filter(Boolean);
       const chosen: C[] = [];
       for (const want of parts) {
-        const x = whole ?? entryOf(items, want, true);
+        const x = whole ?? entryOf(items, want);
         if (!x) return noEntry(items, want);
         chosen.push(x);
       }
@@ -3899,6 +3895,7 @@ export function ui5Control(a: ControlRequest): ControlResult {
   if (r.status === "TARGET" && a.op === "click" && isA(c, "sap.m.Button") && /::StandardAction::Edit$|(?:--|::)edit$/i.test(String(c.getId()))) r.edit = true;
   return r;
 }
+carriesMatcher(ui5Control);
 
 /** A field's binding context that is a draft (ui5Draft, SAP-189): its path, the draft ids it names, and whether the session owns it. */
 export interface BoundDraft {

@@ -278,6 +278,30 @@ describe("FIORI-08, FIORI-09, FIORI-10", () => {
     expect(ui5Control({ handle: "BillingType", op: "combo", value: "Invoice" }).status).toBe("DONE");
     expect(chosen).toBe("F2");
   });
+  test("combo: a part several entries have chooses none and names those; a part one entry has chooses it; a key is never matched in part", () => {
+    const items = [item("OLD1", "Standard Order (old)"), item("OR", "Standard Order"), item("RE", "Returns")];
+    let chosen = "";
+    const select = new FakeControl({ type: "sap.m.ComboBox", id: "app::Obj--OrderType", isA: ["sap.m.ComboBox"], props: { enabled: true, editable: true }, methods: { getItems: () => items, setSelectedItem: ((x: (typeof items)[0]) => (chosen = x.getKey())) as never } });
+    installPage([select]);
+    const combo = (value: string) => ui5Control({ handle: "OrderType", op: "combo", value });
+    const r = combo("Standard");
+    expect(r.status).toBe("NOITEM");
+    expect(r.note).toContain('"Standard" is in more than one entry of');
+    expect(r.note).toEndWith("(key:text): OLD1:Standard Order (old), OR:Standard Order");
+    expect(combo("OL")).toMatchObject({ status: "DONE", note: expect.stringContaining("Standard Order (old)") });
+    expect(combo("LD1").status).toBe("NOITEM");
+    chosen = "";
+    expect(combo("standard order").status).toBe("DONE");
+    expect(chosen).toBe("OR");
+    expect(combo("Ret").status).toBe("DONE");
+    expect(chosen).toBe("RE");
+  });
+  test("ui5Control's source text, as it is sent to the page, holds all it uses", () => {
+    const items = [item("A", "Alpha")];
+    installPage([new FakeControl({ type: "sap.m.Select", id: "app::Obj--Kind", isA: ["sap.m.Select"], props: { enabled: true, editable: true }, methods: { getItems: () => items, setSelectedItem: (() => {}) as never } })]);
+    const sent = new Function(`return (${ui5Control})({ handle: "Kind", op: "combo", value: "alp" })`) as () => unknown;
+    expect(sent()).toMatchObject({ status: "DONE", note: expect.stringContaining('chose "Alpha"') });
+  });
   test("look with an id reads that control and what is inside it", () => {
     const form = new FakeControl({ type: "sap.m.Panel", id: "app::Obj--form", props: { headerText: "x" } });
     const inside = new FakeControl({ type: "sap.m.Title", id: "app::Obj--inside", props: { text: "Inside" }, parent: form });
