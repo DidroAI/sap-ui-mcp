@@ -29,7 +29,7 @@
 import { buttonText, normalizeKey } from "../core/action.js";
 import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
-import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
+import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -1228,7 +1228,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
     const writes = executes ? updateRun(scene, ctx) : undefined;
     if (writes) return commit(`${named}: ${writes}`);
     const words = withoutShortcuts(text);
-    const held = maintainsSelection(words) ? undefined : webActsIn(text) ?? changeVerb(words) ?? (safe ? (exitWord(words) ?? changesWhatItNames(words)) : undefined);
+    const held = maintainsSelection(words) || labelAndTip(text).every(namesSetting) ? undefined : webActsIn(text) ?? changeVerb(words) ?? (safe ? (exitWord(words) ?? changesWhatItNames(words)) : undefined);
     if (executes || !held) return navigate(`${named} of a selection screen`);
   }
   // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.

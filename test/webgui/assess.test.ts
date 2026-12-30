@@ -1132,10 +1132,10 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
   test("a test run that is negated is an update run: chosen, Execute is a commit; not chosen, the report only tests", () => {
     const box = (label: string, on: boolean, name = "P_FLAG") => selection("Synthetic Clearing", `wnd[0]/usr/chk${name}  checkbox  [${on ? "x" : " "}] ${label}`);
     const labels: [string, string[]][] = [
-      ["EN", ["No Test Run", "Without test run", "Deactivate Test Run", "Not in test mode", "Do not simulate", "Test run off", "Test run: off", "No real test run", "Test run inactive", "Test run not active", "Omit test run", "Execute without test run"]],
-      ["DE", ["Ohne Testlauf", "Kein Testlauf", "Keine Simulation", "Nicht im Testmodus", "Testlauf deaktivieren", "Kein echter Testlauf", "Testlauf abgeschaltet"]],
-      ["FR", ["Sans exécution de test", "Pas de simulation", "Désactiver le mode test"]],
-      ["ES", ["Sin ejecución de test", "No simular", "Desactivar modo de prueba"]],
+      ["EN", ["No Test Run", "Without test run", "Deactivate Test Run", "Not in test mode", "Do not simulate", "Test run off", "Test run: off", "No real test run", "Test run inactive", "Test run not active", "Omit test run", "Execute without test run", "Do not run in test mode", "Don't execute in test mode", "Do not run as simulation", "Do not perform test run", "Do not run the report in test mode", "Never simulate", "Test run = off", "Test run not performed"]],
+      ["DE", ["Ohne Testlauf", "Kein Testlauf", "Keine Simulation", "Nicht im Testmodus", "Testlauf deaktivieren", "Kein echter Testlauf", "Testlauf abgeschaltet", "Testlauf nicht durchführen", "Testlauf nicht ausführen", "Kein Lauf im Testmodus", "Nie simulieren"]],
+      ["FR", ["Sans exécution de test", "Pas de simulation", "Désactiver le mode test", "Ne pas exécuter en mode test", "Ne jamais simuler"]],
+      ["ES", ["Sin ejecución de test", "No simular", "Desactivar modo de prueba", "No ejecutar en modo de prueba", "No ejecutar simulación"]],
       ["PT", ["Sem execução de teste"]],
       ["IT", ["Senza esecuzione di test"]],
       ["NL", ["Geen proefrun"]],
@@ -1150,7 +1150,7 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
     // The parameter's name does not outweigh its label.
     expect(all(box("No Test Run", true, "P_TEST"))[0]).toBe("commit");
     // A negation of something else leaves the test run one.
-    for (const label of ["Test run without posting", "No update, test run only", "Test run (no posting)", "Test run (log off)", "Test run - messages off", "Test run with log off", "Testlauf, Protokoll aus", "Simulation, messages disabled"]) {
+    for (const label of ["Test run without posting", "No update, test run only", "Test run (no posting)", "Test run (log off)", "Test run - messages off", "Test run with log off", "Testlauf, Protokoll aus", "Simulation, messages disabled", "No log in test run", "No run log in test mode", "Do not save in test mode", "Execute in test mode", "Testlauf ausführen", "Test run (Y/N)", "Simulation, not posted"]) {
       expect([label, all(box(label, true))[0]]).toEqual([label, "navigate"]);
       expect([label, all(box(label, false))[0]]).toEqual([label, "commit"]);
     }
@@ -1159,7 +1159,7 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
   test("a label that holds a negated test run and says more shows no run without writing, ticked or not", () => {
     const log = (on: boolean, label: string) => `wnd[0]/usr/chkP_FLAG  checkbox  [${on ? "x" : " "}] ${label}`;
     const test = (on: boolean) => `wnd[0]/usr/chkP_RUN  checkbox  [${on ? "x" : " "}] Test Run`;
-    for (const label of ["Send mail (not in test mode)", "No simulation log", "Do not skip simulation", "Messages in test run off", "Test run: no", "No update run"]) {
+    for (const label of ["Send mail (not in test mode)", "No simulation log", "Do not skip simulation", "Messages in test run off", "Test run: no", "No update run", "Test run: N", "Test run not required", "Test run is not selected", "No longer in test mode", "Without prior test run", "Ohne vorherigen Testlauf", "Bypass test run", "Cancel test run", "Exit test mode", "Do not run postings in test mode"]) {
       for (const on of [true, false]) {
         expect([label, on, all(selection("Synthetic Clearing", log(on, label)))]).toEqual([label, on, ["commit", "commit", "commit", "commit"]]);
         // A test run beside it decides.
@@ -1216,10 +1216,10 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
 
   test("a pushbutton of the selection screen runs, unless its words act, or it executes a report that updates", () => {
     const press = (text: string, ...more: string[]) => assessAction({ do: "press", id: "wnd[0]/usr/btnZPUSH" }, selection("Synthetic Document List", `wnd[0]/usr/btnZPUSH  button  ${text}`, ...more), [], EN);
-    for (const text of ["Settings", "Technical name", "Date and Period", "Date and Preview Period", "Reset", "Multiple selection", "Maintain Selections", "Execute", "Run", "Start", "Online", "Execute  (Run the report)"]) expect([text, press(text).risk]).toEqual([text, "navigate"]);
-    for (const text of ["Settle", "Print List", "Assign Items", "Start Payment Run", "Execute  (Post the items)", "Run in Background", "Purge Data", "Close Period", "Reset Status", "Details and Assign"]) expect([text, press(text).risk]).toEqual([text, "commit"]);
+    for (const text of ["Settings", "Technical name", "Date and Period", "Date and Preview Period", "Reset", "Multiple selection", "Maintain Selections", "Execute", "Run", "Start", "Online", "Execute  (Run the report)", "Output Format", "Print Parameters", "Printer", "Start Date", "Ausgabeformat", "Paramètres d'impression", "Execute Search", "Suche starten", "Lancer la recherche", "Run Simulation", "Maintain Selection Criteria", "Selektionskriterien pflegen"]) expect([text, press(text).risk]).toEqual([text, "navigate"]);
+    for (const text of ["Settle", "Print List", "Assign Items", "Start Payment Run", "Execute  (Post the items)", "Run in Background", "Purge Data", "Close Period", "Reset Status", "Details and Assign", "Wipe History", "Print", "Output Format and Print", "Start Search and Settle", "Maintain Selection Criteria and Status"]) expect([text, press(text).risk]).toEqual([text, "commit"]);
     const unticked = "wnd[0]/usr/chkX_TESTL  checkbox  [ ] Test Run";
-    for (const text of ["Execute", "Run", "Online", "Execute  (Run the report)"]) expect([text, press(text, unticked)]).toEqual([text, expect.objectContaining({ risk: "commit", reason: expect.stringContaining('"Test Run" is not chosen') })]);
+    for (const text of ["Execute", "Run", "Online", "Execute  (Run the report)", "Run Simulation", "Start Search"]) expect([text, press(text, unticked)]).toEqual([text, expect.objectContaining({ risk: "commit", reason: expect.stringContaining('"Test Run" is not chosen') })]);
     expect(press("Execute", unticked.replace("[ ]", "[x]")).risk).toBe("navigate");
     expect(press("Settings", unticked).risk).toBe("navigate");
   });

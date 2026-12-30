@@ -199,7 +199,9 @@ export const switchesMode = (...texts: (string | undefined)[]): boolean => {
 
 /** What a selection screen's own button that runs the report may be named, besides the report: "Execute", "Run", "Start", "Online". */
 const RUNS = new Set("execute|run|start|online|ausführen|starten|exécuter|lancer|démarrer|ejecutar|iniciar".split("|"));
-const RUN_FILLERS = new Set(["the", "test", "den", "das", "le", "la", "el"]);
+const RUN_FILLERS = new Set(["the", "test", "den", "das", "die", "le", "la", "el"]);
+/** What running a selection screen's report may also be called: its search, selection, query or simulation. */
+const RUN_NAMES = new Set("search|selection|query|simulation|suche|selektion|abfrage|recherche|sélection|requête|búsqueda|selección|consulta|simulación".split("|"));
 /** Every text given (a label, its tooltip) is empty or names running the report and nothing else: "Execute", "Run the report". */
 export const runsReport = (...texts: (string | undefined)[]): boolean => {
   const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
@@ -207,7 +209,7 @@ export const runsReport = (...texts: (string | undefined)[]): boolean => {
     words.length > 0 &&
     words.every((t) => {
       const w = t.split(/[\s/]+/).filter(Boolean);
-      return w.some((x) => RUNS.has(x)) && w.every((x) => RUNS.has(x) || PROGRAM_WORDS.has(x) || RUN_FILLERS.has(x));
+      return w.some((x) => RUNS.has(x)) && w.every((x) => RUNS.has(x) || PROGRAM_WORDS.has(x) || RUN_FILLERS.has(x) || RUN_NAMES.has(x));
     })
   );
 };
@@ -325,15 +327,19 @@ const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?
 /**
  * Verbs that change what they name, no commit words themselves: beside a safe word they decide ("Purge History",
  * "Maintain Status"). Maintaining a list's layouts or variants opens their dialog, where each step is judged. "Pay" before
- * a noun of payroll is no verb ("Pay Scale Details").
+ * or after a noun of payroll is no verb ("Pay Scale Details", "Base Pay Overview").
  */
 const CHANGES_RE = oneOf(
-  "purge|overwrite|maintain(?!\\s+(?:the\\s+)?(?:(?:display|selection|list)\\s+)?(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
+  "purge|overwrite|maintain(?!\\s+(?:the\\s+)?(?:(?:display|selection|list)\\s+)?(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|(?<!(?:sick|base|basic|total|gross|net|overtime|holiday|vacation|severance)\\s)pay(?!\\s+(?:component|element|rate|scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
     "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:(?:les?|la)\\s+)?(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobrescribir|mantener(?!\\s+(?:(?:el|las?|los)\\s+)?(?:layouts?|variantes?|disposición|disposiciones)(?![\\p{L}\\p{N}]))|pagar|liquidar|revocar",
 );
-/** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. */
+/** "Selektion zahlen": the verb is the last word in small letters; "Zahlen" names figures. */
+const PAYS_LAST_RE = /(?<=\s)zahlen$/u;
+/** Maintaining a layout or a variant and nothing of the record joined to it ("Maintain Layout and Status"). */
+const MAINTAINS_RE = oneOf("maintain|pflegen|gérer|mantener");
+/** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. "Empty" also names what is empty ("Hide Empty Columns"). */
 const TAKES_BACK_RE = oneOf(
-  "reset|undo|clear|zurücksetzen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+à\\s+zéro|défaire|vider|restablecer|reinicializar|deshacer|vaciar",
+  "reset|undo|clear|wipe|erase|(?<!(?:show|hide|display)\\s)empty(?!\\s+(?:columns?|rows?|lines?|fields?|cells?|values?)(?![\\p{L}\\p{N}]))|restore|revert|roll\\s*back|reopen|recall|zurücksetzen|rücksetzen|wiederherstellen|wiedereröffnen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+à\\s+zéro|défaire|vider|rétablir|restaurer|rouvrir|restablecer|restaurar|reabrir|reinicializar|deshacer|vaciar",
 );
 /** Safe words that name the view: "Reset Filter", "Undo Sorting of Selection Fields", "Clear Selection". */
 const VIEW_ROWS = ["filter", "sort", "list layout", "selection criteria and variants", "choose or select", "find", "totals", "list columns", "expand or collapse"];
@@ -352,7 +358,7 @@ const RECORD_OF_VIEW_RE = oneOf(`(?:${RECORD_NOUN}[\\s-]+)+(?:sorting|sortierung
 /** A label that leads with a display verb (in German: ends with one) and joins nothing to it. */
 const onlyShows = (t: string) => (SHOW_FIRST_RE.test(t) || SHOW_LAST_RE.test(t)) && !JOINED_RE.test(t);
 /** The verb of a label that changes something in SAP whatever stands beside it (CHANGES_RE): "Settle", "Purge Data". */
-export const changeVerb = (t: string): string | undefined => (onlyShows(t) ? undefined : CHANGES_RE.exec(t)?.[0]);
+export const changeVerb = (t: string): string | undefined => (onlyShows(t) ? undefined : (CHANGES_RE.exec(t)?.[0] ?? PAYS_LAST_RE.exec(t)?.[0] ?? (JOINED_RE.test(t) && RECORD_NOUN_RE.test(t) ? MAINTAINS_RE.exec(t)?.[0] : undefined)));
 /**
  * The verb of a label that changes what its safe word names, or undefined. Not in a label that shows ("Display Reset
  * History"): there it names what is shown, unless something is joined to it ("Display/Maintain Status").
@@ -366,8 +372,14 @@ export function changesWhatItNames(t: string): string | undefined {
 }
 /** changesWhatItNames where the text need hold no safe word, beside an id or a function code: "Clear" alone changes nothing in SAP. */
 export const changesRecord = (t: string): string | undefined => changeVerb(t) ?? (RECORD_NOUN_RE.test(t) ? changesWhatItNames(t) : undefined);
+/**
+ * The whole label names a setting of the run or its output, not the run: "Output Format", "Print Parameters", "Start Date",
+ * "Druckparameter". On a selection screen such a button opens the setting.
+ */
+export const namesSetting = (t: string): boolean =>
+  /^(?:printer|(?:output|print|execution|run)\s+(?:format|options?|parameters?|settings?)|start\s+(?:date|time)|(?:ausgabe|druck|ausführungs)(?:format|optionen|parameter|einstellungen)|start(?:datum|zeit|uhrzeit)|(?:format|options?|paramètres?)\s+(?:d['’]\s*(?:impression|édition|exécution)|de\s+sortie)|(?:formato|opciones|parámetros)\s+de\s+(?:salida|impresión|ejecución))[\s.…]*$/iu.test(t.trim());
 /** "Maintain Selections", the whole label: on a selection screen it opens the criteria. */
-export const maintainsSelection = (t: string): boolean => /^(?:maintain\s+selections?|selektion(?:en)?\s+pflegen|gérer\s+(?:les?\s+|la\s+)?sélections?|mantener\s+(?:las?\s+)?selecci(?:ón|ones))[\s.…]*$/iu.test(t.trim());
+export const maintainsSelection = (t: string): boolean => /^(?:maintain\s+(?:selections?|selection\s+criteria)|(?:selektion(?:en)?|selektionskriterien)\s+pflegen|gérer\s+(?:les?\s+|la\s+)?(?:critères\s+de\s+)?sélections?|mantener\s+(?:l[ao]s?\s+)?(?:criterios\s+de\s+)?selecci(?:ón|ones))[\s.…]*$/iu.test(t.trim());
 
 /**
  * Does a safe word make this label safe? `true` when it does; the reason when
