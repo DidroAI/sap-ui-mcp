@@ -144,6 +144,12 @@ describe("Web GUI: a shell is named by its container", () => {
     expect(resolveIn(view, "cntlGRID1/shell")).toBe("cntlGRID1/shell");
     expect(resolveIn(view, "cntlIMAGE_CONTAINER/shell")).toBe("wnd[0]/usr/cntlIMAGE_CONTAINER/shellcont/shell");
   });
+  test("an element of an HTML viewer that is gone names nothing, not the element with its number in another viewer", () => {
+    const V = "wnd[0]/usr/cntlZNEW/shellcont/shell";
+    const html = ['WINDOW wnd[0]  "Synthetic"', `${V}  html-viewer`, `${V}/html[1]  link  Show`, `${V}/html[2]  button  Close`].join("\n");
+    for (const gone of ["cntlZOLD/shell/html[2]", "wnd[0]/usr/cntlZOLD/shellcont/shell/html[2]", "cntlZOLD/shell/HTML[2]"]) expect(resolveIn(html, gone)).toBe(gone);
+    for (const id of ["html[2]", "cntlZNEW/shell/html[2]", "shell/html[2]", `${V}/html[2]`, "cntlznew/shell/HTML[2]"]) expect(resolveIn(html, id)).toBe(`${V}/html[2]`);
+  });
 });
 
 describe("ids written nearly right (SAP-56): one control or none", () => {

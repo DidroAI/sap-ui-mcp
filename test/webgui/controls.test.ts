@@ -188,6 +188,7 @@ describe.skipIf(!exe)("Web GUI reader: control states as Web GUI draws them, in 
     expect(await fullView()).toContain("wnd[0]/usr/chkMARA-KZEFF  checkbox  [ ] Assign values  (read-only)");
     expect(await refusal(act({ do: "check", id: "chkMARA-KZEFF", value: true }))).toContain("greyed out (read-only)");
     expect(await act({ do: "check", id: "chkXSUM", value: false })).toBe("wnd[0]/usr/chkXSUM was already unchecked: nothing changed");
+    expect(await refusal(act({ do: "check", id: "chkXSUM", value: "maybe" }))).toContain("says neither on nor off");
     expect(await act({ do: "check", id: "chkXSUM", value: true })).toBe("wnd[0]/usr/chkXSUM checked");
     expect(await fullView()).toContain("wnd[0]/usr/chkXSUM  checkbox  [x] Totals only");
     // This box goes back to checked on every click (as SAP does with one it sets itself).

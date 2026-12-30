@@ -483,6 +483,7 @@ describe("check: to the state asked for", () => {
     expect(plan(s, { do: "check", id: "IX-SELP1", value: false }).steps.map((x) => x.do)).toEqual(["click"]);
     expect(plan(s, { do: "check", id: "IX-SELP2", value: true }).steps.map((x) => x.do)).toEqual(["click"]);
     expect(plan(s, { do: "check", id: "ZPOS-SEL[1]" }).steps.map((x) => x.do)).toEqual(["click"]);
+    expect(() => plan(s, { do: "check", id: "IX-SELP1", value: "maybe" })).toThrow("says neither on nor off");
   });
   test("a box ticked earlier in this step counts as ticked", () => {
     const ticked = withTyped(s, [{ step: 1, window: 0, program: "RM07IDIFH", dynpro: "0100", name: "IX-SELP2", row: 1, col: 0, value: "", checked: true }]);

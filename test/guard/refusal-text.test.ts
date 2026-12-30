@@ -545,7 +545,7 @@ describe("every refusal of a write hands it over: ask the user to press the name
     expect(say({ do: "select", id: "wnd[0]/usr/radUPD" }, { risk: "commit", reason: 'radio button "Update"' })).toContain('ask the user to select "Update" (wnd[0]/usr/radUPD)');
     // A checkbox says which way; a field says the value.
     expect(say({ do: "check", id: "wnd[0]/usr/chkP", value: true }, { risk: "commit", reason: 'checkbox "Planned"' })).toContain('ask the user to tick "Planned" (wnd[0]/usr/chkP)');
-    expect(say({ do: "check", id: "wnd[0]/usr/chkP", value: false }, { risk: "commit", reason: 'checkbox "Planned"' })).toContain('ask the user to untick "Planned" (wnd[0]/usr/chkP)');
+    for (const value of [false, "off", ""]) expect(say({ do: "check", id: "wnd[0]/usr/chkP", value }, { risk: "commit", reason: 'checkbox "Planned"' })).toContain('ask the user to untick "Planned" (wnd[0]/usr/chkP)');
     expect(say({ do: "set", id: "wnd[0]/usr/txtX", value: "5" }, { risk: "commit", reason: 'field "Amount"' })).toContain('ask the user to fill in "Amount" (wnd[0]/usr/txtX) with "5" in their SAP window');
   });
   test("labels as SAP shows them: behind >>, quotes inside, a popup's question that is no control", () => {

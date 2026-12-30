@@ -31,11 +31,12 @@ import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolve
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
 import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
+import { wantsOn } from "../core/tick.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
-import { controlOfMac, vkey, vkeyNumber, wantsOn } from "./keys.js";
+import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 
 /**

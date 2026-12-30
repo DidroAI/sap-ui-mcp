@@ -138,6 +138,60 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
     expect(await logged()).toEqual(["dbl K011"]);
   });
 
+  test("a node by its text: the whole text before one that only starts with it; several are refused by key; the only start is taken", async () => {
+    await show();
+    await leave(0);
+    // Rows 0 to 4 are drawn: the first one's text now starts with the second one's, and two start with "Area".
+    const rename = () => page.evaluate(() => {
+      const t = (i: number, s: string) => ((document.querySelector(`tr[iidx="${i}"] [ct=TV]`) as HTMLElement).textContent = s);
+      t(0, "Area 51 (closed)");
+      t(1, "Area 51");
+      t(2, "Billing");
+    });
+    await rename();
+    const said = await webguiActInFrame(f(), { do: "tree", id: T, node: "Area 51", how: "double" });
+    expect(said).toStartWith('tree double K001 ("Area 51" is node K001)');
+    expect(await logged()).toEqual(["dbl K001"]);
+    await leave(0);
+    await rename();
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "Area", how: "double" }).catch((e: Error) => e.message)).toContain(`"Area" fits 2 nodes of ${T}: "Area 51 (closed)" (K000), "Area 51" (K001). Give the key of the one meant, or its whole text.`);
+    expect(await logged()).toEqual([]);
+    // The start of one text: taken where the page holds every line, and the answer says the whole text.
+    await page.evaluate(() => {
+      document.getElementById("tree#7-scrollV")?.remove();
+      const t = document.getElementById("tree#7") as HTMLElement;
+      for (const n of ["lsdata", "data-ls"]) if (t.hasAttribute(n)) t.setAttribute(n, (t.getAttribute(n) ?? "").replace(/,\['K005'.*?\]\]/, "]"));
+    });
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "bill", how: "select" })).toStartWith('tree select K002 ("bill" is node K002 "Billing")');
+  });
+
+  test("the start of a node's text is refused while rows of the tree are not on the page: one of them may have it as its whole text", async () => {
+    await show();
+    await leave(0);
+    await page.evaluate(() => ((document.querySelector('tr[iidx="1"] [ct=TV]') as HTMLElement).textContent = "Sales and Distribution (archived)"));
+    const said = await webguiActInFrame(f(), { do: "tree", id: T, node: "Sales and Distribution", how: "double" }).catch((e: Error) => e.message);
+    expect(said).toContain(`"Sales and Distribution" is only the start of node "Sales and Distribution (archived)" (K001) of ${T}, and the page does not hold the rows from 5 on, where another node may be named so. Give the key of the one meant, or its "path".`);
+    expect(await logged()).toEqual([]);
+    // The whole text of a node on the page is that node.
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "Sales and Distribution (archived)", how: "double" })).toStartWith("tree double K001");
+    expect(await logged()).toEqual(["dbl K001"]);
+  });
+
+  test("a key the page holds no row of goes before a text that starts with it", async () => {
+    await show();
+    await leave(0);
+    await page.evaluate(() => ((document.querySelector('tr[iidx="1"] [ct=TV]') as HTMLElement).textContent = "K012 replacement"));
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K012", how: "double" })).toContain("tree double K012");
+    expect(await logged()).toEqual(["scroll 12", "dbl K012"]);
+  });
+
+  test("a column or item the node has none of is said, and the node is not opened instead", async () => {
+    await show();
+    await leave(0);
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K001", col: "7", how: "double" }).catch((e: Error) => e.message)).toContain(`node K001 has no cell in column 7 of ${T} on this page: nothing was done`);
+    expect(await logged()).toEqual([]);
+  });
+
   test("a node the tree does not have is said, and nothing moves", async () => {
     await show();
     await leave(10);

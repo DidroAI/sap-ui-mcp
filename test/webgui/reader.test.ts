@@ -419,6 +419,8 @@ ${ro("%_SO_U01_%_APP_%-OPTI_PUSH")}</div>
     expect(await run({ do: "press", id: "html[1]" })).toBe("not run"); // "Approve all"
     expect(await run({ do: "press", id: "html[2]" })).toBe("not run"); // "Log off"
     expect(await run({ do: "focus", id: "html[1]" })).toBe("focus wnd[0]/usr/cntlHTML/shellcont/shell/html[1]");
+    // An element of another viewer, gone since: never the element with its number in the viewer that is here.
+    for (const id of ["cntlOLD/shell/html[1]", "wnd[0]/usr/cntlOLD/shellcont/shell/html[1]"]) expect(await refusal(webguiActInFrame(f, { do: "press", id }))).toContain(`no HTML viewer control ${id} on this screen`);
     expect(await p.frameLocator("#V1").locator("#go").evaluate((e) => e === document.activeElement)).toBe(true);
     // Enter or Space would press it now: they are rated by the button that has the focus.
     expect(await run({ do: "key", key: "Space" })).toBe("not run");

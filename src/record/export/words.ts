@@ -1,5 +1,6 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
 import { functionKeyName } from "../../core/vkeys.js";
+import { tickOf } from "../../core/tick.js";
 import type { Check, SapTest, Step } from "../format.js";
 import { lastSegment } from "../../core/ids.js";
 
@@ -126,7 +127,7 @@ function doingAt(s: Step): string {
       if (s.target?.type === "tabs" && typeof a.value === "string") return `Open the tab "${a.value}"`;
       return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${a.row !== undefined ? `row ${Number(a.row) + 1} of ` : ""}${what}`;
     case "check":
-      return `${a.value === false || a.value === "false" ? "Clear" : "Tick"} the checkbox ${what}`;
+      return `${tickOf(a.value) === false ? "Clear" : "Tick"} the checkbox ${what}`;
     case "combo":
       return `Choose "${String(a.key ?? a.value ?? "")}" in the dropdown ${what}`;
     case "f4":

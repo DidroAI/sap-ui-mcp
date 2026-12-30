@@ -23,6 +23,7 @@ import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../
 import { scrollAim, scrollAnswer } from "../core/reads.js";
 import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
 import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { wantsOn } from "../core/tick.js";
 import { type Action, ActionError, type AssessOptions, type Assessment, type DoctorCheck, type Driver, type LookOptions, NotAsRecalled, type ObservedStep, type PersonWatcher, type Recalled, type SessionInfo, type Surface } from "../core/types.js";
 import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
@@ -1482,7 +1483,7 @@ class SapguiDriver implements Driver {
         if (target.type === "GuiTabStrip") return this.acting({ ...action, do: "select", id: stripTab(screen, target, action.value).id });
         // A row of a table control or of an ALV grid, as a click on its row selector does.
         if (action.row !== undefined) {
-          const on = action.value === undefined || !(action.value === false || action.value === "false" || action.value === "" || action.value === 0);
+          const on = wantsOn(action.value);
           if (target.type === "GuiTableControl") return this.selectRow(target, action.row, on, timeoutMs);
           if (target.type === "GuiShell" && target.sub === "GridView") {
             if (!isRow(action.row)) throw new ActionError('"row" is a row number from 0, as the grid shows it ("row N:")');
@@ -1500,7 +1501,7 @@ class SapguiDriver implements Driver {
       case "f4":
         return this.run({ do: doing, id }, `${doing} ${id}`, timeoutMs);
       case "check": {
-        const value = action.value === undefined ? true : action.value === true || action.value === "true" || action.value === "x" || action.value === "X" || action.value === 1;
+        const value = wantsOn(action.value);
         // A table's cell by row and column (P2P-04: the table, row 0, col 70): that cell is ticked, as set and combo find theirs.
         if (target.type === "GuiTableControl" && isRow(action.row) && action.col !== undefined && action.col !== null && String(action.col).trim() !== "")
           return this.tableAct(target, action, (cell) => {

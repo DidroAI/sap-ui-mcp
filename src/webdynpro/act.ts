@@ -19,6 +19,7 @@
  */
 import type { Frame, Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
+import { wantsOn } from "../core/tick.js";
 import { type Action, ActionError } from "../core/types.js";
 import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
@@ -408,7 +409,7 @@ const USE: Partial<Record<WdaControl["kind"], string>> = {
 
 async function check(frame: Frame, t: WdaTarget, value: unknown): Promise<string> {
   if (t.c.states.includes("read-only")) throw new ActionError(`checkbox ${t.id} is read-only.`);
-  const want = !(value === false || value === "false" || value === 0 || value === "" || value === " ");
+  const want = wantsOn(value);
   const m = await markPart(frame, t, "self");
   if (m.checked === want) return `check ${quote(t.c.label)}: already ${want ? "checked" : "unchecked"}`;
   return `check ${quote(t.c.label)} ${want ? "on" : "off"}; ${await click(frame)}`;

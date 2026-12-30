@@ -12,6 +12,7 @@
  * It stops at the first failure with exit code 1.
  */
 import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
+import { tickOf } from "../../core/tick.js";
 import type { Capture, Check, SapTest, Step } from "../format.js";
 import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
@@ -110,7 +111,7 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
       return [`${o}.select`];
     }
     case "check":
-      return [`${o}.selected = ${a.value === false || /^(false|0|off|no)$/i.test(String(a.value)) ? "False" : "True"}`];
+      return [`${o}.selected = ${tickOf(a.value) === false ? "False" : "True"}`];
     case "combo":
       return [`${o}.key = ${vbsString(String(a.key ?? a.value ?? ""), known)}`];
     case "f4":

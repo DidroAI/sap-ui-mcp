@@ -244,6 +244,18 @@ describe("sapgui surface", () => {
     expect(asked.at(-1)?.params.action).toEqual({ do: "check", id: "wnd[0]/usr/chkZ-FLAG", value: true });
   });
 
+  test("check: the words for on tick and those for off untick; any other value is refused, nothing sent", async () => {
+    const { asked, open } = oneScreen(FORM);
+    const d = await open();
+    for (const [value, on] of [["on", true], ["yes", true], ["True", true], ["1", true], [undefined, true], ["off", false], ["no", false], ["", false], [0, false]] as const) {
+      await d.act({ do: "check", id: "chkZ-FLAG", value });
+      expect([value, asked.at(-1)?.params.action]).toEqual([value, { do: "check", id: "wnd[0]/usr/chkZ-FLAG", value: on }]);
+    }
+    const n = asked.filter((x) => x.op === "act").length;
+    await expect(d.act({ do: "check", id: "chkZ-FLAG", value: "maybe" })).rejects.toThrow("says neither on nor off");
+    expect(asked.filter((x) => x.op === "act")).toHaveLength(n);
+  });
+
   test("a dropdown whose entries share a text: a set by that text is refused with their keys; a set by key picks that entry", async () => {
     // VF01 on S/4HANA: G2 and JGL are both "Credit Memo" (SAP-120).
     const BILL: Screen = {
@@ -279,6 +291,8 @@ describe("sapgui surface", () => {
     expect(await d.act({ do: "select", id: "tblSAPLMGMMTC_VIEW", row: 0 })).toBe("selected row 0 of wnd[0]/usr/tblSAPLMGMMTC_VIEW");
     expect(asked.at(-1)?.params.action).toEqual({ do: "selectrow", id: "wnd[0]/usr/tblSAPLMGMMTC_VIEW", row: 0, value: true });
     await d.act({ do: "select", id: "tblSAPLMGMMTC_VIEW", row: 2, value: false });
+    expect(asked.at(-1)?.params.action).toEqual({ do: "selectrow", id: "wnd[0]/usr/tblSAPLMGMMTC_VIEW", row: 2, value: false });
+    await d.act({ do: "select", id: "tblSAPLMGMMTC_VIEW", row: 2, value: "off" });
     expect(asked.at(-1)?.params.action).toEqual({ do: "selectrow", id: "wnd[0]/usr/tblSAPLMGMMTC_VIEW", row: 2, value: false });
     await d.act({ do: "select", id: "cntlGRID1/shell", row: 5 });
     expect(asked.at(-1)?.params.action).toEqual({ do: "grid", id: "wnd[0]/usr/cntlGRID1/shellcont/shell", row: 5, col: "", how: "select" });

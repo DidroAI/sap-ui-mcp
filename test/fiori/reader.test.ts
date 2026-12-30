@@ -134,7 +134,8 @@ describe("ui5Control", () => {
   test("check clicks only when the state has to change", () => {
     expect(ui5Control({ handle: "Approved", op: "check", value: true })).toMatchObject({ status: "DONE", note: expect.stringContaining("already checked") });
     expect(ui5Control({ handle: "Approved", op: "check", value: false }).status).toBe("TARGET");
-    expect(ui5Control({ handle: "Approved", op: "check" }).status).toBe("TARGET");
+    // No value ticks, as on every surface (docs/reference/actions.md).
+    expect(ui5Control({ handle: "Approved", op: "check" })).toMatchObject({ status: "DONE", note: expect.stringContaining("already checked") });
     expect(ui5Control({ handle: "Name", op: "check" }).status).toBe("NOTFIT");
   });
   test("a password input is never typed into", () => {

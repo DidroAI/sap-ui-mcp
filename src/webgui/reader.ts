@@ -26,8 +26,10 @@ import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } 
 import { compact, controlBlock } from "../core/compact.js";
 import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
 import { dateFormatOf, notationNote } from "../core/notation.js";
+import { matchNamed } from "../core/match.js";
 import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
+import { tickOf, wantsOn } from "../core/tick.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
 import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
@@ -36,11 +38,11 @@ import { assessAction, lineCells, meantAction, noKeyOrButton, parseView, popupBu
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
-import { showChildren, treeNode, walkPath } from "./trees.js";
-import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber, wantsOn } from "./keys.js";
+import { nodeByText, showChildren, treeNode, walkPath } from "./trees.js";
+import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
-import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
+import { clickClientButton, extractFacts, extractMenus, focusedTreeNode, type MarkedControl, markControl, markedColumn, markRow, markSelector, markWindowClose, menuRowOpen, openOverlay, submenuOpen, scrollControl, searchHelps, topWindowOpen, type TreeRow } from "./page.js";
 import { checkBeforeAct, closestTo, connectionLost, connectionText, containerRefusal, focusOf, freshView, guardFacts, idLabels, isDropdown, kindIn, LOGGED_OFF, loggedOff, look, lookRead, menuLines, readViewer, resolveIn, type ScreenRead, scrollables, tabOfStrip, VIEWER_TEXT_WHOLE, viewerFrames, viewIds } from "./screen.js";
 import { endedText, frozenAt, IDLE_TIMEOUT_MS, LEAVE_MS, MAX_IDLE_TIMEOUT_MS, noTiming, SessionEnded, TabFrozen, timingText, unlessFrozen, type WebGuiSession } from "./session.js";
 import { actionLabel, frozenText, SentAnswer, takenLateText } from "../browser/frozen.js";
@@ -936,8 +938,19 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       const f = session.frame;
       // A grid's column by its id or its title, as sap_look's "cols" takes it.
       const col = a.do === "grid" ? (gridColumnId(await freshView(session), id, a.col) as Action["col"]) : a.col;
-      const target = { sid: id, row: a.row, node: a.node, col, dbl: a.do === "tree" && (a.how ?? "double") === "double" };
+      const target: Parameters<typeof markRow>[0] = { sid: id, row: a.row, node: a.node, col, dbl: a.do === "tree" && (a.how ?? "double") === "double" };
       let r = await evalLs(session, markRow, target);
+      // Not a node's key: the node with that text, named by its key from here on (by its line where the page gives none).
+      let line: number | undefined;
+      if (a.do === "tree" && a.node !== undefined && r.startsWith("no node ")) {
+        const text = String(a.node);
+        const named = await nodeByText(session, id, text);
+        if (named?.key && named.key !== text) return appendNote(await run(session, { ...a, node: named.key }), ` ("${clean(text)}" is node ${named.key}${named.part ? ` "${named.text}"` : ""})`);
+        if (named) {
+          line = target.line = named.at;
+          r = await evalLs(session, markRow, target);
+        }
+      }
       let scrolled = "";
       if (notOnScreen(r) && a.row !== undefined && a.node === undefined) {
         // A row past the end is said so before anything moves.
@@ -953,13 +966,13 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       let before: TreeRow | undefined;
       if (r === "ok" && a.do === "tree" && (a.how === "expand" || a.how === "collapse") && a.node !== undefined) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        before = await treeNode(session, id, node);
+        before = await treeNode(session, id, node, line);
         // A node whose state the page does not show, and whose next line it does not hold: the expander toggles it, so
         // an expand could close it. The tree is scrolled so that the node is its top line and the line below is read.
         if (before?.state === "?" && !before.shut) {
           const moved = await scrollTo(session, id, before.at).catch(() => "");
           if (typeof moved !== "string") {
-            before = await treeNode(session, id, node);
+            before = await treeNode(session, id, node, line);
             r = await evalLs(session, markRow, target);
             scrolled ||= ` (scrolled ${id}: rows ${moved.first} to ${Math.min(moved.first + moved.visible, moved.total) - 1} of ${moved.total} on screen)`;
           }
@@ -976,8 +989,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         if (before?.state === "?" && !(await session.answer(f.locator("[data-sap-act='expander']").count())))
           throw new ActionError(`node ${node}: this page shows neither its expand state nor an expander to click. Double-click it ({"do":"tree","id":"${id}","node":"${node}","how":"double"}), or select it and use the screen's Expand button.`);
       }
+      const byNumber = r === "ok" ? await numberedColumn(session, a.col) : "";
       if (r !== "ok") throw new ActionError(notOnScreen(r) ? `${r}: the list does not have it, or it is not drawn. {"do":"scroll","id":"${id}","to":<row>} shows where the list ends.` : r);
-      const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node)).catch(() => undefined) : undefined;
+      const folder = a.do === "tree" && (a.how ?? "double") === "double" && a.node !== undefined && (a.col === undefined || a.col === "") ? await treeNode(session, id, String(a.node), line).catch(() => undefined) : undefined;
       // The screen as it is now, read anew, but for which node is selected (the double-click selects it).
       const screenOf = async () => {
         session.view = undefined;
@@ -1000,9 +1014,9 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         else if (how === "context") await cell.click({ button: "right", timeout: 5000 });
         else await cell.click({ timeout: 5000 }).catch(unlessSent(session, sent0, () => cell.dispatchEvent("click")));
       }, 1200);
-      if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
+      if (how === "context") return `opened the context menu of row ${a.row}${a.col !== undefined && a.col !== "" ? ` column ${a.col}${byNumber}` : ""}: choose an entry with {"do":"select","id":"<menu entry>"}${scrolled}`;
       // A column and no row: the column's header was clicked (it selects the column, for the toolbar's sort or total).
-      if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}`;
+      if (a.row === undefined && a.node === undefined && a.col !== undefined && a.col !== "") return `${a.do} ${how === "select" || how === "cell" ? "selected" : how} column ${a.col}${byNumber}`;
       if (item) return `tree ${how === "double" ? "double-clicked" : "clicked"} item ${a.col} of node ${a.node}`;
       // A folder that a double-click left as it was, on the same screen (the IMG opens folders only from their
       // expander, GitHub #273): its expander is clicked, as the double-click does in SAP GUI. The page is let settle
@@ -1015,7 +1029,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
         const now = busy ? "" : await screenOf();
         const moved = now && seen && screenName(now) !== screenName(seen) ? screenName(now) : "";
         if (moved) return `tree double ${node}: SAP went on to ${moved}${scrolled}`;
-        const after = busy ? undefined : await treeNode(session, id, node).catch(() => undefined);
+        const after = busy ? undefined : await treeNode(session, id, node, line).catch(() => undefined);
         if (after && after.state === folder.state && seen && now === seen) {
           const toggled = await run(session, { do: "tree", id, node, how: folder.state === "+" ? "expand" : "collapse" }).catch(() => "");
           if (toggled) return `tree double ${node}: nothing opened, so its expander was clicked (${toggled})${scrolled}`;
@@ -1024,14 +1038,14 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       // What the click did, read from the page again: an expander that did not open the node is said, not claimed.
       if (before && (how === "expand" || how === "collapse")) {
         const node = String(a.node).replace(/^ +| +$/g, "");
-        const after = await treeNode(session, id, node).catch(() => undefined);
+        const after = await treeNode(session, id, node, line).catch(() => undefined);
         const want = how === "expand" ? "-" : "+";
         if (after && after.state === before.state && before.state !== "?")
           return `${a.do} clicked the expander of ${node}, but it still reads ${before.state === "+" ? "collapsed" : "expanded"}: look at the screen (a popup or a message may hold it)${scrolled}`;
         if (before.state === "?") {
           // Its new lines may start below the frame: scrolled so that the node is the top line, then read again.
           if (how === "expand") scrolled += await showChildren(session, id, node).catch(() => "");
-          const now = await treeNode(session, id, node).catch(() => undefined);
+          const now = await treeNode(session, id, node, line).catch(() => undefined);
           if (now && now.state !== want) {
             const kids = how === "expand" ? " No nodes show below it, and this page does not show nodes' expand state: it may have none. sap_look shows the tree as it is now." : "";
             return `${a.do} clicked the expander of ${node}${kids}${scrolled}`;
@@ -1041,7 +1055,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       // An expand whose new nodes run past the bottom of the tree: scrolled so that the answer shows them.
       if (a.do === "tree" && how === "expand" && a.node !== undefined) scrolled += await showChildren(session, id, String(a.node)).catch(() => "");
-      return `${a.do} ${how === "cell" ? "cursor on" : how} ${a.node ?? `row ${a.row}`}${a.col !== undefined && a.col !== "" && a.node === undefined ? ` column ${a.col}` : ""}${scrolled}`;
+      return `${a.do} ${how === "cell" ? "cursor on" : how} ${a.node ?? `row ${a.row}`}${a.col !== undefined && a.col !== "" && a.node === undefined ? ` column ${a.col}${byNumber}` : ""}${scrolled}`;
     }
     case "select": {
       if (isMenuPath(id)) {
@@ -1116,7 +1130,7 @@ async function run(session: WebGuiSession, a: Action): Promise<string> {
       }
       if (c.type === "GuiCheckBox") return run(session, { ...a, do: "check" });
       // A radio button is chosen, as "check" or "select" chooses it: "set" with true, "X" or its text means that.
-      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: !/^(false|0|off|no|)$/i.test(String(a.value ?? true).trim()) });
+      if (c.type === "GuiRadioButton") return run(session, { ...a, do: "check", value: tickOf(a.value) ?? true });
       if (c.type === "GuiComboBox")
         return run(session, { ...a, do: "combo", key: a.value });
       if (c.type === "GuiSearchHelpHeaderItem" && !c.readonly) {
@@ -1415,7 +1429,7 @@ async function closeWindow(session: WebGuiSession): Promise<boolean> {
 
 /**
  * The search helps of a field's value help: without a key they are listed;
- * with one (its letter, or its name or a part of it) that search help is
+ * with one (its letter, or its name or a part only one has) that search help is
  * chosen from the menu behind the button at the right of the tab's title.
  */
 async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unknown): Promise<string> {
@@ -1423,12 +1437,10 @@ async function chooseSearchHelp(session: WebGuiSession, sid: string, wanted: unk
   if (typeof helps === "string") throw new ActionError(helps);
   const listed = helps.entries.map((e) => `${e.key}:${e.text.replace(/^\S{1,3}: /, "")}`).join(", ");
   if (wanted === undefined) return `${sid} has ${helps.entries.length} search helps: ${listed}`;
-  const want = clean(String(wanted)).toLowerCase();
-  const texts = helps.entries.map((e) => e.text.toLowerCase());
-  let idx = helps.entries.findIndex((e) => e.key.toLowerCase() === want);
-  if (idx < 0) idx = texts.findIndex((t) => t === want || t.replace(/^\S{1,3}: /, "") === want);
-  if (idx < 0 && want) idx = texts.findIndex((t) => t.includes(want));
-  const hit = helps.entries[idx];
+  // By its name with its letter ("M: Material by description") or without.
+  const { hits, several } = matchNamed(helps.entries.map((e) => ({ key: e.key, texts: [e.text.replace(/^\S{1,3}: /, ""), e.text] })), String(wanted));
+  if (several) throw new ActionError(`"${clean(String(wanted))}" fits several search helps of ${sid}: ${several}. Give the letter of the one meant.`);
+  const hit = helps.entries[hits[0] ?? -1];
   if (!hit) throw new ActionError(`no search help "${clean(String(wanted))}" in ${sid}: ${listed}`);
   if (hit.selected) return `${sid} already shows "${hit.text}": nothing changed`;
   // The menu opens a moment after the click (300 ms was not always enough, measured on ECC): its row is waited
@@ -1565,6 +1577,13 @@ async function rowCellAction(session: WebGuiSession, a: Action): Promise<string 
   return `${done} (row ${row} of the list)${scrolled}`;
 }
 
+/** " (<id>)" for a column just marked by its number, so that the answer says which one it was; "" for any other name. */
+async function numberedColumn(session: WebGuiSession, col: Action["col"]): Promise<string> {
+  if (!/^\s*\d+\s*$/.test(String(col ?? ""))) return "";
+  const id = await evalLs(session, markedColumn, undefined).catch(() => "");
+  return id && id !== String(col) ? ` (${id})` : "";
+}
+
 /**
  * Types a value into a cell of a grid: the cell is found as the "grid"
  * action finds it (scrolled to when it is not drawn) and must hold an input
@@ -1585,7 +1604,7 @@ async function setCell(session: WebGuiSession, a: Action): Promise<string> {
   if (r !== "ok") throw new ActionError(r);
   const cell = f.locator("[data-sap-act='cell']").first();
   const input = cell.locator("input:not([type=hidden]),textarea").first();
-  const where = `row ${row} column ${a.col} of ${id}`;
+  const where = `row ${row} column ${a.col}${await numberedColumn(session, a.col)} of ${id}`;
   const probe = () =>
     session
       .answer(
@@ -1647,8 +1666,9 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const id = String(a.id);
   const n = /html\[(\d+)\]$/.exec(id)?.[1];
   const viewers = await viewerFrames(session);
-  const v = viewers.find((x) => id.startsWith(`${x.sid}/`)) ?? viewers[0];
-  if (!v || !n) throw new ActionError(`no HTML viewer control ${id}`);
+  // Only the viewer the id names.
+  const v = viewers.find((x) => id.startsWith(`${x.sid}/`));
+  if (!v || !n) throw new ActionError(`no HTML viewer control ${id} on this screen: take its id from sap_look`);
   const { frames } = await readViewer(session, v.frame); // numbers the controls as the view did
   const hit = frames.find((x) => Number(n) >= x.from && Number(n) <= x.to);
   if (!hit) throw new ActionError(`no HTML viewer control ${id}`);
