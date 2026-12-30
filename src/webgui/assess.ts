@@ -744,12 +744,14 @@ function discardQuestion(windows: ViewWindow[], language?: string): string | und
 
 /**
  * The question of the popup in front when it asks whether to log off, under any title ("Log Off", "Confirmer" /
- * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface.
+ * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface. The text of an HTML viewer
+ * asks too where the popup has answers in its body, as in commitQuestion: help shown in a popup without them asks nothing.
  */
 function logoffAsked(windows: ViewWindow[]): string | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
   const lines = [top.title, ...top.controls.filter((c) => c.kind === "label" || c.kind === "field").map((c) => c.text.split(' = "')[0] ?? "")];
+  if (top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) lines.push(...viewerText(top));
   const whole = lines.join(" ").replace(/\s+/g, " ").trim();
   return asksLogoff(...lines, whole) ? whole : undefined;
 }
