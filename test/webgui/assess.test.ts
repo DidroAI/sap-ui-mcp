@@ -265,6 +265,29 @@ describe("assess: a toolbar button by its function code, with or without btn and
     for (const button of ["DELETE_FILTER", "&DELETE_FILTER", `${A}/btn&DELETE_FILTER`])
       expect([button, risk({ do: "toolbar", id: "cntlA/shell", button }, ALV)]).toEqual([button, "navigate"]);
   });
+  describe("a button whose function code is a safe one", () => {
+    const A = "wnd[0]/usr/cntlA/shellcont/shell";
+    const both = (name: string, text: string, ctx: AssessContext = EN) => {
+      const view = `${ALV}\n${A}/${name}  button  ${text}`;
+      const asked = name.replace(/^d?btn/, "");
+      return ([{ do: "toolbar", id: A, button: asked }, { do: "toolbar", id: A, button: `${A}/${name}` }, { do: "press", id: `${A}/${name}` }] as Action[]).map((a) => assessAction(a, view, [], ctx));
+    };
+    const risks = (name: string, text: string, ctx?: AssessContext) => both(name, text, ctx).map((a) => a.risk);
+    test("its words outweigh the code where they write or act, and a plain code says nothing beside other words", () => {
+      for (const name of ["btnPICK", "btnE", "btnENTR", "btnBACK", "PICK", "btn&ETA"])
+        for (const text of ["Release", "Post Items", "Print  (Print the items (F9))", "Details  (Release the items)"]) expect([name, text, risks(name, text)]).toEqual([name, text, ["commit", "commit", "commit"]]);
+      expect(risks("btnPICK", "Settle")).toEqual(["commit", "commit", "commit"]);
+    });
+    test("with its own words it runs", () => {
+      for (const [name, text] of [["btnBACK", "Back"], ["btnPICK", "Details"], ["btn&ETA", "Details  (Details (Ctrl+Shift+F3))"], ["btn&SAL", "Deselect All"], ["btn&PRINT_BACK_PREVIEW", "List Output"], ["btn&ILD", "Delete Filter"]] as const)
+        expect([name, text, risks(name, text)]).toEqual([name, text, ["navigate", "navigate", "navigate"]]);
+      expect(risks("btn&ETA", "詳細", { language: "JA" })).toEqual(["navigate", "navigate", "navigate"]);
+    });
+    test("Log Off needs its own switch whatever the code, and is never done together with a save", () => {
+      for (const name of ["btnPICK", "btnZOFF", "btn&ETA"]) for (const a of both(name, "Log Off")) expect([name, a]).toEqual([name, expect.objectContaining({ risk: "commit", closes: true })]);
+      for (const [name, text] of [["btnZOFF", "Save and Log Off"], ["btnPOST", "Log Off"]] as const) expect(() => both(name, text)).toThrow("and log off at once");
+    });
+  });
   test("a name that fits two buttons of one toolbar names none, and the refusal says which and what to write", () => {
     expect(toolbarButtonIn(ALV, "cntlOTHER/shell", "FIND")).toBeUndefined();
     expect(risk({ do: "toolbar", id: "cntlOTHER/shell", button: "FIND" }, ALV, MENUS, { language: "JA" })).toBe("commit");
@@ -1106,6 +1129,47 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
     expect(all(selection("Synthetic Document List", "wnd[0]/usr/chkP_LATEST  checkbox  [ ] Latest only"))[0]).toBe("navigate");
   });
 
+  test("a test run that is negated is an update run: chosen, Execute is a commit; not chosen, the report only tests", () => {
+    const box = (label: string, on: boolean, name = "P_FLAG") => selection("Synthetic Clearing", `wnd[0]/usr/chk${name}  checkbox  [${on ? "x" : " "}] ${label}`);
+    const labels: [string, string[]][] = [
+      ["EN", ["No Test Run", "Without test run", "Deactivate Test Run", "Not in test mode", "Do not simulate", "Test run off", "Test run: off", "No real test run", "Test run inactive", "Test run not active", "Omit test run", "Execute without test run", "Do not run in test mode", "Don't execute in test mode", "Do not run as simulation", "Do not perform test run", "Do not run the report in test mode", "Never simulate", "Test run = off", "Test run not performed"]],
+      ["DE", ["Ohne Testlauf", "Kein Testlauf", "Keine Simulation", "Nicht im Testmodus", "Testlauf deaktivieren", "Kein echter Testlauf", "Testlauf abgeschaltet", "Testlauf nicht durchführen", "Testlauf nicht ausführen", "Kein Lauf im Testmodus", "Nie simulieren"]],
+      ["FR", ["Sans exécution de test", "Pas de simulation", "Désactiver le mode test", "Ne pas exécuter en mode test", "Ne jamais simuler"]],
+      ["ES", ["Sin ejecución de test", "No simular", "Desactivar modo de prueba", "No ejecutar en modo de prueba", "No ejecutar simulación"]],
+      ["PT", ["Sem execução de teste"]],
+      ["IT", ["Senza esecuzione di test"]],
+      ["NL", ["Geen proefrun"]],
+    ];
+    for (const [language, texts] of labels)
+      for (const label of texts) {
+        expect([label, all(box(label, true), { language })]).toEqual([label, ["commit", "commit", "commit", "commit"]]);
+        expect([label, assessAction({ do: "key", key: 8 }, box(label, true), [], { language }).reason]).toEqual([label, expect.stringContaining(`"${label}" is chosen on this selection screen, so the report updates SAP`)]);
+        expect([label, all(box(label, false), { language })[0]]).toEqual([label, "navigate"]);
+      }
+    expect(all(box("", true, "P_NOTEST"), { language: "JA" })[0]).toBe("commit");
+    // The parameter's name does not outweigh its label.
+    expect(all(box("No Test Run", true, "P_TEST"))[0]).toBe("commit");
+    // A negation of something else leaves the test run one.
+    for (const label of ["Test run without posting", "No update, test run only", "Test run (no posting)", "Test run (log off)", "Test run - messages off", "Test run with log off", "Testlauf, Protokoll aus", "Simulation, messages disabled", "No log in test run", "No run log in test mode", "Do not save in test mode", "Execute in test mode", "Testlauf ausführen", "Test run (Y/N)", "Simulation, not posted"]) {
+      expect([label, all(box(label, true))[0]]).toEqual([label, "navigate"]);
+      expect([label, all(box(label, false))[0]]).toEqual([label, "commit"]);
+    }
+  });
+
+  test("a label that holds a negated test run and says more shows no run without writing, ticked or not", () => {
+    const log = (on: boolean, label: string) => `wnd[0]/usr/chkP_FLAG  checkbox  [${on ? "x" : " "}] ${label}`;
+    const test = (on: boolean) => `wnd[0]/usr/chkP_RUN  checkbox  [${on ? "x" : " "}] Test Run`;
+    for (const label of ["Send mail (not in test mode)", "No simulation log", "Do not skip simulation", "Messages in test run off", "Test run: no", "No update run", "Test run: N", "Test run not required", "Test run is not selected", "No longer in test mode", "Without prior test run", "Ohne vorherigen Testlauf", "Bypass test run", "Prevent test run", "Update instead of test run", "Statt Testlauf buchen", "Hors mode test", "Test run no longer active", "Cancel test run", "Exit test mode", "Do not run postings in test mode"]) {
+      for (const on of [true, false]) {
+        expect([label, on, all(selection("Synthetic Clearing", log(on, label)))]).toEqual([label, on, ["commit", "commit", "commit", "commit"]]);
+        // A test run beside it decides.
+        expect([label, on, all(selection("Synthetic Clearing", test(true), log(on, label)))[0]]).toEqual([label, on, "navigate"]);
+        expect([label, on, all(selection("Synthetic Clearing", test(false), log(on, label)))[0]]).toEqual([label, on, "commit"]);
+      }
+      expect(assessAction({ do: "key", key: 8 }, selection("Synthetic Clearing", log(true, label)), [], EN).reason).toContain(`"${label}" does not say clearly`);
+    }
+  });
+
   test("an update run that is chosen is a commit, whatever else is ticked", () => {
     const radios = (test: boolean) => selection("Synthetic Revaluation", `wnd[0]/usr/radP_TEST  radio  [${test ? "x" : " "}] Simulation`, `wnd[0]/usr/radP_ECHT  radio  [${test ? " " : "x"}] Update run`);
     expect(all(radios(false))[0]).toBe("commit");
@@ -1148,6 +1212,16 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
     expect(assessAction({ do: "select", id: "wnd[0]/mbar/menu[0]/menu[0]" }, off, menus, EN).risk).toBe("commit");
     expect(assessAction({ do: "press", id: "btn%_S_NAME_%_APP_%-VALU_PUSH" }, off, menus, EN).risk).toBe("navigate");
     expect(assessAction({ do: "press", id: "wnd[0]/tbar[1]/btn[9]" }, off, menus, EN).risk).toBe("commit");
+  });
+
+  test("a pushbutton of the selection screen runs, unless its words act, or it executes a report that updates", () => {
+    const press = (text: string, ...more: string[]) => assessAction({ do: "press", id: "wnd[0]/usr/btnZPUSH" }, selection("Synthetic Document List", `wnd[0]/usr/btnZPUSH  button  ${text}`, ...more), [], EN);
+    for (const text of ["Settings", "Technical name", "Date and Period", "Date and Preview Period", "Reset", "Multiple selection", "Maintain Selections", "Execute", "Run", "Start", "Online", "Execute  (Run the report)", "Output Format", "Print Parameters", "Printer", "Default Printer", "Drucker", "Output Fields", "Output Control", "Start Date", "Ausgabeformat", "Paramètres d'impression", "Execute Search", "Suche starten", "Lancer la recherche", "Run Simulation", "Maintain Selection Criteria", "Selektionskriterien pflegen"]) expect([text, press(text).risk]).toEqual([text, "navigate"]);
+    for (const text of ["Settle", "Print List", "Assign Items", "Start Payment Run", "Execute  (Post the items)", "Run in Background", "Purge Data", "Close Period", "Reset Status", "Details and Assign", "Wipe History", "Print", "Output Format and Print", "Start Search and Settle", "Maintain Selection Criteria and Status"]) expect([text, press(text).risk]).toEqual([text, "commit"]);
+    const unticked = "wnd[0]/usr/chkX_TESTL  checkbox  [ ] Test Run";
+    for (const text of ["Execute", "Run", "Online", "Execute  (Run the report)", "Run Simulation", "Start Search"]) expect([text, press(text, unticked)]).toEqual([text, expect.objectContaining({ risk: "commit", reason: expect.stringContaining('"Test Run" is not chosen') })]);
+    expect(press("Execute", unticked.replace("[ ]", "[x]")).risk).toBe("navigate");
+    expect(press("Settings", unticked).risk).toBe("navigate");
   });
 
   test("F8 away from a selection screen is as before", () => {

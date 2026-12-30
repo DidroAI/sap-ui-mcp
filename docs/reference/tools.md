@@ -355,9 +355,10 @@ other call runs in between. It ends before the next action when:
   `check` or `focus` does not end it on a message that was there before);
   a warning an Enter raised on its own screen is first accepted with
   Enter, up to 3 in a row, each judged by the guard as a typed Enter and
-  named in the Enter's line. Not a warning that was there before the Enter
-  (Save may have raised it), nor one SAP shows again, nor after an Enter
-  that may write. An action that may
+  named in the Enter's line. When that Enter fails, the batch ends: it may
+  have reached SAP, so look before you send anything. Not a warning that
+  was there before the Enter (Save may have raised it), nor one SAP shows
+  again, nor after an Enter that may write. An action that may
   write does not run after such warnings in the same batch;
 - the screen is another one (transaction, program or screen number; in
   the launchpad's Web GUI frame, also the frame's transaction). The next
@@ -551,7 +552,7 @@ lists as `sap_act`.
 | `variables` | object of strings | no | values for the test's variables, such as `{"order": "4711"}` |
 | `screens` | `strict`, `loose` | no | `loose`: landing on another screen than recorded is a note, not a failure |
 | `choices` | `stop`, `continue` | no | a screen with a choice the recording does not have (availability control). `stop` (default): the step fails and names the ways on. `continue`: press its neutral Continue and say so |
-| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is. Without `variables`: with the variables the last run of this recording on this session (and system) in this server ended with; when it kept none (it restarted, or the run was on another session), the answer asks for `variables` again, which the failed run's `Variables` line lists |
+| `from` | whole number, 1 or more | no | resume at this step, on the screen as it is. Without `variables`: with the variables the last run of this recording on this session (and system) in this server ended with; when it kept none (it restarted, or the run was on another session), the answer asks for `variables` again, which the failed run's `Variables` line lists. Refused when it would send a step again that the last run sent and that may have written (known while the server runs, also after the recording was edited) |
 | `verify` | boolean | no | with `from`: the user did that step (they saved after a PREPARED run). It is not sent; its screen, checks and captures are judged, and the steps after it run. On Fiori, once the save's toast is gone, it cannot see the save: the CLI's `replay --verify` reads it by OData |
 | `repair` | object | no | with `from`: a repair for that one step (below) |
 | `format` | `text`, `json` | no | `json`: the result as data |
@@ -577,7 +578,8 @@ lists as `sap_act`.
   already ran. They are not run again.
 - `capture`: `var`, `from` (`status`, `field`, `title`), `id` for a field,
   `pattern`.
-- Refused: a write the recorded step does not have, leaving the
+- Refused: a write the recorded step does not have, `before` or `instead` of
+  a step that was sent and may have written, leaving the
   transaction, a typed value that is neither in the recording nor on the
   screen.
 
@@ -742,6 +744,11 @@ line is `Refused: ...` or the failure; after it, `Next: ...` for a closed
 field, then where the session is (`The screen is as you last saw it: ...`)
 or the screen. A failed batch puts the header line first, then the screen.
 
+An action that ran, but whose screen could not be read after it, is no error
+result: the answer says `It ran, but the screen after it could not be read
+(...)` (`It ran and may have written ...` for a write or a change of a
+draft) and shows no screen. A batch stops there. Look at the screen before you send anything again.
+
 ### Structured content
 
 With `SAP_STRUCTURED=on`, the answers code reads also carry
@@ -760,7 +767,7 @@ default should not cost tokens.
 `stopped.why` is one of `status`, `popup`, `screen`, `expect`, `busy`,
 `lost`, `failed`, `refused`, `unseen`, `transaction`, `cancelled`, `closed`
 (the action closed the session), `limit` (more than 20 actions: the answer names the ones to send next), `read` (a read step failed before more
-actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view), `listed` (an open by words of a title several apps have: the answer lists them, and is no error). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
+actions), `write` (an action that may write ran), `tab` (SAP did not open the tab a step selected), `moved` (a step named a row of a table an earlier step moved, by a number that may count from the top of the view), `listed` (an open by words of a title several apps have: the answer lists them, and is no error), `unread` (the action ran, and the screen after it could not be read; also on a single action). `sessionOpen` comes with `newSession`: `outcome` is `opened`,
 `ambiguous`, `timeout`, `limit` or `needs_attention`, `child` the new
 session's id. A single action that fails or is refused carries no
 structured content, except `sessionOpen` on a `newSession` that did not

@@ -20,7 +20,7 @@ import type { Recorder } from "./record/recorder.js";
 import { newMessage, type ParsedScreen, parseScreen, savedMessage, statusText, stillWorking } from "./record/screen.js";
 import { codeOf } from "./sdk/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
-import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
+import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 
 /** What the guard said about an action on a session: the return type of server.ts judge, defined here only. */
 export type Judged =
@@ -152,36 +152,49 @@ async function readsOn(ctx: BatchContext, session: string, action: NormalizedAct
  * agent's Enter (Save may have raised it: its Enter would save), another screen or a popup, an error, the
  * same warning again, and an Enter the guard does not let run or judges a write. `view`: the screen after
  * the agent's Enter (compact). Returns the screen now and the warnings accepted; `landed`, when an accepted
- * Enter led to a transaction the agent may not work in (the server has left it, as after any action).
+ * Enter led to a transaction the agent may not work in (the server has left it, as after any action); `unread`, when
+ * the screen could not be read after an Enter; `failed`, when the Enter itself failed: SAP may have it.
  */
-async function acceptWarnings(ctx: BatchContext, d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[]; landed?: string }> {
+async function acceptWarnings(ctx: BatchContext, d: Driver, session: string, before: ParsedScreen, view: string): Promise<{ view: string; accepted: string[]; landed?: string; unread?: { error: unknown }; failed?: { error: unknown; warning: string } }> {
   const { policy, recorder, judge, settled, runWithHistory, actAsJudged, tell, leave } = ctx;
   const accepted: string[] = [];
   if (before.status?.type === "W") return { view, accepted };
   // One more read than Enters: the screen can still change after its first read (Web GUI draws late), and an
   // Enter judged on one view is not sent on another (actAsJudged); it is judged again on the next.
   for (let k = 0; k <= MAX_WARNINGS + 1 && accepted.length < MAX_WARNINGS; k++) {
-    if (k) view = await settled(d);
+    if (k) {
+      const read = await readAfter(() => settled(d));
+      if ("error" in read) return { view, accepted, unread: read };
+      view = read.view;
+    }
     const now = parseScreen(view);
     const st = now.status;
     if (st?.type !== "W" || !samePlace(before, now) || accepted.includes(st.text)) break;
     const enter = normalizeAction({ do: "key", key: 0 });
     const j = await judge(session, enter, true).catch(() => undefined);
     if (!j || "refused" in j || ("unsettled" in j && j.unsettled) || !j.verdict.run || j.assessment.risk === "commit") break;
-    const judged = await d.look({ compact: true });
+    const again = await readAfter(() => settled(d));
+    if ("error" in again) return { view, accepted, unread: again };
+    const judged = again.view;
     if (judged !== view) continue;
-    const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch((e: unknown) => (e instanceof NotRun ? "again" : undefined));
+    const r = await runWithHistory(session, enter, () => recorder.act(d, enter, j.assessment.risk, () => actAsJudged(d, enter, judged))).catch((e: unknown) => (e instanceof NotRun ? ("again" as const) : { error: e }));
     if (r === "again") continue;
-    if (!r) break;
+    if ("error" in r) return { view, accepted, failed: { error: r.error, warning: st.text } };
     tell(j.info, enter, "ran");
     accepted.push(st.text);
-    const info = await d.refresh().catch(() => undefined);
+    let lost: unknown;
+    const info = await d.refresh().catch((e: unknown) => {
+      lost = e;
+      return undefined;
+    });
     const landed = info && sessionRefusal(policy, info);
     if (landed) {
       r.entry.outcome = { error: `${landed}. ${await leave(d, info.surface)}` };
       return { view, accepted, landed: r.entry.outcome.error };
     }
-    view = await settled(d);
+    const read = await readAfter(() => settled(d), lost);
+    if ("error" in read) return { view, accepted, unread: read };
+    view = read.view;
     r.entry.outcome = screenOf(view);
   }
   return { view, accepted };
@@ -267,6 +280,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     /** The action after which the screen was last another one (unseenScreenStop). */
     let movedBy: number | undefined;
     let view: string | undefined;
+    /** The screen could not be read after the last action: the answer has none, and an older one is not shown for it. */
+    let blank = false;
     /**
      * A stop after an action that read steps come between: they run (a read changes nothing), and the batch
      * ends before the next action, as it would have right after the action.
@@ -551,7 +566,11 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         break;
       }
       // A menu entry, a favourite or a tree node can open a transaction no okcode named.
-      const info = await driver.refresh().catch(() => undefined);
+      let lost: unknown;
+      const info = await driver.refresh().catch((e: unknown) => {
+        lost = e;
+        return undefined;
+      });
       const landed = info && sessionRefusal(policy, info);
       if (landed) {
         recorded.entry.outcome = { error: `${landed}. ${await leave(driver, info.surface)}` };
@@ -559,7 +578,16 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
         view = undefined;
         break;
       }
-      view = await settled(driver);
+      const d = driver;
+      const read = await readAfter(() => settled(d), lost);
+      const mayWrite = j.assessment.risk === "commit" || j.assessment.changesDraft === true;
+      if ("error" in read) {
+        // It ran, and what SAP answered is not known: said so, and nothing more is sent (or read: `blank`).
+        end = { why: "unread", text: `after action ${n}: ${unreadAfter(read.error, mayWrite)}`, error: false, next: n + 1 };
+        blank = true;
+        break;
+      }
+      view = read.view;
       recorded.entry.outcome = screenOf(view);
       if (j.assessment.risk === "commit") {
         // A write ran (judged so, as it was acted): its line keeps SAP's message from right after it, and the batch ends
@@ -598,6 +626,18 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           const warnings = w.accepted.map((x) => `"W: ${x}"`).join(", then ");
           end = { why: "transaction", text: `action ${n} led to a transaction the agent may not work in, after Enter accepted SAP's warning ${warnings}: ${w.landed}`, error: true, next: n + 1 };
           view = undefined;
+          break;
+        }
+        const accepted = w.accepted.length ? `, whose warning ${w.accepted.map((x) => `"W: ${x}"`).join(", then ")} Enter accepted` : "";
+        if (w.unread) {
+          end = { why: "unread", text: `after action ${n}${accepted}: ${unreadAfter(w.unread.error, mayWrite)}`, error: false, next: n + 1 };
+          blank = true;
+          break;
+        }
+        if (w.failed) {
+          // The server's own Enter, not the agent's action: whether SAP has it is not known, and the screen from before it is not shown.
+          end = { why: "failed", text: `after action ${n}${accepted}: Enter to accept SAP's warning "W: ${w.failed.warning}" failed (${reasonOf(w.failed.error)}); it may have reached SAP. Look at the screen (sap_look) before you send anything`, error: true, next: n + 1 };
+          blank = true;
           break;
         }
         if (w.accepted.length) {
@@ -699,7 +739,8 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     const away = acted ? changed : undefined;
     let screen = "";
     let seen: string | undefined;
-    if (driver && id && !driver.closed?.()) {
+    if (blank && id) actShown.delete(id);
+    if (driver && id && !blank && !driver.closed?.()) {
       try {
         const first = view ?? (await settled(driver));
         seen = first;

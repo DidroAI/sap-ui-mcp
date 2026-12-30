@@ -33,7 +33,7 @@ import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
+import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
 import { addressSearch, ValueHelpTrail } from "../core/value-help.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
@@ -514,7 +514,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     // A safe word outweighed: "Close Order", "Refresh and Settle" (core/safe-text.ts, as the other surfaces read it).
     const outweighs = safeTexts(lang, e.text, e.tooltip);
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
-    if (safeCode(e.fcode) || means) return { risk: "navigate", reason: named };
+    if (means || codeDecides(lang, e.fcode, e.text, e.tooltip)) return { risk: "navigate", reason: named };
     // A search button by its SAP name (BP's locator "Start", BUS_LOCA_SRCH01-GO), unless its text says it acts: the rule of
     // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
     if (e.name && searchButton(`wnd[${w.index}]/usr/btn${e.name}`) && !actWord(...[e.text, e.tooltip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };

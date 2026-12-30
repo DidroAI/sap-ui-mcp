@@ -373,6 +373,25 @@ describe("install --skills: Claude Code's subagents", () => {
     expect(existsSync(join(cwd, ".claude"))).toBe(false);
   });
 
+  test("install and init refuse an option they do not have, with exit 2, and write nothing", () => {
+    const run = (...args: string[]) => spawnSync(process.execPath, [join(ROOT, "src", "cli.ts"), ...args], { cwd, env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: "" }, encoding: "utf8", timeout: 30_000 });
+    // .bun is Bun's own cache and Library macOS's own folder, not the command's.
+    const made = () => [cwd, home].flatMap((d) => readdirSync(d)).filter((f) => f !== ".bun" && f !== "Library");
+    expect(made()).toEqual([]);
+    for (const [args, said] of [
+      [["install", "--skills", "--dryrun"], "Unknown option --dryrun: did you mean --dry-run?"],
+      [["install", "--skills", "--dry-run=yes"], "--dry-run takes no value"],
+      [["install", "--skills", "codex"], 'Unexpected "codex".'],
+      [["init", "--yes", "--dry-rum"], "Unknown option --dry-rum: did you mean --dry-run?"],
+      [["init", "--yes", "--help"], "Usage: sap-ui-automation init"],
+    ] as const) {
+      const r = run(...args);
+      expect([r.status, r.stdout]).toEqual([2, ""]);
+      expect(r.stderr).toContain(said);
+    }
+    expect(made()).toEqual([]);
+  }, 60_000);
+
   test("the command: Claude Code gets each test agent once, as a subagent; Codex and Cursor get their skills; without --skills, the usage and exit 2", () => {
     const cli = join(ROOT, "src", "cli.ts");
     const run = (...args: string[]) => spawnSync(process.execPath, [cli, "install", ...args], { cwd, env: { ...process.env, HOME: home, USERPROFILE: home, CLAUDE_CONFIG_DIR: "" }, encoding: "utf8", timeout: 30_000 });

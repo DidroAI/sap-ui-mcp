@@ -43,8 +43,12 @@ const VIEW_SAYS: [Dead, RegExp][] = [
  * Where an answer's own words start: after the line of a call that waited for another (queue.ts waitedLine), after
  * "Not run: ", or after a batch's "Ran 2 of 3 actions. Stopped: action 3 ({...}) failed: " (the action is the
  * agent's own JSON, up to the first ") failed: " or ") did not run: "). Nothing of the SAP screen comes before it.
+ * Or in the reason of an action that ran and whose screen could not be read (answers.ts unreadAfter): after the
+ * action's own line, or after a batch's "Stopped: after action 2: ".
  */
-const HEAD = String.raw`^(?:\(This call waited [^\n]*\)\n)?(?:Not run: |Ran (?:the \w+ and )?\d+ of \d+ actions\. Stopped: action \d+ \((?:(?!\) (?:did not run|failed|was refused)\b)[^\n])*\) (?:did not run|failed): )?`;
+const UNREAD = String.raw`[Ii]t ran(?: and may have written)?, but the screen after it could not be read \(`;
+const RAN = String.raw`Ran (?:the \w+ and )?\d+ of \d+ actions\. Stopped: `;
+const HEAD = String.raw`^(?:\(This call waited [^\n]*\)\n)?(?:Not run: |${RAN}action \d+ \((?:(?!\) (?:did not run|failed|was refused)\b)[^\n])*\) (?:did not run|failed): |${RAN}after action \d+(?:, whose warning "W: [^\n]*" Enter accepted)?: ${UNREAD}|[^\n]*\n${UNREAD})?`;
 const starts = (words: string): RegExp => new RegExp(HEAD + words);
 
 /** The errors of a call that say so, where the answer starts. */

@@ -7,7 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import { Ledger, stateHome } from "../../src/ledger.js";
-import { exportCommand, replayCommand } from "../../src/record/cli.js";
+import { checksCommand, exportCommand, importCommand, replayCommand } from "../../src/record/cli.js";
 import { registerCodeTools } from "../../src/record/code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, toCalm } from "../../src/record/export/index.js";
 import { tsString } from "../../src/record/export/playwright.js";
@@ -21,6 +21,7 @@ import { tidy } from "../../src/record/tidy.js";
 import { registerRecordTools } from "../../src/record/tools.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
+import { onFakeClock } from "../helpers/advancing-fake-clock.js";
 import { DETAILS, FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
 import { messyRun } from "../helpers/tidy-fixtures.js";
 import { tempDirs } from "../helpers/tmp.js";
@@ -367,6 +368,64 @@ describe("sap_record", () => {
     expect(resultText(r).split("\n")[0]).toStartWith("PASS  late");
   });
 
+  test("SAP still working when the wait is over: the step fails, may have written, and nothing is sent after it", async () => {
+    const { sap, test: t, policy } = await recordCreateAndDisplay();
+    // The save's own checks would hold on any screen: only SAP's answer is missing.
+    const bare = structuredClone(t);
+    delete bare.steps[4]!.expect;
+    delete bare.steps[4]!.capture;
+    const busyFrom = (at: (a: { do: string; key?: unknown }) => boolean) => {
+      const d = sap.driver();
+      const act = d.act;
+      d.act = (a) => {
+        sap.lag = at(a) ? Number.POSITIVE_INFINITY : 0;
+        return act(a);
+      };
+      return d;
+    };
+    sap.acts = [];
+    const save = await onFakeClock(() => replay(busyFrom((a) => a.do === "key" && a.key === 11), policy, bare));
+    expect(save.passed).toBe(false);
+    expect(save.steps[4]).toMatchObject({ outcome: "fail", phase: "landing", mayHaveWritten: true });
+    expect(save.steps[4]?.failures[0]).toStartWith("SAP is still working on step 5 (waited 15 s): whether it saved is not known");
+    expect(save.steps[5]?.outcome).toBe("skipped");
+    // The save is the last thing sent: no step after it, no /n.
+    expect(sap.acts.at(-1)).toMatchObject({ do: "key", key: 11 });
+    // A run on a screen SAP still works on sends nothing at all.
+    const sent = sap.acts.length;
+    const again = await onFakeClock(() => replay(sap.driver(), policy, bare));
+    expect(again.aborted).toStartWith("SAP is still working on a step sent before (waited 15 s)");
+    expect(sap.acts.length).toBe(sent);
+  });
+
+  test("SAP's answer lost on the connection (DIAG method): the step fails, may have written, and nothing is sent after it", async () => {
+    const { sap, test: t, policy } = await recordCreateAndDisplay();
+    const bare = structuredClone(t);
+    delete bare.steps[4]!.expect;
+    delete bare.steps[4]!.capture;
+    delete bare.steps[4]!.after;
+    const d = sap.driver();
+    const { act, look } = d;
+    // The screen from before the save, with the NOTE only the first look gives.
+    let old: string | undefined;
+    let told = false;
+    d.act = async (a) => {
+      if (a.do === "key" && a.key === 11) old = sap.view();
+      return act(a);
+    };
+    d.look = async (o) => {
+      if (old === undefined) return look(o);
+      const note = told ? "" : "\nNOTE SAP's answer to the last step was lost or could not be read on the connection: this is the last screen read whole.";
+      told = true;
+      return old + note;
+    };
+    sap.acts = [];
+    const r = await replay(d, policy, bare, { pollMs: 5 });
+    expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "landing", mayHaveWritten: true });
+    expect(r.steps[4]?.failures[0]).toStartWith("SAP's answer to step 5 was lost on the connection: whether it saved is not known");
+    expect(sap.acts.at(-1)).toMatchObject({ do: "key", key: 11 });
+  });
+
   test("a captured value is the variable in the steps after it, and not in the step that made it", async () => {
     const { test: t } = await recordCreateAndDisplay();
     expect(t.variables.order?.value).toBe("5001");
@@ -625,6 +684,114 @@ async function recordDisplay() {
   await s.rec("stop");
   return { ...s, test: await s.file("display.saptest.json") };
 }
+
+describe("the options of replay, export, import and checks", () => {
+  test("an option replay does not have is refused with the closest one, before a session is looked for", async () => {
+    const { dir, policy } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const none = () => {
+      throw new Error("a surface was asked for");
+    };
+    const run = (...args: string[]) => replayCommand([file, ...args], none, policy, () => {});
+    await expect(run("--verfy")).rejects.toThrow("Unknown option --verfy: did you mean --verify?");
+    await expect(run("--until-writes")).rejects.toThrow("Unknown option --until-writes: did you mean --until-write?");
+    await expect(run("--dry-run")).rejects.toThrow(/^Unknown option --dry-run\.\nUsage: sap-ui-automation replay <file>.*\[--verify\]/);
+    await expect(run("-s", "2")).rejects.toThrow("Unknown option -s.");
+    await expect(run("--verify=5")).rejects.toThrow('--verify takes no value (got "--verify=5")');
+    for (const args of [["--junit"], ["--junit="], ["--junit", "--json"]]) await expect(run(...args)).rejects.toThrow("--junit needs a value: --junit <value> or --junit=<value>");
+    // Right options: only then the surfaces.
+    await expect(run("--verify", "--from=5")).rejects.toThrow("a surface was asked for");
+  });
+
+  test("--flag=value is --flag value", async () => {
+    const { dir, sap, policy } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const report = join(dir, "r.xml");
+    sap.acts = [];
+    expect(await replayCommand([file, "--var=customer=3300", `--junit=${report}`], [sap], policy, () => {})).toBe(0);
+    expect(sap.acts.find((a) => a.id === "ctxtZORD-KUNNR")?.value).toBe("3300");
+    expect(await readFile(report, "utf8")).toContain("<testsuite");
+    const out: string[] = [];
+    expect(await exportCommand([file, "--to=gherkin", "--out=-"], (l) => out.push(l))).toBe(0);
+    expect(out.join("\n")).toContain("Feature:");
+  });
+
+  test("export, import and checks refuse one too, and write nothing", async () => {
+    const { dir } = await recordCreateAndDisplay();
+    const file = join(dir, "create-and-display.saptest.json");
+    const before = await readdir(dir);
+    await expect(exportCommand([file, "--to", "vbs", "--ouput", "x.vbs"], () => {})).rejects.toThrow("Unknown option --ouput: did you mean --out?");
+    await expect(exportCommand([file, "--to", "vbs", "--overwrite"], () => {})).rejects.toThrow("Unknown option --overwrite.");
+    await expect(importCommand([join(dir, "a.vbs"), "--nmae=x"], () => {})).rejects.toThrow("Unknown option --nmae: did you mean --name?");
+    await expect(checksCommand([file, "--acept", "all"], () => {})).rejects.toThrow("Unknown option --acept: did you mean --accept?");
+    expect(await readdir(dir)).toEqual(before);
+  });
+});
+
+describe("replay: the screen is read again right before each action", () => {
+  /** SAP changes the screen once the guard has judged `on`: what the look right before the act shows then. */
+  const changing = (sap: FakeSap, on: (a: { do: string; key?: unknown }) => boolean, change: (view: string) => string) => {
+    const d = sap.driver();
+    const { look, assess } = d;
+    const looks: { fresh: boolean }[] = [];
+    let changed = false;
+    d.assess = async (a, o) => {
+      const rated = await assess(a, o);
+      if (on(a)) changed = true;
+      return rated;
+    };
+    d.look = async (o) => {
+      looks.push({ fresh: o?.fresh === true });
+      const view = await look(o);
+      return changed ? change(view) : view;
+    };
+    return { d, looks };
+  };
+  const isSave = (a: { do: string; key?: unknown }) => a.do === "key" && a.key === 11;
+
+  test("a popup that opens after Save was judged: Save is not sent, and the step did not write", async () => {
+    const { test: t, sap, policy } = await recordCreateAndDisplay();
+    const orders = sap.orders.size;
+    const { d } = changing(sap, isSave, (v) => `${v}\nWINDOW wnd[1]  "Post document?"\nwnd[1]/usr/btnSPOP-OPTION1  button  Yes`);
+    sap.acts = [];
+    const r = await replay(d, policy, t, { pollMs: 5 });
+    expect(r.passed).toBe(false);
+    expect(r.steps[4]).toMatchObject({ outcome: "fail", phase: "act" });
+    expect(r.steps[4]?.mayHaveWritten).toBeUndefined();
+    expect(r.steps[4]?.failures.join()).toContain("the screen changed after");
+    expect(r.steps[4]?.failures.join()).toContain("Nothing was sent");
+    expect(sap.acts.some(isSave)).toBe(false);
+    expect(sap.orders.size).toBe(orders);
+  });
+
+  test("a message that comes late on the same screen: the action is judged again and sent; Save not after a warning, an error or a message that says it saved", async () => {
+    const saying = (m: string) => (v: string) => `${v}\nwnd[0]/sbar  status  ${m}`;
+    const late = saying("S: Data was read");
+    const one = await recordCreateAndDisplay();
+    let once = true;
+    const enter = changing(one.sap, (a) => a.do === "key" && a.key === 0 && once && !(once = false), late);
+    one.sap.acts = [];
+    const r = await replay(enter.d, one.policy, { ...one.test, steps: one.test.steps.slice(0, 4) }, { pollMs: 5 });
+    expect(one.sap.acts.some((a) => a.do === "key" && a.key === 0)).toBe(true);
+    expect(r.steps[3]?.phase).not.toBe("act");
+    for (const [message, goes] of [["S: Data was read", true], ["W: Check the date", false], ["E: Enter a date", false], ["S: Order 5001 has been saved", false]] as const) {
+      const two = await recordCreateAndDisplay();
+      const save = changing(two.sap, isSave, saying(message));
+      two.sap.acts = [];
+      const w = await replay(save.d, two.policy, two.test, { pollMs: 5 });
+      expect([message, two.sap.acts.some(isSave)]).toEqual([message, goes]);
+      if (!goes) expect(w.steps[4]?.failures.join()).toContain("the screen changed after");
+    }
+  });
+
+  test("it costs one look per action, read without waiting", async () => {
+    const { test: t, sap, policy } = await recordCreateAndDisplay();
+    const { d, looks } = changing(sap, () => false, (v) => v);
+    sap.acts = [];
+    expect((await replay(d, policy, t, { pollMs: 5 })).passed).toBe(true);
+    expect(looks.filter((l) => l.fresh).length).toBe(sap.acts.length);
+  });
+});
 
 describe("replay: windows the recording does not have", () => {
   const info = { title: "Information", text: "Consider the subsequent documents" };

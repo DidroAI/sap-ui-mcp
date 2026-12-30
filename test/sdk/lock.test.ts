@@ -1,8 +1,9 @@
 /** Lock files and verified mode (sdk/lock.ts, sdk/verify.ts), and runVerified (sdk/cached.ts) over code and over a recording, on the fake SAP. */
 import { describe, expect as bunExpect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { parseTest, type SapTest } from "../../src/record/format.js";
+import { ActionError } from "../../src/core/types.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, type ReplayDrift, runVerified, type Sap } from "../../src/sdk/index.js";
 import { configFor } from "../../src/runner/config.js";
 import { runTests } from "../../src/runner/run.js";
@@ -290,6 +291,196 @@ describe("runVerified of a recording: the cache, and the fallback at drift", () 
     const r2 = await runVerified(sap2, file, { fallback: () => { throw new Error("must not be called"); } });
     bunExpect(r2.passed).toBe(true);
     bunExpect(r2.fallbacks).toBe(0);
+  });
+
+  test("a save that ran and drifted: the fallback is told it may have written, and no repair of it saves again", async () => {
+    const fake = new FakeSap();
+    const at = { format: FORMAT, name: "create", recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui" }, start: {}, variables: {} } as const;
+    const t: SapTest = {
+      ...at,
+      steps: [
+        { action: { do: "okcode", value: "/nZA01" } },
+        { action: { do: "set", id: "ctxtZORD-KUNNR", value: "2200" } },
+        { action: { do: "key", key: 0 } },
+        { action: { do: "key", key: 11 }, risk: "commit", expect: [{ check: "status", op: "equals", value: "Order 4999 has been saved" }] },
+      ],
+    };
+    const orders = fake.orders.size;
+    const sap = await connect({ surfaces: [fake], write: "on" });
+    const seen: ReplayDrift[] = [];
+    const r = await runVerified(sap, t, {
+      fallback: (d) => {
+        seen.push(d);
+        return { why: "save it", actions: [{ do: "key", key: 11 }], place: d.attempt ? "before" : "instead" };
+      },
+    });
+    bunExpect(r.passed).toBe(false);
+    bunExpect(seen.map((d) => [d.step, d.phase, d.mayHaveWritten, d.attempt])).toEqual([
+      [4, "check", true, 0],
+      [4, bunExpect.any(String), true, 1],
+    ]);
+    bunExpect(seen[1]?.failures[0]).toContain("this step was sent and may have written to SAP");
+    bunExpect(fake.orders.size).toBe(orders + 1);
+    await sap.close();
+  });
+
+  test("two repairs after a save that ran: the error the first led to is no answer to the save, and the second does not save again", async () => {
+    const fill = [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }, { do: "key", key: 11 }];
+    const answers = () => {
+      const left = [{ why: "go on", place: "after" as const, actions: [{ do: "key", key: 0 }] }, { why: "fill it in", place: "after" as const, actions: fill }];
+      return () => left.shift();
+    };
+    const steps = [{ action: { do: "okcode", value: "/nZA01" } }, { action: fill[0] }, { action: fill[1] }, { action: fill[2], risk: "commit", expect: [{ check: "status", op: "equals", value: "Order 4999 has been saved" }] }];
+    const t = { format: FORMAT, name: "create", recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui" }, start: {}, variables: {}, steps } as unknown as SapTest;
+    const fake = new FakeSap();
+    const orders = fake.orders.size;
+    const r = await runVerified(await connect({ surfaces: [fake], write: "on" }), t, { fallback: answers() });
+    bunExpect([r.passed, r.fallbacks, fake.orders.size]).toEqual([false, 2, orders + 1]);
+    // Code against its lock: the save leads to another screen than the lock holds.
+    const lock = join(await tmp(), "save.sap.lock.json");
+    const code = async (sap: Sap) => {
+      await sap.okcode("/nZA01");
+      await sap.set("ctxtZORD-KUNNR", "2200");
+      await sap.key(0);
+      await sap.key(11);
+    };
+    bunExpect((await runVerified(await connect({ surfaces: [new FakeSap()], write: "on" }), code, {}, { lock })).passed).toBe(true);
+    const held = JSON.parse(await readFile(lock, "utf8"));
+    const [entry] = Object.values(held.tests) as { steps: { paths: { after: { screen: string } }[][] }[] }[];
+    entry!.steps.at(-1)!.paths[0]!.at(-1)!.after.screen = "900";
+    await writeFile(lock, JSON.stringify(held));
+    const other = new FakeSap();
+    const c = await runVerified(await connect({ surfaces: [other], write: "on" }), code, {}, { lock, fallback: answers() });
+    bunExpect([c.passed, c.fallbacks, other.orders.size]).toEqual([false, 2, orders + 1]);
+    bunExpect(c.drift?.tried[1]).toContain("the recorded write already ran");
+  });
+
+  const ENTER = { do: "key", key: 0 };
+  const FILL = [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, ENTER, { do: "key", key: 11 }];
+  const inTurn = (...repairs: { place: "before" | "instead" | "after"; actions: Record<string, unknown>[] }[]) => {
+    const left = repairs.map((x) => ({ why: "x", ...x }));
+    return () => left.shift();
+  };
+  /** okcode, customer, Enter, Save; `last` for the save. */
+  const creating = (...last: SapTest["steps"]): SapTest =>
+    ({ format: FORMAT, name: "create", recorded: { at: "2026-01-02T03:04:05.000Z", surface: "webgui" }, start: {}, variables: {}, steps: [{ action: { do: "okcode", value: "/nZA01" } }, { action: FILL[0] }, ...last] }) as SapTest;
+  const number = [{ check: "status" as const, op: "equals" as const, value: "Order 4999 has been saved" }];
+
+  test("a repair's write counts whatever the guard rated it, or when a popup came with the save: a second repair does not save again", async () => {
+    // An Enter that posts, answered with an error at first.
+    const enters = new FakeSap();
+    let refused = false;
+    enters.acting = (a, act) => {
+      if (a.do !== "key" || a.key !== 0) return act(a);
+      if (!refused) {
+        refused = true;
+        enters.status = "E: Try again";
+        return "key Enter";
+      }
+      const note = act(a);
+      return enters.screen === "200" ? act({ do: "key", key: 11 }) : note;
+    };
+    const seen: ReplayDrift[] = [];
+    const next = inTurn({ place: "after", actions: [ENTER] }, { place: "instead", actions: [FILL[0]!, ENTER] });
+    const one = await connect({ surfaces: [enters], write: "on" });
+    const r = await runVerified(one, creating({ action: ENTER, risk: "navigate", expect: number }), { fallback: (d) => (seen.push(d), next()) });
+    bunExpect([r.passed, r.fallbacks, enters.orders.size]).toEqual([false, 2, 2]);
+    bunExpect(seen.map((d) => d.mayHaveWritten)).toEqual([undefined, true]);
+    bunExpect(one.mayHaveWritten).toBe("sap.key(0)");
+    // The save message with a question, whose answer leads to an error.
+    const asks = new FakeSap();
+    asks.acting = (a, act) => {
+      const open = asks.popups.length;
+      const note = act(a);
+      if (a.do === "key" && a.key === 11) asks.popups = [{ title: "Output", text: "Print the order now?", question: true }];
+      if (open && !asks.popups.length) asks.status = "E: No printer is set for this user";
+      return note;
+    };
+    const answered = await runVerified(await connect({ surfaces: [asks], write: "on" }), creating({ action: ENTER }, { action: FILL[2]!, risk: "commit", after: { transaction: "ZA01", program: "SAPMZA01", screen: "100" } }), {
+      fallback: inTurn({ place: "after", actions: [{ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" }] }, { place: "after", actions: FILL }),
+    });
+    bunExpect([answered.passed, answered.fallbacks, asks.orders.size]).toEqual([false, 2, 2]);
+  });
+
+  test("code against its lock: a write counts from when it is sent, and by SAP's message that it saved", async () => {
+    const dir = await tmp();
+    const run = async (name: string, code: (sap: Sap) => Promise<void>, acting: (fake: FakeSap) => FakeSap["acting"], fallback: ReturnType<typeof inTurn>) => {
+      const lock = join(dir, `${name}.sap.lock.json`);
+      bunExpect((await runVerified((await session()).sap, code, {}, { lock })).passed).toBe(true);
+      const { fake, sap } = await session();
+      fake.acting = acting(fake);
+      return { fake, r: await runVerified(sap, code, {}, { lock, fallback }) };
+    };
+    const save = async (sap: Sap) => {
+      await sap.okcode("/nZA01");
+      await sap.set("ctxtZORD-KUNNR", "2200");
+      await sap.key(0);
+      await sap.key(11);
+    };
+    const isSave = (a: { do: string; key?: unknown }) => a.do === "key" && a.key === 11;
+    // The code's own save went through and then ended in an error.
+    const own = await run("own", save, () => (a, act) => {
+      const note = act(a);
+      if (isSave(a)) throw new Error("timed out");
+      return note;
+    }, inTurn({ place: "instead", actions: FILL }, { place: "after", actions: FILL }));
+    bunExpect([own.r.passed, own.r.fallbacks, own.fake.orders.size]).toEqual([false, 2, 2]);
+    bunExpect(own.r.drift?.message).toContain("it was sent and ended with an error (timed out)");
+    bunExpect(own.r.drift?.tried[1]).toContain("SAP said that it saved");
+    // The key was off, so nothing was sent: a repair stands in for it. Its save went through and ended in an error.
+    let saves = 0;
+    const repairs = await run("repair", save, () => (a, act) => {
+      if (isSave(a) && !saves++) throw new ActionError("SAP GUI refused: The virtual key is not enabled.");
+      const note = act(a);
+      if (isSave(a)) throw new Error("timed out");
+      return note;
+    }, inTurn({ place: "instead", actions: [FILL[2]!] }, { place: "instead", actions: FILL }));
+    bunExpect([repairs.r.passed, repairs.r.fallbacks, repairs.fake.orders.size]).toEqual([false, 2, 2]);
+    bunExpect(repairs.r.drift?.tried[1]).toContain('a repair of where it led is "after"');
+    // An Enter that posts: the repair's saved, the next repair does not send it again.
+    let enters = 0;
+    const posts = await run("posts", async (sap) => {
+      await sap.okcode("/nZA01");
+      await sap.set("ctxtZORD-KUNNR", "2200");
+      await sap.key(0);
+    }, (fake) => (a, act) => {
+      if (a.do !== "key" || a.key !== 0) return act(a);
+      if (!enters++) {
+        fake.status = "E: Try again";
+        return "key Enter";
+      }
+      const note = act(a);
+      return fake.screen === "200" ? act({ do: "key", key: 11 }) : note;
+    }, inTurn({ place: "after", actions: [ENTER] }, { place: "after", actions: FILL.slice(0, 2) }));
+    bunExpect([posts.r.passed, posts.r.fallbacks, posts.fake.orders.size]).toEqual([false, 2, 2]);
+    bunExpect(posts.r.drift?.tried[1]).toContain("sending it again could save twice");
+    // The same Enter in the code, that saved and then ended in an error.
+    const threw = await run("threw", async (sap) => {
+      await sap.okcode("/nZA01");
+      await sap.set("ctxtZORD-KUNNR", "2200");
+      await sap.key(0);
+    }, () => (a, act) => {
+      if (a.do !== "key" || a.key !== 0) return act(a);
+      act(a);
+      act({ do: "key", key: 11 });
+      throw new Error("timed out");
+    }, inTurn({ place: "instead", actions: FILL.slice(0, 2) }, { place: "after", actions: FILL.slice(0, 2) }));
+    bunExpect([threw.r.passed, threw.r.fallbacks, threw.fake.orders.size]).toEqual([false, 2, 2]);
+  });
+
+  test("a runner test whose runVerified of a recording saved and then failed is not retried", async () => {
+    const dir = await tmp();
+    const file = join(dir, "create.saptest.json");
+    await writeFile(file, serializeTest(creating({ action: ENTER }, { action: FILL[2]!, risk: "commit", expect: number })));
+    const [RUNNER, SDK] = ["runner", "sdk"].map((x) => JSON.stringify(join(import.meta.dir, `../../src/${x}/index.ts`)));
+    await writeFile(
+      join(dir, "create.sap.ts"),
+      `import { test } from ${RUNNER};\nimport { runVerified } from ${SDK};\ntest("creates", async ({ sap }) => {\n  const r = await runVerified(sap, ${JSON.stringify(file)});\n  if (!r.passed) throw new Error("failed");\n});\n`,
+    );
+    const fake = new FakeSap();
+    const r = await runTests({ config: { ...(await configFor(dir)), use: { write: "on" } }, surfaces: [fake], retries: 1 });
+    bunExpect([r.tests[0]?.attempts.length, fake.orders.size]).toEqual([1, 2]);
+    bunExpect(r.tests[0]?.attempts[0]?.noRetry).toContain("it sent sap.key(11), which may have written to SAP");
   });
 
   test("no fallback, or a fallback that gives up: the run fails at the drifting step", async () => {

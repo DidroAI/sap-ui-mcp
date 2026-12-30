@@ -61,6 +61,17 @@ describe("a search with no hit is an answer: 0 rows, with the filters used", () 
     }
   });
 
+  test("the screen after F8 cannot be read: F8 ran, and the answer says to look", async () => {
+    const { sap, call } = await setup();
+    const look = sap.look.bind(sap);
+    sap.look = async (o) => {
+      if (steps(sap).at(-1) === "key F8") throw new Error("the tab closed.");
+      return look(o);
+    };
+    const r = await call({ do: "readTable", table: "T001", where: { LAND1: "US" } });
+    expect(r).toEqual({ error: true, text: "readTable T001 stopped after key F8, which ran: the tab closed. The screen could not be read: look at it (sap_look) before you send anything." });
+  });
+
   test("any other E after F8 stays an error with SAP's words", async () => {
     const { sap, call } = await setup();
     sap.noHit = "E: You are not authorized to display table T001";

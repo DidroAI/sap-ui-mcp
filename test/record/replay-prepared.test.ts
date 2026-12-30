@@ -14,7 +14,7 @@ import { policyFromEnv, preparedStep } from "../../src/core/guard.js";
 import type { Assessment } from "../../src/core/types.js";
 import { replayCommand } from "../../src/record/cli.js";
 import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
-import { readReceipt } from "../../src/record/receipts.js";
+import { notPreparedHere, readReceipt } from "../../src/record/receipts.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { junit, replay, resultText } from "../../src/record/replay.js";
 import { configFor } from "../../src/runner/config.js";
@@ -366,6 +366,40 @@ describe("the replay command", () => {
     await expect(replayCommand([path, "--verify"], [sap], off, () => {}, undefined, state)).rejects.toThrow("its last run passed");
   });
 
+  test("--verify on another client, system or surface than the PREPARED run's: refused with both named, nothing sent, the receipt stays", async () => {
+    const { sap, path, dir } = await recorded();
+    const state = join(dir, "state");
+    const receipt = async () => readReceipt(state, path, parseTest(await readFile(path, "utf8")));
+    expect(await replayCommand([path], [sap], off, () => {}, undefined, state)).toBe(1);
+    const prepared = await receipt();
+    // The save shows on the screen of each session: only where the session is differs.
+    await personSaves(sap);
+    const home = { ...sap.info };
+    sap.acts = [];
+    const was = `the PREPARED run was on ${home.system}/${home.client} (webgui), and this session is`;
+    for (const [there, said] of [
+      [{ client: "100" }, `${was} ${home.system}/100 (webgui)`],
+      [{ system: "XYZ" }, `${was} XYZ/${home.client} (webgui)`],
+    ] as const) {
+      sap.info = { ...home, ...there };
+      for (const args of [["--verify"], ["--verify", "--from", "5"]]) await expect(replayCommand([path, ...args], [sap], off, () => {}, undefined, state)).rejects.toThrow(said);
+      expect(await receipt()).toEqual(prepared);
+    }
+    await expect(replayCommand([path, "--verify"], [new FakeSap("sapgui", home.system)], off, () => {}, undefined, state)).rejects.toThrow("and this session is ABA/800 (sapgui)");
+    expect(sap.acts).toEqual([]);
+    // Without a receipt nothing says where it was prepared: --from names the step, as before.
+    sap.info = { ...home, client: "100" };
+    expect(await replayCommand([path, "--verify", "--from", "5"], [sap], off, () => {}, undefined, join(dir, "none"))).toBe(0);
+  });
+
+  test("where a run was PREPARED: a part the receipt or the session does not say is not compared", () => {
+    const at = { system: "ABA", client: "800", surface: "webgui" };
+    expect(notPreparedHere({ system: "ABA/800", surface: "webgui" }, at)).toBeUndefined();
+    for (const system of ["?", "ABA", "?/800"]) expect(notPreparedHere({ system, surface: "webgui" }, at)).toBeUndefined();
+    expect(notPreparedHere({ system: "ABA/800", surface: "webgui" }, { surface: "webgui" })).toBeUndefined();
+    expect(notPreparedHere({ system: "ABA/800", surface: "webgui" }, { ...at, client: "100" })).toContain("ABA/100");
+  });
+
   // Review of 0.9.0: a failed --verify (or --from) left with /n as any failed run, and dropped the input left for the person.
   test("--verify before the person saved: exit code 1, not saved yet; no /n, the session stays on the PREPARED screen", async () => {
     const { sap, path, dir } = await recorded();
@@ -423,6 +457,12 @@ describe("sap_replay", () => {
     const saves = made.sap.acts.filter(SAVE).length;
     expect(await readReceipt(state, path, parseTest(await readFile(path, "utf8")))).toMatchObject({ latest: { status: "prepared", prepared: 5 } });
     await personSaves(made.sap);
+    const home = made.sap.info;
+    made.sap.info = { ...home, client: "100" };
+    const other = await call({ name: "Create and display", from: 5, verify: true, variables: {} });
+    expect(other.error).toBe(true);
+    expect(other.text).toContain("the PREPARED run was on ABA/800 (webgui), and this session is ABA/100 (webgui)");
+    made.sap.info = home;
     const v = await call({ name: "Create and display", from: 5, verify: true });
     expect(v.error).toBe(false);
     expect(v.text).toStartWith("PASS");

@@ -111,6 +111,18 @@ async function receiptOf(state: string, file: string): Promise<{ path: string; f
 }
 
 /**
+ * Why a verify may not judge this session for a PREPARED run: another system, client or surface than that run's. The
+ * step was prepared, and saved by the person, there. Undefined when they agree; a part one of them does not say is not
+ * compared (receipts of runs that could not read it).
+ */
+export function notPreparedHere(prepared: { system: string; surface: string }, now: { system?: string | undefined; client?: string | undefined; surface: string }): string | undefined {
+  const [system = "", client = ""] = prepared.system.split("/");
+  const differs = (a: string, b: string | undefined) => !!a && !!b && a !== "?" && b !== "?" && a.toUpperCase() !== b.toUpperCase();
+  if (!differs(system, now.system) && !differs(client, now.client) && !differs(prepared.surface, now.surface)) return undefined;
+  return `the PREPARED run was on ${prepared.system} (${prepared.surface}), and this session is ${now.system ?? "?"}${now.client ? `/${now.client}` : ""} (${now.surface}): what the person saved is there, not here. Nothing was judged. Verify on the session of that run`;
+}
+
+/**
  * Writes the receipt of one replay of `test`, read from `file` before the run.
  * A resumed or repaired run (`asked`, or the result) writes none. Throws when it cannot: the caller says so and goes on.
  */
@@ -123,6 +135,9 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
   const before = verify ? await readAt(path, full, revision) : undefined;
   // The step the person did, not shown to be saved (replay.ts): the receipt stays PREPARED, to verify again.
   if (verify && (before?.latest.status !== "prepared" || before.latest.prepared !== asked.from || result.aborted || result.steps[0]?.outcome !== "pass")) return;
+  // Nor by a run on another system: that says nothing of the PREPARED one.
+  const [system, client] = result.system.split("/");
+  if (before && notPreparedHere(before.latest, { system, client, surface: result.surface })) return;
   privateDir(receiptsDir(state), process.platform);
   const passed = result.passed && !result.aborted;
   const status = passed ? "passed" : result.prepared ? "prepared" : "failed";

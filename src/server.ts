@@ -21,7 +21,7 @@ import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlas
 import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
-import { fail, labelOn, statusTop, submits, text, withStatus } from "./answers.js";
+import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
@@ -561,7 +561,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
   const stuck = new Stuck(Date.now, stuckMinMs);
   /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
-  const callOn = new AsyncLocalStorage<{ session?: SessionInfo }>();
+  const callOn = new AsyncLocalStorage<{ session?: SessionInfo; found: Map<string, SessionInfo> }>();
   /**
    * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
    * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
@@ -571,7 +571,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
    */
   async function watched(call: () => Promise<CallToolResult>): Promise<CallToolResult> {
     const mark = views.mark;
-    const on: { session?: SessionInfo } = {};
+    const on: { session?: SessionInfo; found: Map<string, SessionInfo> } = { found: new Map() };
     const r = await callOn.run(on, call);
     const first = r.content[0];
     if (!on.session || first?.type !== "text") return r;
@@ -579,11 +579,20 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     return text === first.text ? r : { ...r, content: [{ ...first, text }, ...r.content.slice(1)] };
   }
 
-  /** The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`). */
+  /**
+   * The session a call on `ref` is for, found without opening it; the first one a call finds is the one it runs on (`watched`).
+   * Found once per call: sap_act asks several times (what "app" means, then the action), and a sap_use of a parallel call
+   * in between must not move it to another session. A session the call itself opens is named by its own id.
+   */
   async function targetOf(ref: string | undefined): Promise<SessionInfo> {
-    const info = await registry.target(ref);
     const call = callOn.getStore();
-    if (call) call.session ??= info;
+    const found = call?.found.get(ref ?? "");
+    if (found) return found;
+    const info = await registry.target(ref);
+    if (call) {
+      call.session ??= info;
+      call.found.set(ref ?? "", info);
+    }
     return info;
   }
 
@@ -1101,6 +1110,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const logon = desktopLogon(source);
     if (source.surface === "sapgui" && !logon) return fail("Cannot identify this SAP GUI logon. List sessions with sap_sessions.");
     const release = logon ? await lockDesktopOpen() : undefined;
+    /** What the okcode did, once it was sent. */
+    let ran: string | undefined;
     const limitResult = (v: string, ran: number) => {
       const next = source.surface === "webgui"
         ? "Use a separate tab opened from the system’s normal Web GUI start URL, then list sap_sessions and verify its ID."
@@ -1117,6 +1128,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
       if (sessionLimitShown(initialView)) return limitResult(initialView, 0);
       const { note, entry } = await runWithHistory(source.id, action, () => recorder.act(d, action, risk, () => d.act(action)));
       const done = shortNote(note);
+      ran = done;
       const line = codeLine() ? `\ncode: ${codeOf(action)}` : "";
       const afterCommand = await d.look({ compact: true });
       entry.outcome = screenOf(afterCommand);
@@ -1164,6 +1176,13 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         : "Could not verify a new session at the requested transaction within 5 s.";
       const msg = `${done}\n${why} This is still the previous session. Source: ${source.id}. List sap_sessions before retrying.${line}\n\n${views.present(source.id, v, true)}`;
       return withData(fail(msg), data(() => ({ ...ranOn(v), sessionOpen: { source: source.id, outcome: ambiguous ? "ambiguous" : "timeout" } })));
+    } catch (e) {
+      if (ran === undefined) throw e;
+      // It was sent: another /o would open one more session.
+      return withData(
+        fail(`${ran}\nIt ran, but what it opened could not be read (${reasonOf(e)}). A new session may be open: list sap_sessions before you send it again. Source: ${source.id}.`),
+        data(() => ({ ran: 1, total: 1, screen: {}, sessionOpen: { source: source.id, outcome: "needs_attention" } })),
+      );
     } finally {
       await release?.();
     }
@@ -1225,7 +1244,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
         if (result.isError) return recover(body, result.structuredContent);
         const current = await registry.session(child).catch(() => undefined);
-        if (!current || !sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
+        if (!current) return recover(`/n${transaction} was sent, but the new tab could not be read after it, so its logon is not verified.`, result.structuredContent);
+        if (!sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
         if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.use(child, agentOf(call));
@@ -1330,7 +1350,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled, agent?: string): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled, agent?: string, draft = false): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -1355,8 +1375,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const gone = d.closed?.();
     if (gone) return withData(text(`${done}${line}`), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "closed", text: gone }, screen: {} })));
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
-    const after = await d.refresh().catch(() => undefined);
-    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
+    let lost: unknown;
+    const after = await d.refresh().catch((e: unknown) => {
+      lost = e;
+      return undefined;
+    });
+    if (expectedLogon && after && !sameWebGuiLogon(expectedLogon, after)) {
       entry.outcome = { error: changedTab };
       return fail(changedTab);
     }
@@ -1370,7 +1394,17 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    const first = await d.look({ compact: true });
+    // A new tab whose logon could not be read is not verified, whatever its screen says.
+    const read = expectedLogon && !after ? { error: lost } : await readAfter(() => d.look({ compact: true }), lost);
+    if ("error" in read) {
+      // The action ran: no failure (failedOn), whose answer would have the agent send it again.
+      const why = unreadAfter(read.error, risk === "commit" || draft);
+      actShown.delete(session);
+      const msg = `${done}\n${why[0]?.toUpperCase()}${why.slice(1)}.${line}`;
+      // In a new tab the logon is checked on this screen (openRequestedSession): not opened as asked.
+      return withData(expectedLogon ? fail(msg) : text(msg), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "unread", text: why }, screen: {} })));
+    }
+    const first = read.view;
     const sent = submits(action, d.stayedInPage?.() === true);
     // A report's list the action led to, whole (reportRows): not after a write, nor after a step SAP says saved (its read
     // could hide that message, SAP-256), nor when the screen is the one judged, nor when the action's own note says its
@@ -1561,7 +1595,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           // An id written nearly right: the act goes to the control the guard judged (asJudged).
           const acting = asJudged(j.action, assessment);
           const label = labelOn(views.lastComplete(info.id), acting.id);
-          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled, agent).catch((e: unknown) =>
+          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled, agent, assessment.changesDraft).catch((e: unknown) =>
             // The read from before is not the screen: judged again. The screen could not be read: said as when the judge's read fails.
             e instanceof JudgeAgain ? (e.failed === undefined ? undefined : failedOn(at, e.failed)) : e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
           );
