@@ -29,7 +29,7 @@
 import { buttonText, normalizeKey } from "../core/action.js";
 import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../core/ids.js";
 import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
-import { actsIn, codeDecides, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
+import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, namesEnter, namesF2, namesF8, onlyTranslates, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
 import type { MenuEntry } from "./page.js";
@@ -1220,7 +1220,17 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // field test 2026-12-16 CR03): it opens that search help's criteria, as SAP GUI's rule (sapgui/assess.ts).
   if (control && control.kind === "button" && control.window > 0 && control.window === topOf(scene.windows)?.number && sapName(control.id) === "G_SELONE_STATE-BUTTON_TEXT" && !webActsIn(text))
     return navigate(`${named} chooses the value help's search help`);
-  if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) return navigate(`${named} of a selection screen`);
+  // A selection screen's own pushbutton. One that executes is judged as F8 is there (updateRun). Held back: a function named
+  // as one that acts or changes something, "Close" with an object, and a verb that changes what the safe word names. A word
+  // that is only unknown runs here, alone or joined to a safe one ("Date and Period").
+  if (placed && control && control.window === 0 && control.id.includes("/usr/") && isSelectionScreen(scene)) {
+    const executes = control.kind === "button" && !!webActsIn(text) && namesF8(bareText(text));
+    const writes = executes ? updateRun(scene, ctx) : undefined;
+    if (writes) return commit(`${named}: ${writes}`);
+    const words = withoutShortcuts(text);
+    const held = webActsIn(text) ?? changeVerb(words) ?? (safe ? (exitWord(words) ?? changesWhatItNames(words)) : undefined);
+    if (executes || !held) return navigate(`${named} of a selection screen`);
+  }
   // A function named as one that acts, or whose safe word was outweighed (safeText), is held back here too.
   if (control && !safe && !webActsIn(text) && inGotoMenu(control, text, scene, ctx)) return navigate(`${named} is in the Goto menu`);
   // A button of the transaction on a screen that only displays (isDisplayScreen): its own toolbar or the

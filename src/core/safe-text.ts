@@ -318,13 +318,17 @@ const VIEW_NOUN_RE = oneOf(VIEW_NOUN);
 const VIEW_NOUN_LAST_RE = new RegExp(`(?<![\\p{L}\\p{N}])${VIEW_NOUN}[\\s.…]*$`, "iu");
 /** Safe words that name a record or its data: "Clear History", "Reset Status". */
 const RECORD_NOUN_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:\\p{L}*(?:übersicht|historie|status|details?)|${wordsOf("show information").join("|")}|détails?|detalles?)(?![\\p{L}\\p{N}])`, "iu");
+/** A label that leads with a display verb (in German: ends with one) and joins nothing to it. */
+const onlyShows = (t: string) => (SHOW_FIRST_RE.test(t) || SHOW_LAST_RE.test(t)) && !JOINED_RE.test(t);
+/** The verb of a label that changes something in SAP whatever stands beside it (CHANGES_RE): "Settle", "Purge Data". */
+export const changeVerb = (t: string): string | undefined => (onlyShows(t) ? undefined : CHANGES_RE.exec(t)?.[0]);
 /**
  * The verb of a label that changes what its safe word names, or undefined. Not in a label that shows ("Display Reset
  * History"): there it names what is shown, unless something is joined to it ("Display/Maintain Status").
  */
-function changesWhatItNames(t: string): string | undefined {
-  if ((SHOW_FIRST_RE.test(t) || SHOW_LAST_RE.test(t)) && !JOINED_RE.test(t)) return undefined;
-  const changes = CHANGES_RE.exec(t)?.[0];
+export function changesWhatItNames(t: string): string | undefined {
+  if (onlyShows(t)) return undefined;
+  const changes = changeVerb(t);
   if (changes) return changes;
   const back = TAKES_BACK_RE.exec(t)?.[0];
   return back && !(VIEW_NOUN_RE.test(t) && (!RECORD_NOUN_RE.test(t) || VIEW_NOUN_LAST_RE.test(t))) ? back : undefined;

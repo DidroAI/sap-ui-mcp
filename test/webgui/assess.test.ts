@@ -1200,6 +1200,16 @@ describe("Execute on a selection screen: safe for a list, a commit for a report 
     expect(assessAction({ do: "press", id: "wnd[0]/tbar[1]/btn[9]" }, off, menus, EN).risk).toBe("commit");
   });
 
+  test("a pushbutton of the selection screen runs, unless its words act, or it executes a report that updates", () => {
+    const press = (text: string, ...more: string[]) => assessAction({ do: "press", id: "wnd[0]/usr/btnZPUSH" }, selection("Synthetic Document List", `wnd[0]/usr/btnZPUSH  button  ${text}`, ...more), [], EN);
+    for (const text of ["Settings", "Technical name", "Date and Period", "Date and Preview Period", "Reset", "Multiple selection", "Execute"]) expect([text, press(text).risk]).toEqual([text, "navigate"]);
+    for (const text of ["Settle", "Print List", "Assign Items", "Start Payment Run", "Purge Data", "Close Period", "Reset Status", "Details and Assign"]) expect([text, press(text).risk]).toEqual([text, "commit"]);
+    const unticked = "wnd[0]/usr/chkX_TESTL  checkbox  [ ] Test Run";
+    expect(press("Execute", unticked)).toMatchObject({ risk: "commit", reason: expect.stringContaining('"Test Run" is not chosen') });
+    expect(press("Execute", unticked.replace("[ ]", "[x]")).risk).toBe("navigate");
+    expect(press("Settings", unticked).risk).toBe("navigate");
+  });
+
   test("F8 away from a selection screen is as before", () => {
     expect(risk({ do: "key", key: 8 })).toBe("navigate");
   });
