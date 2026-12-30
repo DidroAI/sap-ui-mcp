@@ -406,8 +406,12 @@ model, under the same guard as `sap_act`. It never logs on.
 | `--json` | the results as JSON |
 | `--junit <file>` | also write JUnit XML: one suite per test, one case per step |
 | `--until-write` | a PREPARED run exits with 0, and its step is a skipped case in JUnit. It is still not a pass. With several files, 0 only when the one that stops is the last |
-| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet`. Give the same `--var` values. On Fiori, once the save's toast is gone, the object the page shows is read by OData (GET only, through the guard) and compared with what the PREPARED run read there before the Save: a value SAP had already shows no save ([Record a person](../guides/record-a-person.md)) |
+| `--verify` | one file: after the person saved, go on from the step the last run stopped at, PREPARED. That step is not sent again; a status check or a capture from the status bar of its own, or the success message it had when recorded, must show the save (a title, transaction or field check, or a capture from the title or a field, does not). Run before the save, it says `not saved yet`. Give the same `--var` values. Refused on another system, client or surface than the PREPARED run's. On Fiori, once the save's toast is gone, the object the page shows is read by OData (GET only, through the guard) and compared with what the PREPARED run read there before the Save: a value SAP had already shows no save ([Record a person](../guides/record-a-person.md)) |
 | `--from <step>` | one file: start at this step, on the screen as it is, with the `--var` values given (none are kept from the run before). With `--verify`, the step the person did |
+
+A value is also given as `--flag=value`. An option the command does not have
+is refused before a session is looked for, as in `export`, `import`,
+`checks`, `init` and `install`.
 
 Under `SAP_WRITE=off`, or on a system `SAP_WRITE_SYSTEMS` leaves out, a step
 that may write is refused, and the run stops there, PREPARED, on that screen

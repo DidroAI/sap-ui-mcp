@@ -120,7 +120,7 @@ the action, as `sap_act` takes them ([Actions reference](actions.md)).
 | `focus(id, more?)` | puts the cursor on a control |
 | `scroll(id, to, more?)` | scrolls a grid, table control, tree or list to a row, or to `"next"`, `"prev"`, `"first"`, `"last"` |
 | `open(app, { config, key }?)` | Fiori: opens a launchpad app by its intent (`"#SalesOrder-manage"`), and with `key` one object of it in display mode (`{ key: "4711" }`). Web Dynpro: opens an application by its name (`"/SCMTMS/FRE_ORDER"`) at its first screen, with `config` its configuration; Fiori opens it so too, and Web GUI in a new tab (a name that may be a transaction code there by its address or with `config`). Elsewhere it throws `ActionError`: use `okcode("/n<transaction>")` |
-| `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error` |
+| `save(options?)` | presses key 11 and returns the status bar (`StatusState`). With `acceptWarnings: true`, while the status bar shows a warning (W) it presses Enter, at most `max` times (default 3); a warning still there after that throws an `Error`. So does a save SAP has not answered after 15 s: whether it saved is then not known |
 | `dismissInfo()` | confirms the popup in front when it only informs (text and Continue, no question, no input), by the rule a replay uses. `true` when it confirmed one; `false`, pressing nothing, when there is no popup or it asks something |
 
 An action throws `Refused` when the guard says no: a write with `write: "off"`, a log off
@@ -141,6 +141,7 @@ answers otherwise than the lock says.
 | Member | Returns | Does |
 | --- | --- | --- |
 | `step(name, fn)` | what `fn` returns | runs `fn` as one named step. Its actions carry the name in the trace and in `history`; an error thrown inside ends with `(in step "name")`. Steps nest |
+| `settled()` | `Promise<boolean>` | is SAP done with the last action sent? Reads the screen only when none was read since; `false` when SAP is still working after 15 s |
 | `asks(fn)` | what `fn` returns | runs `fn` as a question about the screen. In verified mode, a landing other than the lock's is then a branch the code handles, not drift. `at`, `popup`, `dismissInfo`, `exists()` and `save({ acceptWarnings })` ask this way |
 | `code()` | `string[]` | the script so far, one SDK line per action: `await sap.okcode("/nVA03");` |
 | `draft(name?)` | string | the actions so far as a whole `*.sap.ts` test file. Default name `"recorded"` |
@@ -341,6 +342,9 @@ A text argument is a string or a regular expression, except where the table says
 string must equal the whole value (both trimmed) for the `toHave...` matchers, and be part
 of it for the `toContain...` ones.
 
+While SAP still works on a step (each read waits for it, at most 15 s), the screen is the one
+from before that step: no matcher passes on it, negated or not, `toBeVisible` neither.
+
 ### Controls: `expect(sap.field(id))`
 
 | Matcher | Passes when |
@@ -428,7 +432,7 @@ replay goes on. A step the guard refuses is never repaired.
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `variables` | none | values for the recording's variables |
-| `fallback` | none | `(drift) => repair or undefined`, called only on drift. `drift` holds `test`, `step` (from 1), `recorded`, `phase`, `failures`, `screen`, `remaining`, `attempt`, `variables`. `undefined` gives up |
+| `fallback` | none | `(drift) => repair or undefined`, called only on drift. `drift` holds `test`, `step` (from 1), `recorded`, `phase`, `failures`, `screen`, `remaining`, `attempt`, `variables`, and `mayHaveWritten` when the step was sent and may have written: only a repair `after` it, or a capture, is then allowed. `undefined` gives up |
 | `maxRepairs` | `5` | at most this many fallback calls in one run, and 2 per step |
 | `save` | `false` | write the repaired recording back: `true` for the file it was read from, or a path. Only when the run passed with a repair |
 | `screens` | `"strict"` | `"strict"`: another program or screen number after a step fails it; `"loose"`: it is a warning |
@@ -456,7 +460,7 @@ type.
 
 A repair is `{ why, place, actions }`: why, in one sentence; `place` `"before"`, `"instead"`
 or `"after"` the action that drifted; and the actions, as `sap_act` takes them. It runs
-under the repair rules: at most 4 actions, no write the action does not make, no leaving the
+under the repair rules: at most 4 actions, no write the action does not make, no write sent twice, no leaving the
 transaction, no value that is in neither the lock, the params nor the screen. A repair that
 works is saved in the lock and applied with no model the next time the same drift shows. The
 code is never changed: `patches` proposes the change for a person to review.
@@ -535,7 +539,7 @@ A `Drift` names where and what:
 | --- | --- |
 | `step`, `ordinal` | the `sap.step` block (`""` outside any) and which run of it, from 1 |
 | `actionIndex` | the action's place in that block, from 0 |
-| `phase` | `act`: the action could not run; `landing`: it led elsewhere; `check`: the screen is the same, with a new error (E or A) in the status bar |
+| `phase` | `act`: the action could not run; `landing`: it led elsewhere, or it may have written and then ended with an error; `check`: the screen is the same, with a new error (E or A) in the status bar |
 | `code`, `site` | the SDK line of the action, and `file:line` where the code ran it |
 | `expected`, `actual` | the lock's entry for the action, and the screen and status it led to |
 | `screen` | the screen now, compact, as an agent reads it |
@@ -578,8 +582,8 @@ its declaration says `@experimental`, which your editor shows. A test pins the s
 | Part | Stable | Experimental |
 | --- | --- | --- |
 | Connecting | `connect`, `ConnectOptions` | the `verify`, `env` and `surfaces` options |
-| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
-| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest` |
+| The session | `Sap`: `look`, `screenshot`, `at`, `popup`, the locators, the actions, `save`, `dismissInfo`, `step`, `close`, `timeout`, `sessionId`; `Place`, `Action` | `history`, `mayHaveWritten`, `inFlight`, `info`, `policy`, `writes`, `registry`, `screen`, `waitFor`, `asks`, `settled`, `code`, `draft`, `currentStep`, `traceFile`, `lock`, `useLock`, `attach`, `odata`, the `test --debug` hook (`DebugHook`) |
+| Locators | `ControlLocator`, `GridLocator`, `RowLocator`, `StatusLocator`, `ButtonLocator`, `ControlState`, `GridState`, `StatusState`, `RowKey` | `on(screen)`, `find(screen)`, `ControlState.rest`, `working` on the three states |
 | Assertions | `expect` with every matcher on this page, `ExpectOptions` | `ExpectError.parts` |
 | Errors | `Refused`, `ActionError`, `ExpectError`: their class and `name` | `Refused.prepared`, `Drift`, `AppsListed` (a Fiori `open` by words that lists apps), `ObjectNotShown` (a Fiori `open` of an object's address that shows SAP's message page instead), `NotAsRecalled` (the screen is not the read an action was judged on; nothing was sent), `NotRun` (SAP moved, or a person recorded in the tab acted, after the action was judged; nothing was sent) |
 | Tests | `test` with `only`, `skip`, `describe` (`only`, `skip`, `serial`), `beforeEach`, `afterEach`, `use`, `setTimeout`, `info`; `Fixtures`, `TestInfo`, `TestDetails`, `TestFn`, `HookFn` | the runner as a library: `runTests`, `testCommand`, `configFor`, `findConfig`, `loadConfig`, `resolveConfig`, `findTestFiles`, `lockKey`, `reporters` and the report writers |

@@ -27,8 +27,9 @@ import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "./format.js
 import { importVbs, scriptText } from "./import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "./propose.js";
 import type { Ledger } from "../ledger.js";
-import { errorContextPath, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
+import { errorContextPath, notPreparedHere, readReceipt, receiptsDir, receiptWriter } from "./receipts.js";
 import { clearErrorContext, replayFailureContext, writeErrorContext } from "../runner/error-context.js";
+import { parseFlags } from "../cli/flags.js";
 import { privateDir } from "../cli/local.js";
 import type { SaveBefore } from "./odata-proof.js";
 import { junit, replayAll, resultText } from "./replay.js";
@@ -49,30 +50,18 @@ export const RECORD_HELP =`  sap-ui-automation replay <file>... [--var name=valu
                                 the checks proposed when a person recording stopped; --accept adds them to the test
 ${LIBRARY_HELP}`;
 
-interface Args {
-  files: string[];
-  flags: Map<string, string[]>;
-}
-
-const VALUE_FLAGS = new Set(["--var", "--session", "--junit", "--to", "--out", "--name", "--accept", "--from"]);
-
-function parseArgs(argv: string[]): Args {
-  const files: string[] = [];
-  const flags = new Map<string, string[]>();
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i] as string;
-    if (!a.startsWith("--")) {
-      files.push(a);
-      continue;
-    }
-    if (VALUE_FLAGS.has(a)) {
-      const v = argv[++i];
-      if (v === undefined) throw new Error(`${a} needs a value`);
-      flags.set(a, [...(flags.get(a) ?? []), v]);
-    } else flags.set(a, []);
-  }
-  return { files, flags };
-}
+const REPLAY = {
+  values: ["--var", "--session", "--junit", "--from"],
+  switches: ["--loose", "--continue", "--stay", "--json", "--until-write", "--verify"],
+  usage: "Usage: sap-ui-automation replay <file>... [--var name=value]... [--session <ref>] [--loose] [--continue] [--stay] [--json] [--junit <file>] [--until-write] [--verify] [--from <step>]",
+};
+const EXPORT = { values: ["--to", "--out"], switches: ["--force"], usage: `Usage: sap-ui-automation export <file> --to ${TARGET_NAMES.join("|")} [--out <file>] [--force]` };
+const IMPORT = {
+  values: ["--out", "--name"],
+  switches: ["--force"],
+  usage: "import takes one .vbs file SAP GUI recorded: sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]",
+};
+const CHECKS = { values: ["--accept"], usage: "checks takes one recorded test file: sap-ui-automation checks <file> [--accept all|1,3]" };
 
 async function load(path: string) {
   try {
@@ -82,14 +71,17 @@ async function load(path: string) {
   }
 }
 
-/** `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts. */
-export async function replayCommand(argv: string[], surfaces: Surface[], policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
+/**
+ * `surfaces`: a function is called once the arguments and the files are read, as building them can start something.
+ * `state`: the state folder where each recording's replay receipt goes (receipts.ts); none: no receipts.
+ */
+export async function replayCommand(argv: string[], surfaces: Surface[] | (() => Surface[]), policy: Policy, out: (s: string) => void = console.log, ledger?: Ledger, state?: string): Promise<number> {
   // The write setting each entry says is the one the replay runs under (the version is the caller's: cli.ts).
   if (ledger) {
     ledger.writes = policy.write;
     ledger.writeSystems = policy.writeSystems ?? [];
   }
-  const { files, flags } = parseArgs(argv);
+  const { files, flags } = parseFlags(argv, REPLAY);
   if (!files.length) throw new Error("replay needs at least one recorded test file");
   const variables: Record<string, string> = {};
   for (const v of flags.get("--var") ?? []) {
@@ -109,6 +101,8 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   if ((verify || from !== undefined) && files.length !== 1) throw new Error(`${verify ? "--verify" : "--from"} takes one recorded test file`);
   // What SAP had before the person's Save, as the PREPARED run read it on Fiori (SAP-245): --verify compares with it.
   let saveBefore: SaveBefore | undefined;
+  // Where that run was: --verify judges no other system, client or surface.
+  let preparedOn: { system: string; surface: string } | undefined;
   if (verify) {
     // The step the last run of this file stopped at, PREPARED.
     const r = state ? await readReceipt(state, files[0] as string, tests[0] as SapTest) : undefined;
@@ -117,7 +111,10 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
         throw new Error(`${files[0]} has no PREPARED run to verify${r ? ` (its last run ${r.latest.status})` : ""}: replay it first with writes off, let the person save, then run --verify. Or name the step the person did: --verify --from <step>`);
       from = r.latest.prepared;
     }
-    if (r?.latest.status === "prepared" && r.latest.prepared === from) saveBefore = r.latest.before;
+    if (r?.latest.status === "prepared" && r.latest.prepared === from) {
+      saveBefore = r.latest.before;
+      preparedOn = r.latest;
+    }
   }
   const known = new Set(tests.flatMap((t) => Object.keys(t.variables)));
   const unknown = Object.keys(variables).filter((k) => !known.has(k));
@@ -125,9 +122,11 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
   // A secret-named variable ("api_token") is *** in the ledger, from --var or the recording.
   for (const t of tests) ledger?.hide(Object.fromEntries(Object.entries(t.variables).map(([k, v]) => [k, v.value])));
   ledger?.hide(variables);
-  const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
+  const registry = new Registry(typeof surfaces === "function" ? surfaces() : surfaces, policy, ledger && ((d) => ledger.watch(d)));
   try {
     const { driver } = await registry.session(flags.get("--session")?.[0]);
+    const elsewhere = preparedOn && notPreparedHere(preparedOn, await driver.refresh());
+    if (elsewhere) throw new Error(`${files[0]}: ${elsewhere} (--session <ref>; sap-ui-automation sessions lists them).`);
     const json = flags.has("--json");
     const results = await replayAll(driver, policy, tests, {
       variables,
@@ -174,7 +173,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[], policy:
 }
 
 export async function exportCommand(argv: string[], out: (s: string) => void = console.log): Promise<number> {
-  const { files, flags } = parseArgs(argv);
+  const { files, flags } = parseFlags(argv, EXPORT);
   const to = flags.get("--to")?.[0];
   if (files.length !== 1 || !to) throw new Error(`export takes one recorded test file and --to <target>:\n${TARGET_NAMES.map((t) => `  ${t.padEnd(15)} ${TARGETS[t].what}`).join("\n")}`);
   const file = files[0] as string;
@@ -200,9 +199,8 @@ export async function exportCommand(argv: string[], out: (s: string) => void = c
 
 /** `err`: where the lines left out are told when the test goes to stdout (`--out -`). */
 export async function importCommand(argv: string[], out: (s: string) => void = console.log, err: (s: string) => void = console.error): Promise<number> {
-  const { files, flags } = parseArgs(argv);
-  const unknown = [...flags.keys()].filter((f) => !["--out", "--name", "--force"].includes(f));
-  if (files.length !== 1 || unknown.length) throw new Error("import takes one .vbs file SAP GUI recorded: sap-ui-automation import <file.vbs> [--out <file>] [--name <name>] [--force]");
+  const { files, flags } = parseFlags(argv, IMPORT);
+  if (files.length !== 1) throw new Error(IMPORT.usage);
   const file = files[0] as string;
   const bytes = await readRegularBytes(file, MAX_RECORDING);
   if (!bytes) throw new Error(`${file}: no such file`);
@@ -236,9 +234,8 @@ export async function importCommand(argv: string[], out: (s: string) => void = c
 
 /** `checks <file>`: the checks proposed at Stop (propose.ts); with --accept, adds them to the file. SAP is not read. */
 export async function checksCommand(argv: string[], out: (s: string) => void = console.log): Promise<number> {
-  const { files, flags } = parseArgs(argv);
-  const unknown = [...flags.keys()].filter((f) => f !== "--accept");
-  if (files.length !== 1 || unknown.length) throw new Error("checks takes one recorded test file: sap-ui-automation checks <file> [--accept all|1,3]");
+  const { files, flags } = parseFlags(argv, CHECKS);
+  if (files.length !== 1) throw new Error(CHECKS.usage);
   const file = files[0] as string;
   const t = await load(file);
   const given = flags.get("--accept")?.[0];

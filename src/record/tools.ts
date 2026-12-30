@@ -26,9 +26,9 @@ import { atomicWrite, exists, writeNew } from "../core/files.js";
 import { FILE_SUFFIX, inputsOf, type Step, slug } from "./format.js";
 import type { Recorder } from "./recorder.js";
 import { selectedHistory, type History } from "./history.js";
-import { receiptWriter } from "./receipts.js";
+import { notPreparedHere, readReceipt, receiptWriter } from "./receipts.js";
 import { repairSchema } from "./repair.js";
-import { type StepResult, realVariablesOf, replay, resultText } from "./replay.js";
+import { type SentStep, sentOf, type StepResult, realVariablesOf, replay, resultText } from "./replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "../structured.js";
 
 const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
@@ -95,10 +95,88 @@ export function nextText(failed: StepResult, recorded?: Step, wrote: number[] = 
     return `Step ${n} may have written: it led where it was recorded to, and its checks failed. Do not send it again.${capture} in SAP whether it saved, and change the test.${earlier}`;
   }
   if (failed.mayHaveWritten)
-    return `Step ${n} may have written: check in SAP whether it saved. If it did, put the session on the screen step ${n} led to and call sap_replay {"from":${n},"verify":true}; never "from":${n} alone.${earlier}`;
+    return `Step ${n} may have written: check in SAP whether it saved. If it did, put the session on the screen step ${n} led to and call sap_replay {"from":${n},"verify":true}; never "from":${n} alone. If it did not, do that step by hand first (sap_act), then the same.${earlier}`;
   if (failed.phase === "refused") return `The guard refused step ${n}: change the test or leave that step to the person.${earlier}`;
   if (recorded?.unmapped && !recorded.action) return `To go on: sap_replay with "from":${n + 1} once that part is done by hand.${earlier}`;
   return `${goOnText(n)}${earlier}`;
+}
+
+const actionsOf = (steps: Step[]): string[] => steps.map((s) => JSON.stringify(s.action ?? null));
+
+/**
+ * The steps an earlier run sent, by their numbers in the recording as it is now. Checks and notes can change freely. After
+ * an edit of the actions, the steps before and after the changed part are found again; a step in the changed part is
+ * taken as its last one, so a resume never sends it again. One that was deleted is gone.
+ */
+export function sentNow(sent: SentStep[], ran: string[], now: string[]): SentStep[] {
+  const most = Math.min(ran.length, now.length);
+  let head = 0;
+  while (head < most && ran[head] === now[head]) head++;
+  let tail = 0;
+  while (tail < most && ran[ran.length - 1 - tail] === now[now.length - 1 - tail]) tail++;
+  const out = new Map<number, SentStep>();
+  for (const s of sent) {
+    // Repeated steps can be in both parts: the later place counts.
+    const places = [...(s.n <= head ? [s.n] : []), ...(s.n > ran.length - tail ? [s.n + now.length - ran.length] : [])];
+    if (!places.length && now.length - tail > head) places.push(now.length - tail);
+    const n = Math.max(0, ...places);
+    if (n) out.set(n, { ...s, n });
+  }
+  return [...out.values()].sort((x, y) => x.n - y.n);
+}
+
+/** A change a repair proposed: what its test does, and for each of its steps the step of the recording it stands for. */
+interface Proposed {
+  /** The repaired step. */
+  n: number;
+  /** The recording it was proposed for. */
+  of: string[];
+  actions: string[];
+  origin: number[];
+}
+
+/** What a run on a session leaves for a resume in the same server. */
+export interface Kept {
+  actions: string[];
+  sent: SentStep[];
+  proposed: Proposed[];
+}
+
+/** How many steps apart two recordings are, the unchanged start and end left out. */
+function apart(a: string[], b: string[]): number {
+  const [most, longest] = [Math.min(a.length, b.length), Math.max(a.length, b.length)];
+  let same = 0;
+  while (same < most && a[same] === b[same]) same++;
+  for (let end = 0; same < most && a[a.length - 1 - end] === b[b.length - 1 - end]; end++) same++;
+  return longest - same;
+}
+
+/**
+ * The steps sent before, in the recording as it is now, also when a change a repair proposed was written into it: the
+ * repair's own actions ran too, so all of them count as sent. Written in whole or nearly so, the recording is compared
+ * with the proposed test; written in part, the repair's actions are known by standing right behind the step.
+ */
+export function sentSince(before: Kept, now: string[]): SentStep[] {
+  const found = new Map<number, SentStep>();
+  const add = (steps: SentStep[]) => steps.forEach((s) => void ((!found.has(s.n) || s.waits === undefined) && found.set(s.n, s)));
+  const own = apart(before.actions, now);
+  const same = JSON.stringify(before.actions);
+  const near = before.proposed.filter((p) => JSON.stringify(p.of) === same && apart(p.actions, now) <= own && own > 0);
+  const nearest = Math.min(own, ...near.map((p) => apart(p.actions, now)));
+  if (nearest === own) add(sentNow(before.sent, before.actions, now));
+  for (const p of near.filter((x) => apart(x.actions, now) === nearest))
+    add(sentNow(before.sent.map((s) => ({ ...s, n: p.origin.lastIndexOf(s.n) + 1 })).filter((s) => s.n > 0), p.actions, now));
+  if (now.length > before.actions.length)
+    for (const p of before.proposed) {
+      const step = before.sent.find((s) => s.n === p.n);
+      const at = step && sentNow([step], before.actions, now)[0];
+      if (!step || !at) continue;
+      const ran = new Set(p.actions.filter((_, i) => p.origin[i] === p.n));
+      let last = at.n;
+      while (last < now.length && last - at.n < now.length - before.actions.length && ran.has(now[last] as string)) last++;
+      if (last > at.n) add([{ ...step, n: last }]);
+    }
+  return [...found.values()].sort((x, y) => x.n - y.n);
 }
 
 /** Runs a call in the session's turn (server.ts): one call at a time per session. */
@@ -126,9 +204,11 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
   /**
    * Each recording's last replay on each session in this server: the variables it ended with, for a resume ("from")
    * without "variables". By session, system and client: a resume never goes on with another session's values, its
-   * secrets least of all.
+   * secrets least of all. `sent`: the steps it and the resumed runs since sent that may have written: a resume does not
+   * send them again. `actions`: what the recording's steps did then, to find those steps in it once it was edited. `proposed`: the changes its
+   * repairs proposed, which a person may have written into it.
    */
-  const kept = new Map<string, Record<string, string>>();
+  const kept = new Map<string, Kept & { variables: Record<string, string> }>();
   const keptKey = (info: SessionInfo, path: string) => JSON.stringify([info.id, info.system ?? "", info.client ?? "", path]);
   /** What sap_record answers as data, after any op: whether a recording is on, its name and steps (structured.ts). */
   const recordData = () => (structured ? { recording: recorder.recording, ...(recorder.current ? { name: recorder.current.name, steps: recorder.current.steps.length } : {}) } : undefined);
@@ -350,25 +430,39 @@ export function registerRecordTools(server: McpServer, registry: Registry, polic
           const { driver, info } = await registry.session(at);
           const key = keptKey(info, path);
           // A resume goes on with what the last run on this session ended with (inputs and captures), unless "variables" says otherwise.
-          const ended = a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length ? kept.get(key) : undefined;
+          const ended = a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length ? kept.get(key)?.variables : undefined;
+          const before = a.from !== undefined ? kept.get(key) : undefined;
+          const actions = actionsOf(test.steps);
+          const sent = before ? sentSince(before, actions) : [];
           // Only the test's own: the file may have changed since.
           const resumed = ended && Object.fromEntries(Object.entries(ended).filter(([k]) => k in test.variables));
           if (a.from !== undefined && a.variables === undefined && Object.keys(test.variables).length && !resumed)
             return fail(`"from" without "variables": this server keeps no earlier run of "${test.name}" on session ${info.id} (it restarted, or the run was on another session or system). Pass "variables" again, as the Variables line of that run lists them ({} for the recorded values).`);
           const variables = a.variables ?? resumed;
+          if (a.verify && a.from !== undefined && state) {
+            const run = (await readReceipt(state, path, test))?.latest;
+            const elsewhere = run?.status === "prepared" && run.prepared === a.from ? notPreparedHere(run, await driver.refresh()) : undefined;
+            if (elsewhere) return fail(`"verify": ${elsewhere} ("session"; sap_sessions lists them).`);
+          }
           // A secret-named variable ("api_token") is *** in the ledger, from "variables" or the recording, as for the CLI's replay.
           const ledger = ledgerOf(driver);
           ledger?.hide(Object.fromEntries(Object.entries(test.variables).map(([k, v]) => [k, v.value])));
           ledger?.hide(variables ?? {});
-          const r = await replay(driver, policy, test, { ...(variables ? { variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
+          const r = await replay(driver, policy, test, { ...(variables ? { variables } : {}), ...(a.screens ? { screens: a.screens } : {}), ...(a.choices ? { choices: a.choices } : {}), ...(a.from !== undefined ? { from: a.from, sent } : {}), ...(a.verify ? { verify: true } : {}), ...(fixed?.success ? { repair: fixed.data } : {}), leaveOnFailure: false });
           // A resumed or repaired run writes none (receipts.ts): the file as saved did not run end to end. A verify run ends a PREPARED one.
           await receipt(path, test, r, { from: a.from, repair: a.repair, verify: a.verify }, writesOn(policy, driver.info));
           const real = realVariablesOf(r);
-          if (real && !r.aborted) kept.set(key, real);
+          if (real && !r.aborted) kept.set(key, { variables: real, actions, sent: sentOf(r), proposed: [...(before?.proposed ?? []), ...(r.proposal && a.from !== undefined ? [{ n: a.from, of: actions, actions: actionsOf(r.proposal.test.steps), origin: r.proposal.origin }] : [])] });
           const needs = inputsOf(test);
           const failed = r.steps.find((s) => s.outcome === "fail");
           const wrote = failed ? r.steps.filter((s) => s.mayHaveWritten && s.n !== failed.n).map((s) => s.n) : [];
-          const said = `${resultText(r)}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${nextText(failed, test.steps[failed.n - 1], wrote)}` : ""}`;
+          // The last one: where an edit leaves its place open, it is taken as the last step it can be.
+          const [was, is] = [before?.sent.at(-1)?.n, sent.at(-1)?.n];
+          const moved = r.aborted && was !== is && is !== undefined && is >= (a.from ?? 1) ? `\nThe recording was edited after that run: its step ${was} is taken as step ${is} now, the last one it can be.` : "";
+          // The numbers of the answer are those of the recording as it is: with the change written in, the later steps move.
+          const then = failed && r.proposal && a.from !== undefined && failed.n > a.from ? r.proposal.origin.indexOf(failed.n) + 1 : 0;
+          const renumbered = then && then !== failed?.n ? `\nOnce the proposed change is in the recording, step ${failed?.n} is step ${then}.` : "";
+          const said = `${resultText(r)}${moved}${r.aborted && needs.length ? `\nThe test takes: ${needs.join(", ")}.` : ""}${failed ? `\n\n${nextText(failed, test.steps[failed.n - 1], wrote)}${renumbered}` : ""}`;
           const out = a.format === "json" ? JSON.stringify({ ...r, text: said }) : said;
           // PREPARED is no error: the run did what writes off allow and hands the write over (never a pass either).
           return withData(r.passed || r.prepared ? text(out) : fail(out), structured ? replayData(r) : undefined);
