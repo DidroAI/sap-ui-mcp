@@ -1,6 +1,6 @@
 /**
  * A very small stand-in for SAPUI5 and the DOM, enough for the in-page
- * functions of src/fiori/ui5.ts to run under bun test. Synthetic: no SAP data.
+ * functions of src/fiori/page/look.ts to run under bun test. Synthetic: no SAP data.
  */
 
 type Props = Record<string, unknown>;
@@ -165,7 +165,7 @@ export function installPage(controls: FakeControl[], page: { title?: string; has
     createTreeWalker: () => ({ nextNode: () => null }),
   };
   g.window = g;
-  // A page of its own: no handles kept from another test's page (ui5.ts idsOf).
+  // A page of its own: no handles kept from another test's page (page/look.ts idsOf).
   delete g.__sapMcpIds;
   g.innerWidth = 1400;
   g.innerHeight = 900;

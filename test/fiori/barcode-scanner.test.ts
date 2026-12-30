@@ -10,8 +10,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5CloseScanner } from "../../src/fiori/ui5.js";
 import { scriptedDriver as driver } from "../helpers/fiori-tabs.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5CloseScanner } from "../../src/fiori/page/popups.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 

@@ -14,14 +14,14 @@ import { decide, leavesTransaction, listRefusal, okcodeKind, policyFromEnv, tcod
 import type { Action, Assessment } from "../../src/core/types.js";
 import { okcodeKind as entryKind } from "../../src/core/words.js";
 import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { fioriIntentOfOkcode } from "../../src/fiori/driver.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { assessDiag } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import { btn, com, REFUSED, RUNS, web, webRated, win } from "../helpers/guard-screens.js";
 import { screen } from "../sapgui/fixtures.js";
+import { fioriIntentOfOkcode } from "../../src/fiori/open.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 const WEB = 'TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host\nWINDOW wnd[0]  "Change Synthetic Order: Overview"\nwnd[0]/tbar[0]/okcd  command-field';
 const EASY_WEB = 'TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101  SYSTEM XYZ (100)\nWINDOW wnd[0]  "SAP Easy Access"';

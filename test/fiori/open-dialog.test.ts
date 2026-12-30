@@ -12,9 +12,11 @@ import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { ActionError } from "../../src/core/types.js";
-import { FIORI_LOGGED_OFF, FioriDriver, openDialogText } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { FIORI_LOGGED_OFF } from "../../src/fiori/session.js";
+import { openDialogText } from "../../src/fiori/open.js";
 
 const SHELL = `<!doctype html><title>Home</title><body><div id="home">Home</div><script>
   window.sap = { ushell: { Container: {} } };

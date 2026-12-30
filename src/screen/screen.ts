@@ -433,7 +433,7 @@ function locateWda(screen: ParsedScreen, id: string): Located | undefined {
  * path, a handle of a Web Dynpro stable id (a place id such as popup1/btn[0] has none).
  */
 export function handleOn(screen: ParsedScreen, id: string): string | undefined {
-  // Fiori: the driver names its handles (ui5.ts idsOf); a step or check keeps the one the agent wrote.
+  // Fiori: the driver names its handles (page/look.ts idsOf); a step or check keeps the one the agent wrote.
   if (screen.surface === "fiori") return undefined;
   if (screen.surface !== "webdynpro") return tailHandle(screen.controls.map((c) => c.id), id);
   if (!id || /\[\d+\]$/.test(id)) return undefined;

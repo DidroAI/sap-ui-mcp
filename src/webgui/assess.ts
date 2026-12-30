@@ -33,11 +33,11 @@ import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintain
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { wantsOn } from "../core/tick.js";
 import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible } from "../core/words.js";
-import type { MenuEntry } from "./page.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch, type Popup } from "../core/value-help.js";
 import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
+import type { MenuEntry } from "./page/menus.js";
 
 /**
  * Keys that never write, whatever the screen: the safe SAP function keys
@@ -87,7 +87,7 @@ export interface AssessContext {
   focus?: FocusFacts | undefined;
   /** The top popup was opened by a value help (F4): the session's trail says so (core/value-help.ts ValueHelpTrail). */
   fromF4?: boolean | undefined;
-  /** Web GUI runs as on macOS (page.ts PageFacts.mac): Meta (Cmd) is SAP's Ctrl, and a Meta key is judged as that Ctrl key. */
+  /** Web GUI runs as on macOS (page/control.ts PageFacts.mac): Meta (Cmd) is SAP's Ctrl, and a Meta key is judged as that Ctrl key. */
   mac?: boolean | undefined;
 }
 
@@ -509,7 +509,7 @@ const quote = (s: string) => `"${s.replace(/\s+/g, " ").slice(0, 80)}"`;
 const NAVIGATE: Assessment = { risk: "navigate", reason: "" };
 const READ: Assessment = { risk: "read", reason: "" };
 const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
-/** The name page.ts gives a table-cell icon button that has none of its own: `(icon only; column "Status")`. */
+/** The name page/look.ts gives a table-cell icon button that has none of its own: `(icon only; column "Status")`. */
 const ICON_CELL = /^\(icon only; column "/;
 
 /** The words of these rows of core/words.ts SAFE_WORDS, as regular expressions. */
@@ -1093,7 +1093,7 @@ function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): str
 /** A button, an open menu row, or a link or button of an HTML viewer: what pressing it may do. */
 function assessFunction(what: string, text: string, control: ViewControl | undefined, scene: Scene, ctx: AssessContext): Assessment {
   const named = `${what} ${quote(text)}`;
-  // An icon button of a table cell with no name of its own (page.ts): its column's title does not say what it does.
+  // An icon button of a table cell with no name of its own (page/look.ts): its column's title does not say what it does.
   if (ICON_CELL.test(text)) return notSafe(named);
   const key = control ? buttonKey(control.id) : undefined;
   const sc = shortcutOf(text);

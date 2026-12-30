@@ -3,8 +3,8 @@ import { compact } from "../../src/core/compact.js";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton, toolbarButtonIn } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import { resolveIn } from "../../src/webgui/screen.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 // Synthetic screens in the reader's full format: no SAP data.
 const EDIT = [

@@ -10,12 +10,12 @@ import type { Assessment } from "../../src/core/types.js";
 import { actWord, commitCode, commitWord, okcodeKind, safeWord, visible } from "../../src/core/words.js";
 import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control } from "../../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { screen } from "../sapgui/fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const defaults = policyFromEnv({});

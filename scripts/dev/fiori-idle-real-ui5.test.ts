@@ -14,8 +14,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { ui5Idle } from "../../src/fiori/ui5.js";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
 
 const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
 

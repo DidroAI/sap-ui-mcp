@@ -11,8 +11,8 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { ui5Control } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
 
 afterEach(removePage);
 const off = policyFromEnv({ SAP_WRITE: "off" });

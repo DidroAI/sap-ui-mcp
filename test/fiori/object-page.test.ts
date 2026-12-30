@@ -20,10 +20,14 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5EditState, ui5Idle, ui5Look } from "../../src/fiori/ui5.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { FakeControl, FakeEl, installPage, item, marked, removePage } from "../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5EditState } from "../../src/fiori/page/draft.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 afterEach(() => {
   removePage();

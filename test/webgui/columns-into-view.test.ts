@@ -6,8 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { compact } from "../../src/core/compact.js";
 import { type RowSource, readRows } from "../../src/core/rows.js";
 import { columnsIntoView, columnsTowards } from "../../src/webgui/lists.js";
-import type { Scrolled } from "../../src/webgui/page.js";
 import type { WebGuiSession } from "../../src/webgui/session.js";
+import type { Scrolled } from "../../src/webgui/page/grid.js";
 
 const session = undefined as unknown as WebGuiSession;
 

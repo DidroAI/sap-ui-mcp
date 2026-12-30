@@ -1,6 +1,6 @@
 /**
  * SAP-234: recording a person in a Fiori app. The page's listeners (fiori/person.ts) note each click, pick and value;
- * here a fake page hands those notes over as the listeners would, and a fake launchpad app answers as fiori/ui5.ts
+ * here a fake page hands those notes over as the listeners would, and a fake launchpad app answers as fiori/page/look.ts
  * writes the full view. The recording finds its controls again by the stable targets of SAP-51 (handle, class, label,
  * popup, a row by its cells), proposes checks at Stop (SAP-225), masks listed values (SAP-43), and replays through the
  * guard: PREPARED at a save with writes off. Synthetic, no SAP data.

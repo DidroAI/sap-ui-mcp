@@ -9,9 +9,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver, outOfReach, unreadFrameNote } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { webguiSessionOf } from "../../src/webgui/index.js";
 import { fastWebGuiFrame, openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
+import { outOfReach, unreadFrameNote } from "../../src/fiori/frames.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const off = policyFromEnv({ SAP_WRITE: "off" });

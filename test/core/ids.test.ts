@@ -12,8 +12,8 @@ import type { Action } from "../../src/core/types.js";
 import { stripTab } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { type AssessContext, assessAction, findControl, parseView } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import { resolveIn, tabOfStrip } from "../../src/webgui/screen.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 // Synthetic ids, in the shape SAP GUI scripting gives them.
 const TREE = "wnd[0]/usr/tabsZ_TABSTRIP*/tabpT\\08/ssubBODY:ZPROG:4152/subTEXT:ZLIB:2100/cntlSPLITTER/shellcont/shellcont/shell/shellcont[0]/shell";

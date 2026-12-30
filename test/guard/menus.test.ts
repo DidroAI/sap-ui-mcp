@@ -13,8 +13,8 @@ import type { Control } from "../../src/sapgui/facts.js";
 import { assessWda } from "../../src/webdynpro/assess.js";
 import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
 import { assessAction } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import { btn, displayView as display, judgeMenu as webMenu, menuAt as at, off, on, runsOff, screen, topMenus as tops, win } from "../helpers/guard-screens.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 // ---- Web GUI: entries that write, on a screen that only displays (SAP-10, SAP-9) -------------------------------------
 

@@ -15,9 +15,9 @@ import { SURE_START_MS } from "../../src/webgui/controls.js";
 import { act, assess, look, nothingSent, VALUE_HELP_MS, vkey } from "../../src/webgui/reader.js";
 import { inPageOutcome } from "../../src/webgui/keys.js";
 import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
-import { topWindowOpen } from "../../src/webgui/page.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
+import { topWindowOpen } from "../../src/webgui/page/popups.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

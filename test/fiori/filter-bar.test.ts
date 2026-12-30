@@ -10,10 +10,12 @@ import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { queryView } from "../../src/core/query.js";
 import { hasRows } from "../../src/core/rowsearch.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const SFB = "fin.ar.lineitems.display.SmartFilterBar";

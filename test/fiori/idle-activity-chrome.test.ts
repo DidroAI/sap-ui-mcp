@@ -25,9 +25,10 @@ import { describe, expect } from "bun:test";
 import type { BrowserContext } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import { ui5Idle, ui5Info } from "../../src/fiori/ui5.js";
 import { concurrentTests } from "../helpers/concurrent.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { ui5Info } from "../../src/fiori/page/shell.js";
 
 /** UI5's autowaiter, its rules kept: timeoutWaiter, promiseWaiter and xhrWaiter, RecordReplay, sap/base/Log. */
 const AUTOWAITER = `

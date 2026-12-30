@@ -8,10 +8,11 @@
 import { describe, expect, test } from "bun:test";
 import { TabFrozen, frozenText } from "../../src/browser/frozen.js";
 import { deadAnswer, deadView, Stuck, STUCK_AFTER, STUCK_MIN_MS } from "../../src/core/stuck.js";
-import { blankPageNote, FRAME_NOT_LOADED } from "../../src/fiori/driver.js";
 import { stillWorking } from "../../src/screen/screen.js";
 import { WDA_BUSY } from "../../src/webdynpro/view.js";
 import { STILL_WORKING } from "../../src/webgui/index.js";
+import { blankPageNote } from "../../src/fiori/open.js";
+import { FRAME_NOT_LOADED } from "../../src/fiori/frames.js";
 
 const HEAD = "TRANSACTION SMEN  PROGRAM   SCREEN   SYSTEM S4H (300)  USER DEMO";
 const LOCKED = `${HEAD}\n${STILL_WORKING} The step (okcode /nVL06O) was sent 182 s ago. Web GUI cannot cancel a running step.`;

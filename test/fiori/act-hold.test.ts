@@ -5,8 +5,10 @@
  * read marks nothing. Synthetic pages: no SAP data.
  */
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { ui5Control, ui5Idle, ui5Open } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, item, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { ui5Open } from "../../src/fiori/page/shell.js";
 
 afterAll(removePage);
 

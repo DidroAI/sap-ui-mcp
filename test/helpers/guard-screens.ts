@@ -16,7 +16,7 @@ import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 export const off = policyFromEnv({ SAP_WRITE: "off" });
 export const on = policyFromEnv({ SAP_WRITE: "on" });

@@ -12,8 +12,8 @@ import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
 import { assessAction } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page.js";
 import * as guardScreens from "../helpers/guard-screens.js";
+import type { MenuEntry } from "../../src/webgui/page/menus.js";
 
 // Guard over-refusals with SAP_WRITE=off on list functions that only change the view (eval-design's
 // procedure validation, 2026-11-22: ECC REP-07 adds a column through "Change Layout..."). Changing or

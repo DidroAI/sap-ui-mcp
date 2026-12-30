@@ -1,6 +1,6 @@
 /**
  * Fiori: the real Fiori driver (src/fiori/driver.ts) on a fake Chrome tab
- * whose frame runs the driver's in-page functions (src/fiori/ui5.ts) for
+ * whose frame runs the driver's in-page functions (src/fiori/page/look.ts) for
  * real, against a small stand-in for SAPUI5 and the DOM (test/helpers/fiori-fixtures.ts)
  * that draws the scenario's app. What Playwright does with the element the
  * driver marked (fill, press, click) is done to that control; Enter and a
@@ -101,7 +101,7 @@ export class FioriWorld {
       const entity = `/SalesOrder(SalesOrder='4711',DraftUUID=guid'${draft ? "0a1b2c3d-0000-0000-0000-000000000001" : "00000000-0000-0000-0000-000000000000"}',IsActiveEntity=${draft ? "false" : "true"})`;
       if (draft) this.hash = this.quiet ? "#SalesOrder-display&/SalesOrder('4711')" : "#SalesOrder-display&/SalesOrder(SalesOrder='4711',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=false)";
       const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id: `${APP}${id}`, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
-      // The object page's layout, whose "ui" model says whether it is in edit mode (fiori/ui5.ts ui5Editing).
+      // The object page's layout, whose "ui" model says whether it is in edit mode (fiori/page/draft.ts ui5Editing).
       const ui = { getProperty: (p: string) => (p === "/editable" ? draft : undefined) };
       const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
       const own = draft ? [button("activate", "Save"), ...(this.quiet ? [] : [button("discard", "Discard Draft")])] : [button("edit", "Edit")];
@@ -267,7 +267,7 @@ const NO_IS_WRITE = 'Fiori rates "No" in a dialog a write, as any button its rul
 
 const lines = (view: string) => view.split("\n");
 /** A table's rows in the agent's view: under the table, one line each. */
-// A row's handle is the shortest tail of its id that names it alone (ui5.ts idsOf): "row-0", one table on the page.
+// A row's handle is the shortest tail of its id that names it alone (page/look.ts idsOf): "row-0", one table on the page.
 const rowLines = (_name: string, t: Items) => t.rows.map((r, i) => `  ColumnListItem #row-${i} row: ${r.join(" | ")}`);
 
 async function rowsInView(c: Ctx, s: Scenario, at: "display" | "filtered") {

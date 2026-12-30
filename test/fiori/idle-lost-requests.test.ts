@@ -12,10 +12,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { trimNote } from "../../src/act/batch.js";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
-import { FIORI_LOGGED_OFF, FioriDriver } from "../../src/fiori/driver.js";
-import { ui5Idle } from "../../src/fiori/ui5.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { useFakeClock } from "../helpers/advancing-fake-clock.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { FIORI_LOGGED_OFF } from "../../src/fiori/session.js";
+import { ui5Idle } from "../../src/fiori/page/idle.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;
@@ -26,7 +27,7 @@ afterEach(() => {
   delete g.__sapMcpXhr;
 });
 useFakeClock();
-// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (ui5.ts inActHold).
+// A press another test file made on this global less than 1.5 s ago would hold the idle waits here (page/idle.ts inActHold).
 beforeEach(() => {
   delete g.__sapMcpInput;
 });

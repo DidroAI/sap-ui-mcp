@@ -42,7 +42,7 @@ function named(screen: ParsedScreen, name: string): Control {
 
 /**
  * The id code names a control by: its short handle when that finds it alone, else the whole id. Fiori: what follows the
- * app's "--", when no other control on the screen ends with it (the driver refuses a handle several answer to: ui5.ts idsOf).
+ * app's "--", when no other control on the screen ends with it (the driver refuses a handle several answer to: page/look.ts idsOf).
  */
 function handleOf(screen: ParsedScreen, c: Control): string {
   if (screen.surface !== "fiori") return handleOn(screen, c.id) ?? c.id;

@@ -15,7 +15,6 @@ import { notSafe } from "../../src/core/assess-helpers.js";
 import { decide, merelyUnknown, policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment, SurfaceName } from "../../src/core/types.js";
 import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
 import { assessWda } from "../../src/webdynpro/assess.js";
 import type { WdaControl, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
@@ -25,6 +24,7 @@ import { assessDiag } from "../../src/sapgui-diag/index.js";
 import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
 
 const EN = { language: "en-US" };
 const fiori = (action: Action, f: ControlFacts): Assessment => fioriAssess(normalizeAction(action), f, EN);

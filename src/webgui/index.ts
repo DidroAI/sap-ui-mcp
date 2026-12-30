@@ -17,13 +17,13 @@ import { compact } from "../core/compact.js";
 import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
-import { extractFacts, focusedControl, type PageFacts } from "./page.js";
 import { evalLs } from "./controls.js";
 import { act, assess, look, view } from "./reader.js";
 import { runningSince, sentBeforeEnd } from "./running.js";
 import { cookieIdentity, lookRead, pageShows } from "./screen.js";
 import { endedText, fromWebGui, frozenAt, SessionEnded, tabAnswers, WebGuiSession } from "./session.js";
 import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
+import { extractFacts, focusedControl, type PageFacts } from "./page/control.js";
 
 type Env = Record<string, string | undefined>;
 

@@ -13,16 +13,16 @@ import { namesExecute } from "../../src/core/assess-helpers.js";
 import { decide, policyFromEnv, stepOf, UNSURE, unknownEffect } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { ui5Editing } from "../../src/fiori/ui5.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
-import { writeRule } from "../../src/mcp/server.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { refusedOff } from "../helpers/guard-screens.js";
+import { ui5Editing } from "../../src/fiori/page/draft.js";
+import { writeRule } from "../../src/mcp/texts.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });

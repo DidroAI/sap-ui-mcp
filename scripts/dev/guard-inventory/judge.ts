@@ -22,14 +22,12 @@ import { isLogonScreen } from "../../../src/core/words.js";
 import type { DiagScreen, DiagWindow } from "../../../src/diag/index.js";
 import { keyName as diagKeyName } from "../../../src/diag/text.js";
 import { assessAction as fioriAssess } from "../../../src/fiori/risk.js";
-import type { ControlFacts } from "../../../src/fiori/ui5.js";
 import { assess as sapguiAssess } from "../../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../../src/sapgui/facts.js";
 import { resolveStrict } from "../../../src/sapgui/resolve.js";
 import { assessDiag, greyedRefusal, noTargetText, resolveTarget, tableCell } from "../../../src/sapgui-diag/index.js";
 import { namedControl, plainMisuse, untypedKey } from "../../../src/sapgui-diag/plan.js";
 import { assessAction as webguiAssess, keyName as webguiKeyName, parseView, popupButton, questionRefusal } from "../../../src/webgui/assess.js";
-import type { MenuEntry } from "../../../src/webgui/page.js";
 import { resolveIn } from "../../../src/webgui/screen.js";
 import { menuSid } from "../../../src/core/ids.js";
 import { vkeyNumber } from "../../../src/sapgui/keys.js";
@@ -37,6 +35,8 @@ import { assessWda, hotkeyPress } from "../../../src/webdynpro/assess.js";
 import type { WdaControl, WdaPage } from "../../../src/webdynpro/page.js";
 import { sidTail } from "../../../src/webdynpro/risk.js";
 import { wdaIds } from "../../../src/webdynpro/view.js";
+import type { ControlFacts } from "../../../src/fiori/page/types.js";
+import type { MenuEntry } from "../../../src/webgui/page/menus.js";
 
 export const POLICY = policyFromEnv({ SAP_WRITE: "off" });
 
@@ -606,7 +606,7 @@ const FIELD_CLASSES = /Input|Select|ComboBox|CheckBox|Switch|RadioButton|Slider|
 const M_BUTTON = /^sap\.m\.(Button|OverflowToolbarButton|ToggleButton|OverflowToolbarToggleButton)$|^sap\.uxap\.ObjectPageHeaderActionButton$|^sap\.m\.semantic\./;
 const OUTER_POPUP = /ViewSettingsDialog$|P13nDialog$|\.p13n\.|SelectDialog$|ValueHelpDialog$/;
 
-/** What the Fiori guard reads of a control (ui5.ts factsOf), rebuilt from the capture's control dump. */
+/** What the Fiori guard reads of a control (page/look.ts factsOf), rebuilt from the capture's control dump. */
 export function fioriFacts(c: Ui5Dump, byId: Map<string, Ui5Dump>, handlers: "none" | "anonymous"): { facts: ControlFacts; notes: string[] } {
   const p = c.properties ?? {};
   const notes: string[] = [];

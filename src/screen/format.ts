@@ -247,7 +247,7 @@ const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.s
  * named segment, or the same field name. A numbered control (btn[3]) only by
  * the same id or a tail. A Web Dynpro stable id and its handle.
  */
-/** A Fiori handle (src/fiori/ui5.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
+/** A Fiori handle (src/fiori/page/look.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
 const fioriTail = (x: string, y: string): boolean => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
 export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a) || wdaPair(a, b) || fioriTail(a, b) || fioriTail(b, a);
 

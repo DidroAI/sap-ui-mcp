@@ -21,7 +21,7 @@ import { decide, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
 import { Registry } from "../../src/core/registry.js";
 import type { Action, Assessment, Surface, SurfaceName } from "../../src/core/types.js";
 import { LOGON_REFUSAL } from "../../src/core/words.js";
-import { createServer, sessionLine } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { identityOf, webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
 import { extractWdaFacts } from "../../src/webdynpro/facts.js";
 import { webdynproSurface } from "../../src/webdynpro/index.js";
@@ -31,6 +31,7 @@ import { devToolsActivePort } from "../helpers/devtools-port.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { rejected } from "../helpers/shared-chrome.js";
 import { FAKE_LS, WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "../helpers/webdynpro-fixtures.js";
+import { sessionLine } from "../../src/mcp/texts.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Chrome starts in a hook: bun's limit for each test and hook of this file.

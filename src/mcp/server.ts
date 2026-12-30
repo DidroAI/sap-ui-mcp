@@ -17,14 +17,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { namedToolbarButton } from "../core/toolbars.js";
 import { namedTree } from "../core/trees.js";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, STEP_VERBS, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlashName, setAsOkcode, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
 import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "../act/batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
 import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "../core/notation.js";
-import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "../core/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "../core/queue.js";
 import { LOGON_REFUSAL } from "../core/words.js";
 import { withMode } from "../core/mode.js";
@@ -47,12 +47,13 @@ import { withRowTitles } from "../core/row-titles.js";
 import type { HistoryEntry } from "../record/history.js";
 import { RECORD_TOOLS, recordToolsOn, registerRecordTools } from "./record-tools.js";
 import { libraryWriter, panelRecorder } from "./record-panel.js";
-import { codeToolsOn, registerCodeTools } from "./code-tools.js";
+import { registerCodeTools } from "./code-tools.js";
 import { codeOf } from "../screen/code.js";
 import { intentOf } from "../fiori/risk.js";
 import { namesSid } from "../webdynpro/ids.js";
-import { leanSchema } from "../core/lean-schema.js";
 import { type ActOutput, actOutput, screenOf, sessionsData, sessionsOutput, structuredFromEnv, withData } from "./structured.js";
+import { instructions, sessionLine, onLogonPage, systemLine, methodLine, writesLine, WDA_WAY_OUT, withNextStep, originOf } from "./texts.js";
+import { actionFields, stepSchema, CALL_KEYS, sameAction, withoutSdkDefaults } from "./schema.js";
 
 export { labelOn, statusTop, withStatus } from "./answers.js";
 
@@ -62,52 +63,6 @@ export const SERVER_NAME = "sap-ui-automation";
 export const SERVER_VERSION = "0.9.2";
 /** Claude Code defers MCP tools until searched for, except those marked so. */
 const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };
-
-/**
- * What the agent is told about actions that may write, for the write setting
- * the server runs with: one sentence, true for this server.
- */
-export function writeRule(policy: Policy): string {
-  const follow = "Follow the refusal: where it says stop, ask the user to press the control it names and stay; where it says tell the user, give them your values to enter and save in their own SAP, and leave without saving (okcode /n) to release the lock; else do what it says and go on.";
-  if (policy.write === "off") return `An action that may write (save, post, delete...) is refused: the user has set writing off. ${follow}`;
-  const care = "If the task's words match two entries (two storage locations with the same name), ask the user which before you save; do not pick one. A value SAP proposes is not open. Say what you saved, with the document number from the status bar.";
-  if (policy.writeSystems?.length) return `An action that may write (save, post, delete...) runs only on ${policy.writeSystems.join(", ")} (SAP_WRITE_SYSTEMS); on any other system it is refused. ${follow} ${care}`;
-  return `An action that may write (save, post, delete...) runs: writing is on. ${care}`;
-}
-
-/** The first line of the server's first answer: the write setting it runs with (settingNotice). */
-export function writesLine(policy: Policy): string {
-  if (policy.confirmRemoved) return `NOTE: ${CONFIRM_REMOVED} Actions that may write will be refused: say so to the user before working towards a save.`;
-  if (policy.write === "on" && policy.writeSystems?.length) return `WRITES on only on ${policy.writeSystems.join(", ")} (SAP_WRITE_SYSTEMS): actions that may save, post or delete run there; on any other system they are refused and the user saves.`;
-  return policy.write === "off"
-    ? "WRITES off (SAP_WRITE=off): actions that may save, post or delete are refused; the user saves."
-    : "WRITES on (SAP_WRITE=on): actions that may save, post or delete run.";
-}
-
-/**
- * The second line of the first answer when SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, SAP-168): two
- * guard rules do not hold there (docs/concepts/safety.md). Undefined on SAP GUI scripting, the default, and off SAP GUI.
- */
-export function methodLine(policy: Policy, surfaces: readonly Surface[]): string | undefined {
-  if (!surfaces.some((s) => s.name === "sapgui" && s.method === "diag")) return undefined;
-  // With a write list, writes are off on the systems it leaves out: the same gap.
-  return `SAP GUI is read by the network reader (SAP_GUI_METHOD=diag, experimental): ${policy.write === "off" || policy.writeSystems?.length ? "Execute on a report whose selection screen says it updates is not refused there, and " : ""}a screen in change mode has no MODE line.`;
-}
-
-/**
- * The server instructions. Some clients read only the first 512 characters
- * (Codex), so the first paragraph stands on its own: what this is, in the
- * user's words, and where to start. Routing between the tools follows.
- */
-function instructions(policy: Policy, systems = false, logon?: string, recordTools = false): string {
-  return `Works in the SAP screens the user already has open, as that user: SAP GUI for Windows, SAP Web GUI, Fiori and Web Dynpro in Chrome (transactions such as VA01 or ME23N, ALV grids, popups). ${systems ? "It logs on only to the systems the user registered in the Chrome extension (sap_systems, sap_logon)." : "It never logs on."}
-When the task names the transaction, start with sap_act okcode /n<transaction> on a session you opened or one that shows no unsaved input (/n drops it), or open <app intent> in a Fiori launchpad; otherwise, or with no transaction, start with sap_look. Each sap_act answer is the new screen, whole or what changed: act again from it; sap_look only for what it lacks. Read the status bar after each call: SAP reports errors there.
-${writeRule(policy)}
-Type, press, Enter, open a transaction, answer a popup: sap_act ("actions": a whole screen in one call). Several sessions or systems: sap_sessions${systems ? "; a system that is not open: sap_systems, sap_logon" : ""}.${recordTools ? " Review recent actions: sap_history. Record and repeat a regression test: sap_record, then sap_replay." : ""}${codeToolsOn() ? " To reuse a workflow, search sap_library and call sap_workflow_run. To keep a task you just completed, review sap_history and use sap_workflow_save." : ""}${logon ? `\n${logon}` : ""}`;
-}
-
-/** How to leave a Web Dynpro app the transaction lists refuse: it has no command field. */
-const WDA_WAY_OUT = 'Open an app the lists allow with {"do":"open","app":"/NS/APP"}, or ask the user to close the tab.';
 
 /**
  * The first line of sap_look's answer when the screen is the one the last
@@ -123,113 +78,8 @@ async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult>
   }
 }
 
-/** "https://myhost:44300" for a browser session; undefined for SAP GUI. */
-function originOf(s: SessionInfo): string | undefined {
-  try {
-    return s.url ? new URL(s.url).origin : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 // Where the user sees a session (their SAP GUI window, a tab that shows): the guard's, for the server and the SDK.
 export { userSees };
-
-/** A session that is SAP's logon page as far as the list can tell: a Web GUI or Web Dynpro tab with no system shown yet, or a Fiori tab that asks for a password. */
-const onLogonPage = (s: SessionInfo): boolean => ((s.surface === "webgui" || s.surface === "webdynpro") && !s.system) || (s.surface === "fiori" && /\[no launchpad in this tab: logon or password page\]/.test(s.title ?? ""));
-
-/**
- * One line of sap_sessions. `policy`: with SAP_WRITE_SYSTEMS set, a session it does not name says so, as the agent picks
- * where to work (the guard judges each action on the session as it is then, apps inside a launchpad included).
- */
-export function sessionLine(s: SessionInfo, i: number, active: boolean, policy?: Policy): string {
-  const sys = [s.system && `${s.system}${s.client ? ` (${s.client})` : ""}`, s.user].filter(Boolean).join(" ");
-  const writesOff = policy?.write === "on" && policy.writeSystems?.length && writesOn(policy, s) === "off" ? "  writes off (not in SAP_WRITE_SYSTEMS)" : "";
-  const origin = originOf(s);
-  // A tab whose system SAP does not show yet (loading, a popup, not logged on) is not one to work in yet.
-  // Fiori: some launchpads never name their system, so only Web GUI, whose status bar always does.
-  const unverified = !s.system && (s.surface === "webgui" || s.surface === "webdynpro") ? "  (not verified: SAP shows no system yet; call sap_sessions again before using it)" : "";
-  return `${i + 1}. ${active ? "* " : "  "}${s.surface.padEnd(6)} ${sys.padEnd(22)} ${(s.transaction ?? "").padEnd(8)} "${s.title ?? ""}"  [${s.where}]${origin ? `  origin=${origin}` : ""}  id=${s.id}${unverified}${writesOff}`;
-}
-
-
-
-
-
-/**
- * A failure that leaves the agent at a loss, with the step to take next. A
- * field SAP closed and a control that does not scroll are, most of the time,
- * a status message or a popup the agent has not answered: SAP keeps the
- * fields closed until then.
- */
-export function withNextStep(message: string, surface?: string): string {
-  if (!/\b(is read-only|greyed out|does not scroll)\b/.test(message) || /status bar|popup/i.test(message)) return message;
-  // Web Dynpro's greyed-out refusal already says where to look.
-  if (surface === "webdynpro" && /Look at the screen/.test(message)) return message;
-  // Web Dynpro has no status bar and no wnd[1]: its messages and popups are lines of its own view.
-  if (surface === "webdynpro") return `${message}\nNext: read MESSAGES and any popup WINDOW in the screen below and answer the popup first. Otherwise the app does not offer it in this state.`;
-  return `${message}\nNext: read the status bar and any popup (WINDOW wnd[1]) in the screen below and answer them first: SAP keeps fields closed until a warning is accepted with Enter or a popup is answered. A field that stays closed cannot be changed on this screen.`;
-}
-
-/**
- * The fields of one action, flat: sap_act takes them at the top level, and
- * each entry of "actions" takes them too (its schema does not repeat them:
- * tools/list is in every conversation). Plain types and no union of
- * objects, so the schema converts to OpenAI's strict mode; normalizeAction
- * checks the rest (a whole "row", a known "key", "to" of a scroll). "do"
- * takes "look" too (STEP_VERBS): agents send it, and it is answered, not refused.
- */
-const scalar = z.union([z.string(), z.number(), z.boolean()]);
-const actionFields = {
-  do: z.enum(STEP_VERBS).describe("One action; several: actions. set types a value, key submits a key, f4 opens field help, readTable reads a table in SE16N (table, where {FIELD:value}, cols)."),
-  id: z.string().optional().describe("Control ID from the latest screen; a table cell: table ID, row, col."),
-  value: scalar.optional().describe("set: field text (newlines for editors; an ABAP editor's line with row). okcode: a command (/nVA03), sent at once. check: boolean. select: false deselects."),
-  key: z.union([z.number(), z.string(), z.record(z.string(), z.string())]).optional().describe("key: Enter, Back, Execute, Save, Cancel, Exit, F1-F24, a shortcut or SAP key number. combo: entry key or text, omit to list choices. open: object id or Name=value."),
-  row: z.number().optional().describe("Zero-based row for set, select, grid; an ABAP editor's line from 1."),
-  col: z.string().optional().describe("Column ID for a table or grid cell."),
-  how: z.string().optional().describe("grid: double, select, cell. tree: double, select, expand, collapse."),
-  node: z.string().optional().describe("Tree node key; path: texts from the top."),
-  path: z.union([z.array(z.string()), z.string()]).optional(),
-  button: z.string().optional().describe("Toolbar button ID; Web Dynpro: a menu entry's text."),
-  to: z.union([z.number(), z.string()]).optional().describe("Scroll to a zero-based row (ABAP editor: from 1), next, prev, first, last, left, right."),
-  app: z.string().optional().describe("open: a Fiori intent (#SalesOrder-manage) or Web Dynpro app (/SCMTMS/FRE_ORDER)."),
-  timeout: z.number().optional().describe("Seconds (default 180)."),
-};
-/**
- * What a step of "actions" adds to an action (batch.ts reads them). Loose, so
- * that batch.ts, not the schema, refuses a key or a "do" it does not know,
- * with the list of the ones it does ("expect" has no "screeen"), and nothing runs.
- */
-const stepSchema = z
-  .object({
-    // The action's own fields are those of sap_act (see the top-level fields); normalizeAction checks each step.
-    do: z.string().describe("and the fields of one action"),
-    expect: z.object({}).passthrough().optional().describe('Continue on an expected change, e.g. {"screen":"4001"}, {"screen":"*"}, {"popup":true} or {"status":"W"}.'),
-    show: z.boolean().optional().describe("Include the screen after this step."),
-    unseen: z.boolean().optional().describe("Allow a write on a screen first reached in this batch. The write policy still applies."),
-  })
-  .passthrough();
-/** The keys of sap_act's input that are not part of the action. */
-const CALL_KEYS = new Set(["session", "full", "actions", "action"]);
-
-/**
- * Are two actions the same once normalised (normalizeAction), leaving out the fields of a batch step ("expect", "show",
- * "unseen"), with a number for its text (1800000000 is "1800000000")? A copy of the first step of "actions" at the top
- * level is that step (act). Not when either is no valid action.
- */
-function sameAction(a: unknown, b: unknown): boolean {
-  const key = (x: unknown): string | undefined => {
-    if (!x || typeof x !== "object" || Array.isArray(x)) return undefined;
-    try {
-      const n = normalizeAction(Object.fromEntries(Object.entries(x).filter(([k]) => !["expect", "show", "unseen"].includes(k)))) as Record<string, unknown>;
-      return JSON.stringify(Object.keys(n).sort().map((k) => [k, typeof n[k] === "number" ? String(n[k]) : n[k]]));
-    } catch {
-      return undefined;
-    }
-  };
-  const x = key(a);
-  return x !== undefined && x === key(b);
-}
 
 export interface ServerOptions {
   policy: Policy;
@@ -329,7 +179,6 @@ export function agentName(client: { name?: string | undefined; title?: string | 
   return (client?.title || client?.name || "Your agent").slice(0, 40);
 }
 
-
 /**
  * What the side panel's settings say the agent may do: the server's policy, never a secret. Writes on only on the systems
  * of SAP_WRITE_SYSTEMS are "listed", with `writeSystems`: an older extension, which knows only on and off, then hides
@@ -338,27 +187,6 @@ export function agentName(client: { name?: string | undefined; title?: string | 
 export function panelPolicy(policy: Policy): Record<string, unknown> {
   const listed = policy.write === "on" && !!policy.writeSystems?.length;
   return { write: listed ? "listed" : policy.write, ...(listed ? { writeSystems: policy.writeSystems } : {}), systems: policy.allowSystems, transactions: policy.allowTcodes, blocked: policy.blockTcodes, logoff: !!policy.allowLogoff };
-}
-
-const KIND_NAME: Record<string, string> = { webgui: "Web GUI", fiori: "Fiori launchpad", other: "SAP" };
-const LOGON_NAME: Record<string, string> = {
-  password: "the extension logs on with the saved password",
-  sso: "single sign-on: SAP logs on by itself",
-  manual: "no password saved: the user logs on in the tab",
-};
-
-/** What stands from the last logon (ExtensionSystem.issue): the agent must not retry before the user acts. */
-const ISSUE_NAME: Record<string, string> = {
-  wrong_password: "SAP refused its saved password: the user updates it in the extension before the next logon",
-  user_locked: "SAP said the user is locked: the user has it unlocked, then logs on from the extension's side panel",
-  unreachable: "Chrome could not reach its address: the user checks the address (or VPN), or edits or removes the system in the extension",
-};
-
-/** One line per registered system. */
-export function systemLine(x: ExtensionSystem, i: number): string {
-  const facts = [KIND_NAME[x.kind] ?? "SAP", x.url, x.client && `client ${x.client}`, x.language && `language ${x.language}`, x.user && `user ${x.user}`].filter(Boolean).join(", ");
-  const issue = x.issue && ISSUE_NAME[x.issue.reason] ? ` Last logon: ${ISSUE_NAME[x.issue.reason]}.` : "";
-  return `${i + 1}. ${x.name}: ${facts}. ${LOGON_NAME[x.logon] ?? ""}${x.open ? " (open in a tab now)" : ""}${issue}`;
 }
 
 /** The actions kept per session for a draft test (sap_record {"op":"code"} with no recording on). */
@@ -1997,81 +1825,4 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
 
   // The extension's Start/Stop recording button: the same person recording as sap_record watch.
   return { server, registry, recorder, panelRecord: panelRecorder(registry, recorder, recordControls, state ? libraryWriter(state) : undefined) };
-}
-
-type ListTools = (request: unknown, extra: unknown) => Promise<{ tools: { inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>; execution?: { taskSupport?: string } }[] }>;
-
-type CallTool = (
-  request: { params: { name: string; arguments?: Record<string, unknown> } },
-  extra: unknown,
-) => Promise<{ isError?: boolean; content?: { type: string; text?: string }[] }>;
-
-/**
- * tools/list without what the SDK adds to every tool and no client needs (and
- * tools/call with plain words for arguments that do not fit): the
- * "$schema" keyword of its JSON Schema conversion, and
- * "execution":{"taskSupport":"forbidden"}, which is the spec's default. Some
- * 25 tokens per tool in every conversation. The SDK has no option for either,
- * so the handler it installed is wrapped (test/mcp/surface.test.ts checks it).
- */
-function withoutSdkDefaults(server: McpServer, unlisted: readonly string[] = []): void {
-  const handlers = (server.server as unknown as { _requestHandlers?: Map<string, ListTools> })._requestHandlers;
-  const inner = handlers?.get("tools/list");
-  if (!handlers || !inner) return;
-  handlers.set("tools/list", async (request, extra) => {
-    const out = await inner(request, extra);
-    for (const t of out.tools) {
-      delete t.inputSchema.$schema;
-      // Read on every model call: the same schema, without keywords that change nothing (SAP-34).
-      t.inputSchema = leanSchema(t.inputSchema);
-      // A tool without parameters says so, as the spec recommends.
-      if (t.inputSchema.type === "object" && !Object.keys((t.inputSchema.properties as object | undefined) ?? {}).length) t.inputSchema.additionalProperties = false;
-      if (t.outputSchema) delete t.outputSchema.$schema;
-      if (t.execution && Object.keys(t.execution).length === 1 && t.execution.taskSupport === "forbidden") delete t.execution;
-    }
-    return out;
-  });
-  const call = (handlers as unknown as Map<string, CallTool>).get("tools/call");
-  if (call)
-    (handlers as unknown as Map<string, CallTool>).set("tools/call", async (request, extra) => {
-      const p = request.params;
-      // A record tool this server does not list: what turns it on, and how to record without it.
-      if (unlisted.includes(p.name)) return { isError: true, content: [{ type: "text", text: recordToolsOff(p.name) }] };
-      // Older clients can still call the original names. Advertise only the canonical tools.
-      if (p.name === "sap_code_library") p.name = "sap_library";
-      else if (p.name === "sap_code_save") p.name = "sap_workflow_save";
-      else if (p.name === "sap_code_test") p.name = "sap_workflow_run";
-      // sap_record takes "op"; agents send sap_act's "do" to it as well.
-      if (p.name === "sap_record" && p.arguments && p.arguments.op === undefined && typeof p.arguments.do === "string") {
-        const { do: op, ...rest } = p.arguments;
-        p.arguments = { ...rest, op };
-      }
-      const out = await call(request, extra);
-      const first = out.content?.[0];
-      if (out.isError && first?.type === "text" && first.text) first.text = plainValidationError(p.name, first.text);
-      return out;
-    });
-}
-
-/** The answer to a call of sap_record, sap_replay or sap_history when they are not listed. */
-export function recordToolsOff(tool: string): string {
-  return `${tool} is off in this server. The user turns sap_record, sap_replay and sap_history on with SAP_RECORD_TOOLS=on in its settings. Without them, a person records with the Chrome extension's Start recording button or the CLI (sap-ui-automation record start, replay).`;
-}
-
-/**
- * The SDK's answer to arguments that do not fit a tool's schema ("MCP error -32602: Input validation error:
- * Invalid arguments for tool sap_look: Invalid input: expected boolean, received string at full"), said as the
- * other errors are: the field, what is wrong, and where the tool's fields are described.
- */
-export function plainValidationError(tool: string, message: string): string {
-  const m = /^MCP error -32602: Input validation error: Invalid arguments for tool [\w-]+: ([\s\S]*)$/.exec(message);
-  if (!m) return message;
-  const parts = (m[1] ?? "").split(/;\s*|\n/).map((x) => x.trim()).filter(Boolean);
-  const said = parts.map((x) => {
-    const at = / at ([\w.[\]"-]+)$/.exec(x);
-    const what = (at ? x.slice(0, at.index) : x).replace(/^Invalid (input|option): /, "");
-    return at ? `"${at[1]}": ${what}` : what;
-  });
-  const help = tool === "sap_record" ? ' {"op":"help"} lists every op with its fields.' : " The tool's description lists its fields.";
-  return `${tool} was called with arguments that do not fit: ${said.join("; ")}.${help}`;
 }

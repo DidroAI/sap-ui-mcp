@@ -12,9 +12,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv, policyOn, unlistedWriteSystem } from "../../src/core/guard.js";
 import type { Surface } from "../../src/core/types.js";
-import { FioriDriver, sessionOf } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/fiori/driver.js";
 import { createServer } from "../../src/mcp/server.js";
 import { sharedChrome } from "../helpers/shared-chrome.js";
+import { sessionOf } from "../../src/fiori/session.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

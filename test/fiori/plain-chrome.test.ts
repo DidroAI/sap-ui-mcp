@@ -10,8 +10,8 @@ import { FioriDriver } from "../../src/fiori/driver.js";
 import { drawsItsOwn, plainPart } from "../../src/fiori/plain.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { assessAction } from "../../src/fiori/risk.js";
-import { ui5Control } from "../../src/fiori/ui5.js";
 import { openTestPage } from "../helpers/shared-chrome.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

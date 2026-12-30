@@ -5,8 +5,10 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { assessAction, draftChange } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const V = "app.demo::ObjectPage--";
 const EN = { language: "en" };

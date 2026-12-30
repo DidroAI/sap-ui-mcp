@@ -32,7 +32,7 @@ export interface GridState {
   working?: true;
 }
 
-/** A Fiori table whose rows have not come (fiori/ui5.ts tableLoad): on its head, or as a read of its rows' note. */
+/** A Fiori table whose rows have not come (fiori/page/look.ts tableLoad): on its head, or as a read of its rows' note. */
 const ROWS_NOT_LOADED = /\((?:loading: its rows are not read yet|rows not loaded yet)\b|^NOTE the table(?: is still loading|'s rows are not loaded yet)/m;
 
 /** A Fiori table's head: "Table #items columns: Item | Material (3 rows)"; a label and shown properties may come before "columns:". */

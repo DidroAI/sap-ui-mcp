@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeAction, writtenWdaNameOf } from "../../src/core/action.js";
 import { asJudged, CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, orAppOf, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../../src/core/guard.js";
-import { userSees, writeRule } from "../../src/mcp/server.js";
+import { userSees } from "../../src/mcp/server.js";
 import { sapWindowHeadless } from "../../src/browser/chrome.js";
+import { writeRule } from "../../src/mcp/texts.js";
 
 describe("guard", () => {
   test("writes run by default (on); an empty setting is unset", () => {

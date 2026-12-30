@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { assessAction, assessControl } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { keyOf } from "../../src/core/web-keys.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
 
 const button = (text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id: `__button${text.length}`, text, buttonType: "Default", ...more });
 const V4 = "my.app::SalesOrderObjectPage--fe::";

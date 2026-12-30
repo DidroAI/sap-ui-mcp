@@ -8,10 +8,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { decide, policyFromEnv, stepOf } from "../../src/core/guard.js";
-import { ui5RowOf } from "../../src/fiori/driver.js";
 import { assessAction, closestFioriIds, draftChange, noControl, viewHandles } from "../../src/fiori/risk.js";
-import { type ControlFacts, ui5Control, ui5Look } from "../../src/fiori/ui5.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
+import { ui5RowOf } from "../../src/fiori/page/rows.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { ui5Control } from "../../src/fiori/page/control.js";
+import { ui5Look } from "../../src/fiori/page/look.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 afterEach(removePage);

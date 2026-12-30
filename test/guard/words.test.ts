@@ -13,12 +13,12 @@ import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
 import { safeTexts } from "../../src/core/safe-text.js";
 import { commitWord, displayTitle, draftEdit, safeWord } from "../../src/core/words.js";
 import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import type { ControlFacts } from "../../src/fiori/ui5.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control } from "../../src/sapgui/facts.js";
 import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { screen } from "../sapgui/fixtures.js";
+import type { ControlFacts } from "../../src/fiori/page/types.js";
 
 const WEB = ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Change Order"', "wnd[0]/tbar[0]/okcd  command-field"];
 const diag = (text: string): DiagScreen =>

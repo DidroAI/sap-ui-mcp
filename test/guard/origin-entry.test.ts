@@ -12,10 +12,10 @@ import { join } from "node:path";
 import { originEntry, policyFromEnv, systemAllowed, systemRefusal } from "../../src/core/guard.js";
 import { hiddenLines, Registry } from "../../src/core/registry.js";
 import type { SessionInfo } from "../../src/core/types.js";
-import { sessionOf } from "../../src/fiori/driver.js";
 import { Ledger } from "../../src/act/ledger.js";
 import { policyOf } from "../../src/sdk/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { sessionOf } from "../../src/fiori/session.js";
 
 const FLP = "https://flp.example.com";
 const tab = (over: Partial<SessionInfo> = {}): SessionInfo => ({ id: "chrome:1", surface: "fiori", where: "browser tab", url: `${FLP}/cp.portal/site`, ...over });

@@ -1,7 +1,7 @@
 /**
  * SAP-230: a native Fiori page read as controls, and what that gives: a recorded section select that loads again,
  * field, title and state checks, the SDK's field, button, popup and status, a replay that fails on an error SAP shows,
- * and a clean start under the guard. The views are written as fiori/ui5.ts writes the full view; synthetic, no SAP data.
+ * and a clean start under the guard. The views are written as fiori/page/look.ts writes the full view; synthetic, no SAP data.
  * What broke live on 2026-12-21 (SAP-50) is named B1, B5... in the test names.
  */
 import { afterEach, describe, expect, test } from "bun:test";

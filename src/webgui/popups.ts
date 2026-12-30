@@ -84,7 +84,7 @@ export function behindPopup(view: string, id: string, doing: string): string | u
   return `${id} is behind a popup, so "${doing}" was not done: ${popupName(view, p)} is open and SAP takes nothing in the window behind it. Answer the popup first.`;
 }
 
-/** What marks a termination message in the view (see page.ts, the message popup). */
+/** What marks a termination message in the view (see page/look.ts, the message popup). */
 export const TERMINATION_MARK = "(termination message:";
 
 /** The text of the termination message the popup in front shows, or undefined. */

@@ -9,9 +9,10 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Ajv } from "ajv";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { leanSchema } from "../../src/core/lean-schema.js";
-import { createServer, writeRule } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import OLD from "../fixtures/input-schemas-0.8.3.json" with { type: "json" };
+import { writeRule } from "../../src/mcp/texts.js";
 
 type Schema = Record<string, unknown>;
 
