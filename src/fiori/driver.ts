@@ -34,13 +34,14 @@ import { actionLabel, answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText
 import { LOGON_REFUSAL } from "../core/words.js";
 import { webdynproActInFrame, webdynproAppInFrame, webdynproAssessInFrame, webdynproHas, webdynproLookInFrame, webdynproPopupInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
 import { type AddressObject, addressObject, type DeepLink, otherObject, ui5DeepLink, ui5FilterList, ui5Landed, ui5ObjectShown } from "./deeplink.js";
-import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyOf, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
+import { appOf, assessAction, assessColumns, closestFioriIds, draftChange, fioriTreeHow, intentOf, type KeyContext, keyText, makesDraft, noControl, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites, viewHandles } from "./risk.js";
 import { masker } from "../core/mask.js";
 import { ui5Binding } from "./binding.js";
 import { drawsItsOwn, PLAIN_MAX, plainPart, plainText } from "./plain.js";
 import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
 import { pageWatch, ui5Settle } from "./watch.js";
 import { type BoundDraft, type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, companionTour, TARGET_ATTR, ui5Back, ui5CloseScanner, ui5Control, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing, ui5Idle, ui5Info, type Ui5Info, ui5InTopPopup, ui5Logon, ui5Look, ui5Open, ui5PopupOpen, ui5CurrentApp, type CurrentApp, ui5SectionPlace, ui5TablesLoading } from "./ui5.js";
+import { keyOf } from "../core/web-keys.js";
 
 export const WEBGUI_MARK = "WEBGUI FRAME";
 /** How often a growing list is read again for the rows it was asked for, 250 ms apart, when idle did not see them come. */
@@ -3774,7 +3775,7 @@ export class FioriDriver implements Driver {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
-  /** An OData read from this tab, after the guard (sdk/odata.ts, browser/odata.ts). */
+  /** An OData read from this tab, after the guard (act/odata.ts, browser/odata.ts). */
   odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
     return odataGetInTab(this.page, url, as, ms);
   }

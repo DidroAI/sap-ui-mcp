@@ -9,7 +9,7 @@ import { decide, policyFromEnv } from "../../src/core/guard.js";
 import { normalizeAction } from "../../src/core/action.js";
 import type { Action, ObservedStep } from "../../src/core/types.js";
 import { exportTest } from "../../src/record/export/index.js";
-import { FORMAT, type SapTest } from "../../src/record/format.js";
+import { FORMAT, type SapTest } from "../../src/screen/format.js";
 import { assessAction } from "../../src/webgui/assess.js";
 import { gridColumns, parseBatch, PersonWatch, type Post } from "../../src/webgui/observe.js";
 

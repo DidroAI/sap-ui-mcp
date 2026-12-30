@@ -1,7 +1,7 @@
 /**
  * Development only: what the tool layer costs an agent in tokens, without
  * SAP. Runs the server in-process on fake sessions with an in-memory client
- * (as test/server/server.test.ts does) and measures:
+ * (as test/mcp/server.test.ts does) and measures:
  *
  * - the tool definitions as the client gets them from tools/list (name,
  *   title, description, input schema, annotations: the JSON of each tool),
@@ -24,7 +24,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { compact } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../../test/helpers/fakes.js";
 import { canCountTokens, countTokens, tokenModel } from "./tokens.js";
 

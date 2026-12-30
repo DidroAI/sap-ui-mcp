@@ -13,7 +13,7 @@ import { originEntry, policyFromEnv, systemAllowed, systemRefusal } from "../../
 import { hiddenLines, Registry } from "../../src/core/registry.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { sessionOf } from "../../src/fiori/driver.js";
-import { Ledger } from "../../src/ledger.js";
+import { Ledger } from "../../src/act/ledger.js";
 import { policyOf } from "../../src/sdk/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
 

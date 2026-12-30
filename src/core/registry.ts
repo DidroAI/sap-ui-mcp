@@ -142,7 +142,7 @@ export class Registry {
   constructor(
     readonly surfaces: Surface[],
     private policy: Policy,
-    /** Called once with each driver this registry opens, before any use: the ledger wraps its `act` (src/ledger.ts). */
+    /** Called once with each driver this registry opens, before any use: the ledger wraps its `act` (src/act/ledger.ts). */
     private readonly onOpen?: (d: Driver) => void,
   ) {}
 

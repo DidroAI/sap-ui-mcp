@@ -29,10 +29,10 @@ import { OPEN_HELP_WDA, WDA_NAME, wdaOfAddress } from "../core/action.js";
 import { type Action, ActionError, type Assessment } from "../core/types.js";
 import { ending } from "../core/assess-helpers.js";
 import { commitWord, logoffAnswerWrites } from "../core/words.js";
-import { keyOf } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 import { assessPress, logoffAsked, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_BUTTON, SEARCH_SID, sidTail, type WdaContext } from "./risk.js";
 import { wdaFind } from "./view.js";
+import { keyOf } from "../core/web-keys.js";
 
 export interface WdaJudgeContext extends WdaContext {
   /** The DOM ids of the focused element and the elements around it, the innermost first: where a key lands. */

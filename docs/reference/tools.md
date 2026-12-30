@@ -33,9 +33,9 @@ Start recording button still record.
 | [`sap_workflow_save`](#sap-workflow-save) | checks and saves a `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 | [`sap_workflow_run`](#sap-workflow-run) | runs a saved `*.sap.ts` test | `SAP_CODE_TOOLS=on` |
 
-Source: [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts),
-[`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts)
-and [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts).
+Source: [`src/mcp/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/server.ts),
+[`src/mcp/record-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/record-tools.ts)
+and [`src/mcp/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/code-tools.ts).
 The parameter tables below are the tools' input schemas: a test
 ([`test/repo/docs-reference.test.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/test/repo/docs-reference.test.ts))
 compares this page with what the server lists over MCP, by default, with

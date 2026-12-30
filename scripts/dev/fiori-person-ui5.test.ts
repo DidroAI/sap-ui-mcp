@@ -18,7 +18,7 @@ import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
-import type { SapTest } from "../../src/record/format.js";
+import type { SapTest } from "../../src/screen/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";

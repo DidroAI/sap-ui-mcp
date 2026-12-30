@@ -9,7 +9,6 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { compact } from "../../src/core/compact.js";
 import { findRow, gridIn, keyOf } from "../../src/record/rows.js";
-import { oneRow, parseGrid, rowsWhere } from "../../src/sdk/locators.js";
 import { webguiSessionOf } from "../../src/webgui/index.js";
 import { view } from "../../src/webgui/reader.js";
 import type { LookOptions } from "../../src/core/types.js";
@@ -17,6 +16,7 @@ import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { FakeControl, FakeEl } from "../helpers/fiori-fixtures.js";
 import { fastWebGuiFrame, openTestPage, rejected } from "../helpers/shared-chrome.js";
+import { oneRow, parseGrid, rowsWhere } from "../../src/screen/grid.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const ID = "fin.ar.lineitems.display.TableItems";

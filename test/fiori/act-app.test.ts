@@ -12,7 +12,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment, SessionInfo } from "../../src/core/types.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });

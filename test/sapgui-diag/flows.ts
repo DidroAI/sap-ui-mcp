@@ -22,7 +22,7 @@ import type { DiagElement, DiagKey, DiagMenuEntry, DiagScreen, DiagTable } from 
 import type { Transport } from "../../src/sapgui/facts.js";
 import { DiagDriver } from "../../src/sapgui-diag/index.js";
 import { Traffic } from "../../src/sapgui-diag/traffic.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { idItem, message, windowStart } from "../diag/build.js";
 import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "../diag/scenarios.js";
 import { cell, screen as screenOf, win } from "./fake-driver.js";

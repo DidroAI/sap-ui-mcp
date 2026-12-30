@@ -17,9 +17,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/core/action.js";
 import { type Notation, notationIn, withNumbers } from "../../src/core/notation.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../../src/core/types.js";
-import { bareLabel } from "../../src/sdk/locators.js";
 import { connect, Refused, type Sap, withPollMs } from "../../src/sdk/session.js";
 import { ORDER_DE, ORDER_EN, type Place, type Scenario } from "./scenario.js";
+import { bareLabel } from "../../src/screen/buttons.js";
 
 export type MethodName = "sapgui" | "diag" | "webgui" | "fiori";
 

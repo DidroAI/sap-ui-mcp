@@ -14,7 +14,7 @@ import { VIEW_BUDGET } from "../../src/core/reads.js";
 import { hasRows, SHOWN_ROWS, searchRows, termsOf } from "../../src/core/rowsearch.js";
 import type { LookOptions } from "../../src/core/types.js";
 import { connect } from "../../src/sdk/session.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const FRAME = ["TRANSACTION ZTOL  PROGRAM SAPLZTOL  SCREEN 100", 'WINDOW wnd[0]  "Display View "Tolerance Groups": Overview"'];

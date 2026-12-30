@@ -2,7 +2,7 @@
  * Row search with several "<column>=<value>" terms (SAP-161, the second pass on row search): & is AND, | is OR; the
  * rows a search answers leave out the columns empty in all of them; a search that stops at 1,000 rows of a
  * maintenance view names Position as the faster way to a key. Asked for on the released build (0.7.5, open-ended set
- * 2026-12-16), with the batch that took "row 0" for the row Position put at the top (test/batch/moved-table.test.ts).
+ * 2026-12-16), with the batch that took "row 0" for the row Position put at the top (test/act/moved-table.test.ts).
  * Synthetic tables only.
  */
 import { describe, expect, test } from "bun:test";
@@ -11,7 +11,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { readRows, type RowSource } from "../../src/core/rows.js";
 import { groupsOf, positionButton, searchRows, termsOf } from "../../src/core/rowsearch.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const rowsOf = (text: string) => text.split("\n").filter((l) => /^ {2}row \d+/.test(l));

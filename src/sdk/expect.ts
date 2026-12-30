@@ -13,9 +13,10 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { masker } from "../core/mask.js";
-import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState, WORKING } from "./locators.js";
-import { stillWorking } from "../record/screen.js";
+import { ControlLocator, type ControlState, GridLocator, StatusLocator, type StatusState, WORKING } from "./locators.js";
+import { stillWorking } from "../screen/screen.js";
 import { DEBUG_HOOK, Sap } from "./session.js";
+import { type GridState, notLoadedTodo } from "../screen/grid.js";
 
 export class ExpectError extends Error {
   override name = "ExpectError";

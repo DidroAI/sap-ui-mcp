@@ -18,7 +18,7 @@ import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { resolve } from "../../src/sapgui/resolve.js";
-import { writeRule } from "../../src/server.js";
+import { writeRule } from "../../src/mcp/server.js";
 import { assessAction as webAssess } from "../../src/webgui/assess.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";

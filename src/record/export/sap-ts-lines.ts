@@ -4,9 +4,9 @@
  * values and comments. Its own module so the two writers import it, not each
  * other.
  */
-import { literal, templateSafe } from "../../sdk/code.js";
+import { literal, templateSafe } from "../../screen/code.js";
 import type { Action } from "../../core/types.js";
-import type { Check, SapTest, Step } from "../format.js";
+import type { Check, SapTest, Step } from "../../screen/format.js";
 import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { envName, oneLine } from "./words.js";
 

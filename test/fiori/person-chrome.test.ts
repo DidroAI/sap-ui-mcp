@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { ObservedStep, PersonWatcher } from "../../src/core/types.js";
-import { NotRun } from "../../src/batch.js";
+import { NotRun } from "../../src/act/batch.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { ui5PersonEvents } from "../../src/fiori/person.js";
 import { openTestPage } from "../helpers/shared-chrome.js";

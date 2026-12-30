@@ -21,7 +21,7 @@ import type { SessionInfo } from "../../src/core/types.js";
 import { FioriDriver } from "../../src/fiori/driver.js";
 import { assessAction } from "../../src/fiori/risk.js";
 import { type ControlFacts, ui5Control, ui5EditState, ui5Idle, ui5Look } from "../../src/fiori/ui5.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { FakeControl, FakeEl, installPage, item, marked, removePage } from "../helpers/fiori-fixtures.js";
 

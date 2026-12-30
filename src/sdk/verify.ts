@@ -26,11 +26,11 @@ import { fileURLToPath } from "node:url";
 import { normalizeAction, type NormalizedAction } from "../core/action.js";
 import { tailHandle } from "../core/ids.js";
 import type { Assessment, Driver, SessionInfo } from "../core/types.js";
-import { FORMAT, type SapTest, type Step } from "../record/format.js";
+import { FORMAT, type SapTest, type Step } from "../screen/format.js";
 import { MAX_REPAIR_ACTIONS, nothingWasSent, type Repair, repairRefusal, runRepairActions, WriteAnswer } from "../record/repair.js";
 import { popupOf } from "../record/replay.js";
-import { locate, type ParsedScreen, refOf } from "../record/screen.js";
-import { codeOf } from "./code.js";
+import { locate, type ParsedScreen, refOf } from "../screen/screen.js";
+import { codeOf } from "../screen/code.js";
 import { identity, type LockAction, type LockRef, type LockRepair, type LockStep, type LockTest, newError, readLock, refText, sameIdentity, sameLanding, samePath, writeLockEntry } from "./lock.js";
 
 /**

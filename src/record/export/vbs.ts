@@ -13,7 +13,7 @@
  */
 import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
 import { tickOf } from "../../core/tick.js";
-import type { Capture, Check, SapTest, Step } from "../format.js";
+import type { Capture, Check, SapTest, Step } from "../../screen/format.js";
 import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 

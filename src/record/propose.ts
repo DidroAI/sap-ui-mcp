@@ -18,12 +18,12 @@
  */
 import { sapName } from "../core/assess-helpers.js";
 import { lastSegment, parentId } from "../core/ids.js";
-import { SECRET_NAME } from "../ledger.js";
+import { SECRET_NAME } from "../act/ledger.js";
 import { isVariable, MASKED, masker } from "../core/mask.js";
 import { evaluate } from "./checks.js";
-import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "./format.js";
-import { fioriHandle, generatedId } from "./fiori-screen.js";
-import { type Control, handleOn, type ParsedScreen } from "./screen.js";
+import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "../screen/format.js";
+import { fioriHandle, generatedId } from "../screen/fiori-screen.js";
+import { type Control, handleOn, type ParsedScreen } from "../screen/screen.js";
 
 const MAX_FIELDS = 5;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);

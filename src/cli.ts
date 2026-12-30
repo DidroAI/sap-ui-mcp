@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  *   sap-ui-automation            the stdio MCP server (default)
- *   sap-ui-automation serve --http   the MCP server over HTTP on 127.0.0.1, for clients that take a URL (src/http.ts)
+ *   sap-ui-automation serve --http   the MCP server over HTTP on 127.0.0.1, for clients that take a URL (src/mcp/http.ts)
  *   sap-ui-automation setup      sets up the coding agents found here: the MCP server and the skills (src/cli/agents.ts)
  *   sap-ui-automation init       sets a project up: sap.config.ts, an example test, skills, MCP clients
  *   sap-ui-automation install --skills   copies the bundled agent skills into a project (or --global); for Claude Code, the test agents as subagents
@@ -30,12 +30,12 @@ import { installAgents } from "./cli/subagents.js";
 import { policyFromEnv } from "./core/guard.js";
 import { hiddenLines, Registry } from "./core/registry.js";
 import { type Args, type Flags, parseFlags } from "./cli/flags.js";
-import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
+import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./cli/record.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
-import { SERVER_VERSION, sessionLine } from "./server.js";
-import { serveStdio } from "./stdio.js";
+import { SERVER_VERSION, sessionLine } from "./mcp/server.js";
+import { serveStdio } from "./mcp/stdio.js";
 import { showTraceCommand, TRACE_HELP, traceCommand } from "./trace/cli.js";
-import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./ledger.js";
+import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./act/ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 
 /** Wraps a list for the help text, indented. */
@@ -143,7 +143,7 @@ async function serveCommand(args: string[]): Promise<number> {
   if (port !== undefined && !http) return console.error("serve: --port goes with --http."), 2;
   if (!http) return await serveStdio(), -1;
   try {
-    await (await import("./http.js")).serveHttp(process.env, port);
+    await (await import("./mcp/http.js")).serveHttp(process.env, port);
   } catch (e) {
     return console.error(`serve --http: ${(e as Error).message}`), 1;
   }

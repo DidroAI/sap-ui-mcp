@@ -46,7 +46,7 @@ takes paths, because the user types them.
 ## What is recorded
 
 The server calls the recorder around every action it runs
-([`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts), one line in `perform`). While a recording is on, for the
+([`src/mcp/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/server.ts), one line in `perform`). While a recording is on, for the
 recorded session:
 
 1. read the full view of the screen (before);
@@ -533,7 +533,7 @@ Not run:
    its own (a tree's toggle in each row) is refused. Whether that covers
    enough apps is to be seen live.
 5. **Format of the view.** Replay reads facts from the text view
-   ([`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts)).
+   ([`src/screen/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/screen.ts)).
    If the view changes, that file changes. A structured screen from the
    drivers would be firmer, and is a larger change to the `Driver`
    contract.
@@ -542,15 +542,15 @@ Not run:
 
 | | |
 | --- | --- |
-| [`src/record/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/format.ts) | the file format, its schema, variables |
-| [`src/record/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/screen.ts) | reads a screen's facts from its text view; finds a control again |
+| [`src/screen/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/format.ts) | the file format, its schema, variables |
+| [`src/screen/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/screen.ts) | reads a screen's facts from its text view; finds a control again |
 | [`src/record/checks.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/checks.ts) | evaluates checks and captures |
 | [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts) | the recorder |
 | [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts) | the replay, its text and JUnit output |
 | [`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/repair.ts) | a repair of one step: its rules, the capture, the proposed test |
-| [`src/record/tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tools.ts) | `sap_record`, `sap_replay` and `sap_history` |
+| [`src/mcp/record-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/record-tools.ts) | `sap_record`, `sap_replay` and `sap_history` |
 | [`src/record/tidy.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tidy.ts) | tidy (the rules, the log, the TODO list) and `verifyTidy` |
-| [`src/record/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/code-tools.ts) | `sap_library`, `sap_workflow_save` and `sap_workflow_run` (off unless `SAP_CODE_TOOLS=on`) |
-| [`src/record/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/cli.ts) | `replay`, `export` and `import` on the command line |
+| [`src/mcp/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/code-tools.ts) | `sap_library`, `sap_workflow_save` and `sap_workflow_run` (off unless `SAP_CODE_TOOLS=on`) |
+| [`src/cli/record.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli/record.ts) | `replay`, `export` and `import` on the command line |
 | [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/export) | `calm.ts`, `vbs.ts`, `playwright.ts`, `sap-ts.ts` (with `sap-ts-tidy.ts`), `gherkin.ts`, and `words.ts` (a step in a tester's words) |
-| [`src/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/server.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |
+| [`src/mcp/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/server.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |

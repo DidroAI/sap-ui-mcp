@@ -15,10 +15,10 @@ import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWrite } from "../core/files.js";
 import { masker } from "../core/mask.js";
-import type { SapTest } from "../record/format.js";
+import type { SapTest } from "../screen/format.js";
 import type { ReplayResult } from "../record/replay.js";
-import { locate, parseScreen } from "../record/screen.js";
-import { literal } from "../sdk/code.js";
+import { locate, parseScreen } from "../screen/screen.js";
+import { literal } from "../screen/code.js";
 import { refText } from "../sdk/lock.js";
 import { screenLabel, stepCode } from "../trace/summary.js";
 import type { TestResult } from "./run.js";
@@ -105,7 +105,7 @@ export const TYPED_SHOWN = "…";
 const FIORI_COMPACT = /^(?:[+~=-] )?\s*(?:POPUP )?[A-Za-z][\w.]* #(\S+)(.*)$/;
 
 /**
- * Does the control `id` names show `v` on the screen, on its own line? The control a replay acts on (record/screen.ts
+ * Does the control `id` names show `v` on the screen, on its own line? The control a replay acts on (screen/screen.ts
  * locate: SAP GUI, Web GUI, DIAG, Web Dynpro, Fiori's full view), else the line of Fiori's compact view whose handle
  * is the id or its tail after "--" or "::". Another field with the same value, or the "[1]" of tbar[1], is not it.
  */

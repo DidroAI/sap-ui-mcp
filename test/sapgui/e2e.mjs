@@ -26,7 +26,7 @@ if (real) {
 } else {
   // The built server in this process, on the test host: the shipped functions, with the fake SAP GUI behind them.
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-  const { createServer } = await import(dist("server.js"));
+  const { createServer } = await import(dist("mcp/server.js"));
   const { policyFromEnv } = await import(dist("core/guard.js"));
   const { sapguiSurface } = await import(dist("sapgui/index.js"));
   const { PsHost, powershellExe } = await import(dist("sapgui/host.js"));
@@ -319,7 +319,7 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   check("Escape on a popup with F12 off is refused by SAP GUI, and the popup stays", r.error && r.text.startsWith("SAP GUI refused") && still.text.includes('WINDOW wnd[1]  "Details"'), r.text.split("\n")[0]);
   {
     const { replay } = await import(dist("record/replay.js"));
-    const { FORMAT, parseTest } = await import(dist("record/format.js"));
+    const { FORMAT, parseTest } = await import(dist("screen/format.js"));
     const { policyFromEnv } = await import(dist("core/guard.js"));
     const { sapguiSurface } = await import(dist("sapgui/index.js"));
     const d = await sapguiSurface({}, { transport: host }).open({ id: details, surface: "sapgui", where: "fake" });

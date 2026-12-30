@@ -20,7 +20,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadTestFilesAsModules } from "./esm.js";
+import { loadTestFilesAsModules } from "../sdk/esm.js";
 import type { WriteMode } from "../core/guard.js";
 import type { SurfaceName } from "../core/types.js";
 

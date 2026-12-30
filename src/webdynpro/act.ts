@@ -21,7 +21,6 @@ import type { Frame, Locator } from "playwright-core";
 import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
 import { wantsOn } from "../core/tick.js";
 import { type Action, ActionError } from "../core/types.js";
-import { keyOf } from "../fiori/risk.js";
 import { keepFocused } from "../browser/tab.js";
 import { actionLabel, frozenAt, frozenText, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
 import { dropdownAsCombo, hotkeyPress, menuEntry } from "./assess.js";
@@ -29,6 +28,7 @@ import { ACT_ATTR, type Marked, type MarkPart, markWda } from "./controls.js";
 import { wdaAnswer, wdaAnswerLeft, wdaBusy, wdaIdle, wdaMark, wdaPageWaits, wdaSentMark, wdaSentSince } from "./idle.js";
 import type { WdaControl, WdaPage } from "./page.js";
 import { wdaFind } from "./view.js";
+import { keyOf } from "../core/web-keys.js";
 
 /** How long a click or typing may wait for its element. */
 const CLICK_MS = 8000;

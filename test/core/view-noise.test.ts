@@ -10,7 +10,7 @@ import { sinceLooks } from "../../src/core/after-look.js";
 import { compact, EMPTY_NAMED, GREYED_LINE } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { hintsOnce, type HintMemory, WHOLE_SCREEN } from "../../src/core/views.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const GREY = "  (greyed out: SAP does not offer it now)";
@@ -239,7 +239,7 @@ test("one row left out is said as one", () => {
 });
 
 test("the side panel's label of a button on a folded line is its text", async () => {
-  const { labelOn } = await import("../../src/answers.js");
+  const { labelOn } = await import("../../src/mcp/answers.js");
   const view = compact(
     [
       ...head,

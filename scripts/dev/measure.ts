@@ -26,7 +26,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { compact, type CompactOptions } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { webguiSurface } from "../../src/webgui/index.js";
 import { countTokens, tokenModel } from "./tokens.js";
 

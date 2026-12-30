@@ -40,9 +40,9 @@ import type { Policy } from "../core/guard.js";
 import type { Driver } from "../core/types.js";
 import type { Sap } from "../sdk/session.js";
 import { vkeyNumber } from "../sapgui/keys.js";
-import { type Check, parametriseStep, type SapTest, type ScreenRefT, type Step } from "./format.js";
+import { type Check, parametriseStep, type SapTest, type ScreenRefT, type Step } from "../screen/format.js";
 import { OPTIONAL_SCREENS, replay, type ReplayOptions, type ReplayResult } from "./replay.js";
-import type { ParsedScreen } from "./screen.js";
+import type { ParsedScreen } from "../screen/screen.js";
 import { endsWithId, lastSegment, parentId } from "../core/ids.js";
 
 export interface Removal {

@@ -9,7 +9,7 @@
  * the one the wait took by its own timers, so its upper bound holds on a loaded machine too.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { trimNote } from "../../src/batch.js";
+import { trimNote } from "../../src/act/batch.js";
 import type { ChromeTab } from "../../src/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { FIORI_LOGGED_OFF, FioriDriver } from "../../src/fiori/driver.js";

@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { policyFromEnv } from "../../src/core/guard.js";
-import { parseTest, type SapTest, serializeTest } from "../../src/record/format.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { confirms, writeInFlight } from "../../src/record/repair.js";
 import { replay, type ReplayOptions, resultText, sentOf, type StepResult } from "../../src/record/replay.js";
-import { nextText, sentNow } from "../../src/record/tools.js";
-import { parseScreen } from "../../src/record/screen.js";
-import { createServer } from "../../src/server.js";
+import { nextText, sentNow } from "../../src/mcp/record-tools.js";
+import { parseScreen } from "../../src/screen/screen.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 

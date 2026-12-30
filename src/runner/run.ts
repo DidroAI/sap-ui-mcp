@@ -27,17 +27,17 @@ import { mkdir, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
-import { loadTestFilesAsModules } from "./esm.js";
+import { loadTestFilesAsModules } from "../sdk/esm.js";
 import type { SessionInfo, Surface } from "../core/types.js";
-import { parseTest, slug } from "../record/format.js";
+import { parseTest, slug } from "../screen/format.js";
 import { clearErrorContext, ERROR_CONTEXT, testContextPath, testFailureContext, writeErrorContext } from "./error-context.js";
 import { failedAt } from "./reporters.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";
 import { connect, type ConnectOptions, type DebugHook, type Sap, withDebugger, withLedgerSecrets, withReset } from "../sdk/session.js";
 import type { DriftInfo, LockMode, VerifySummary } from "../sdk/verify.js";
-import { beginFile, chainOf, endFile, isSkip, registry, type Suite, suitesOf, type TestCase, type TestInfo, titlePath } from "./collect.js";
+import { beginFile, chainOf, endFile, isSkip, registry, type Suite, suitesOf, type TestCase, type TestInfo, titlePath } from "../sdk/collect.js";
 import { explainTypeScriptLoad, type ProjectConfig, type ResolvedConfig, type UseOptions } from "./config.js";
-import { withTestRegistry } from "./turn.js";
+import { withTestRegistry } from "../sdk/turn.js";
 
 /** @experimental */
 export type Status = "passed" | "failed" | "skipped" | "flaky" | "prepared";
@@ -160,7 +160,7 @@ export interface RunOptions {
   surfaces?: Surface[];
   /**
    * Options no test, describe or project may change: they are applied over every `use`. For code an
-   * agent wrote (record/code-tools.ts): the session and the write policy are the server's.
+   * agent wrote (mcp/code-tools.ts): the session and the write policy are the server's.
    */
   clamp?: UseOptions;
   /** The lock mode over every `use.lock` ("write" for `--update-locks`). */

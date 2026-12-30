@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { decide, policyFromEnv } from "../../src/core/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import { parseTest } from "../../src/record/format.js";
+import { parseTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { assess } from "../../src/sapgui/assess.js";
 import type { Control, Screen, SessionFacts, Transport } from "../../src/sapgui/facts.js";

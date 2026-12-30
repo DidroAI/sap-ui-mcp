@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { TabFrozen, frozenText } from "../../src/browser/frozen.js";
 import { deadAnswer, deadView, Stuck, STUCK_AFTER, STUCK_MIN_MS } from "../../src/core/stuck.js";
 import { blankPageNote, FRAME_NOT_LOADED } from "../../src/fiori/driver.js";
-import { stillWorking } from "../../src/record/screen.js";
+import { stillWorking } from "../../src/screen/screen.js";
 import { WDA_BUSY } from "../../src/webdynpro/view.js";
 import { STILL_WORKING } from "../../src/webgui/index.js";
 

@@ -35,7 +35,7 @@ import { chmodSync, closeSync, openSync, readFileSync, renameSync, rmSync, write
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock } from "../cli/local.js";
+import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock } from "../core/local.js";
 import type { DoctorCheck } from "../core/types.js";
 import { type ConnectionStatus, type DecodeHealth, HISTORY_LIMIT, type HubOpen, type HubSubscriber, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";

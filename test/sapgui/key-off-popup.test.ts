@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
 import { normalizeAction } from "../../src/core/action.js";
 import { ActionError } from "../../src/core/types.js";
-import { FORMAT, parseTest } from "../../src/record/format.js";
+import { FORMAT, parseTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import type { Control, Screen, SessionFacts, Transport } from "../../src/sapgui/facts.js";
 import { HostError } from "../../src/sapgui/host.js";

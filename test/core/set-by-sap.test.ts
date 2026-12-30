@@ -9,7 +9,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { sameControl, SET_BY_SAP, SET_BY_SAP_MEANS } from "../../src/core/diff.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { Views } from "../../src/core/views.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const fioriPage = (group: string, auto: boolean, more: string[] = []) =>

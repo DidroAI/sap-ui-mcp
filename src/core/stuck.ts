@@ -27,7 +27,7 @@ export const STUCK_MIN_MS = 15_000;
 
 /**
  * The lines of a view that say so: a NOTE or FRAME line the surface wrote, at the start of a line, as the guard's
- * own check reads it (record/screen.ts stillWorking). A control's line starts with its id, so no text of the SAP
+ * own check reads it (screen/screen.ts stillWorking). A control's line starts with its id, so no text of the SAP
  * screen (a field's value, a list cell) is taken for the server's words.
  */
 const VIEW_SAYS: [Dead, RegExp][] = [

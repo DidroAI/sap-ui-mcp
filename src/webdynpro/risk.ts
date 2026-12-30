@@ -41,8 +41,8 @@ import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
 import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../core/types.js";
 import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, languageCovered, logoffAnswerWrites, removesViewCriterion, safeWord } from "../core/words.js";
-import { closesView } from "../fiori/risk.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
+import { closesView } from "../core/closes-view.js";
 
 /** What the judge knows of the page beyond the control: the logon language ("EN"), the application, the main window's title. */
 export interface WdaContext {

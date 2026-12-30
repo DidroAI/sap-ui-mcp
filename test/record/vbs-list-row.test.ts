@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { exportTest } from "../../src/record/export/index.js";
-import type { SapTest } from "../../src/record/format.js";
+import type { SapTest } from "../../src/screen/format.js";
 
 const t = (action: Record<string, unknown>): SapTest =>
   ({ format: "sap-gui-test/1", name: "list", recorded: { at: "2026-12-25T00:00:00Z", surface: "sapgui" }, start: {}, variables: {}, steps: [{ action }] }) as unknown as SapTest;

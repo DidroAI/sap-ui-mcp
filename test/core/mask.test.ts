@@ -14,7 +14,7 @@ import { DiagDecoder } from "../../src/diag/decoder.js";
 import type { DiagScreen } from "../../src/diag/screen.js";
 import { diagView } from "../../src/diag/view.js";
 import { exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
-import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/record/format.js";
+import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/screen/format.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
 import { orderItems, purchaseOrder } from "../diag/scenarios.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -1007,7 +1007,7 @@ describe("speed", () => {
   });
 });
 
-describe("an OData address (SAP-49, sdk/odata.ts)", () => {
+describe("an OData address (SAP-49, act/odata.ts)", () => {
   const m = () => new Masker(parseMaskFields('"Annual Salary",PA0008-BETRG'));
   test("every value of a part that names a listed property is hidden; a value compared with it is learned", () => {
     const k = m();

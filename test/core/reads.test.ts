@@ -5,13 +5,13 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { parseBatch } from "../../src/batch.js";
+import { parseBatch } from "../../src/act/batch.js";
 import { compact } from "../../src/core/compact.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { cellReadBack, lookCall, pickColumns, readArgsOf, readCols, readRange, rowControls, scrollAddition, scrollAim, scrollAnswer } from "../../src/core/reads.js";
 import { onlyColumns, type Page } from "../../src/core/rows.js";
 import { type Action, ActionError, type Assessment, type LookOptions } from "../../src/core/types.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 // A synthetic table of 13 rows, 5 on the screen: no SAP data.

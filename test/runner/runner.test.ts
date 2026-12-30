@@ -8,13 +8,13 @@ import { existsSync, readdirSync } from "node:fs";
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseTest } from "../../src/record/format.js";
+import { parseTest } from "../../src/screen/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../../src/runner/config.js";
 import { parseTestArgs, testCommand } from "../../src/runner/cli.js";
 import { failedAt, htmlReport, junitReport, listLine, stackPlace } from "../../src/runner/reporters.js";
 import { workflowOf, workflowRevisionPath } from "../../src/runner/workflow.js";
 import { runTests, type TestResult } from "../../src/runner/run.js";
-import { withTestRegistry } from "../../src/runner/turn.js";
+import { withTestRegistry } from "../../src/sdk/turn.js";
 import { SessionQueue } from "../../src/core/queue.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import type { Driver } from "../../src/core/types.js";
@@ -811,7 +811,7 @@ test("shows order 5000", async ({ sap }) => {
   });
 });
 
-describe("turns with the test registry (runner/turn.ts): who waits, who goes on at once", () => {
+describe("turns with the test registry (sdk/turn.ts): who waits, who goes on at once", () => {
   const gate = () => {
     let open!: () => void;
     const p = new Promise<void>((ok) => (open = ok));

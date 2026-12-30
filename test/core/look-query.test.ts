@@ -10,7 +10,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { queryView, searchView } from "../../src/core/query.js";
 import { readArgsOf } from "../../src/core/reads.js";
 import { ActionError } from "../../src/core/types.js";
-import { createServer, UNCHANGED } from "../../src/server.js";
+import { createServer, UNCHANGED } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const FIORI = [

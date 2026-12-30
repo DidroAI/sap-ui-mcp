@@ -48,7 +48,7 @@ export interface WdaViewOptions {
 
 /**
  * The last line of a view read while Web Dynpro is still working on a step: the screen will change. The guard reads
- * it (record/screen.ts `stillWorking`): nothing is judged or run on such a screen.
+ * it (screen/screen.ts `stillWorking`): nothing is judged or run on such a screen.
  */
 export const WDA_BUSY = "NOTE SAP is still working on a step: this screen is from before it and will change. Look again in a moment, and act when the step has ended.";
 

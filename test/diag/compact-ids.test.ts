@@ -159,13 +159,13 @@ describe("the compact view read back as the other surfaces' views are", () => {
     expect(view).not.toContain("lblZHDR-NETWR");
   });
   test("parseScreen: where it is, the status bar, each control with its id, label and value", async () => {
-    const { parseScreen } = await import("../../src/record/screen.js");
+    const { parseScreen } = await import("../../src/screen/screen.js");
     const p = parseScreen(view);
     expect(p).toMatchObject({ transaction: "ZT01", program: "ZPROG", screen: "100", title: "Display Thing", status: { type: "S", text: "Done" } });
     expect(p.controls.find((c) => c.id === "txtZHDR-NETWR")).toMatchObject({ type: "field", label: "Net value", value: "1.000,00" });
   });
   test("the activity line's label: by the view's id, and by the SAP name alone", async () => {
-    const { labelOn } = await import("../../src/server.js");
+    const { labelOn } = await import("../../src/mcp/server.js");
     expect(labelOn(view, "txtZHDR-NETWR")).toBe("Net value");
     expect(labelOn(view, "ZHDR-NETWR")).toBe("Net value");
   });
@@ -382,7 +382,7 @@ describe("the compact view", () => {
 describe("the activity line's label after the standard toolbar was said as listed before", () => {
   test("labelOn reads the view as the driver read it", async () => {
     const { Views } = await import("../../src/core/views.js");
-    const { labelOn } = await import("../../src/server.js");
+    const { labelOn } = await import("../../src/mcp/server.js");
     const tbar = "tbar[0]  toolbar  Save {btn[11]} (F11), Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)";
     const view = ["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100", 'WINDOW wnd[0]  "T"', tbar, 'txtZ-A  field  A = ""  (edit)'].join("\n");
     const views = new Views();

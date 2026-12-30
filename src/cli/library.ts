@@ -15,21 +15,21 @@
 import type { Dirent } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
-import { privateDir } from "./local.js";
-import { stateHome } from "../ledger.js";
+import { privateDir } from "../core/local.js";
+import { stateHome } from "../act/ledger.js";
 import { workflowOf } from "../runner/workflow.js";
 import { esc, renderTraceHtml } from "../trace/html.js";
 import { openInBrowser } from "../trace/cli.js";
-import { LIBRARY_HELP } from "../record/cli.js";
-import { CODE_SUFFIX, commitCalls, workflowResult } from "../record/code-tools.js";
+import { LIBRARY_HELP } from "./record.js";
+import { CODE_SUFFIX, commitCalls, workflowResult } from "../mcp/code-tools.js";
 import { TARGET_NAMES } from "../record/export/index.js";
 import { recordedBy } from "../record/export/words.js";
 import { atomicWrite, readRegular } from "../core/files.js";
 import { masker } from "../core/mask.js";
-import { FILE_SUFFIX, parseTest, type SapTest } from "../record/format.js";
+import { FILE_SUFFIX, parseTest, type SapTest } from "../screen/format.js";
 import { proposalText } from "../record/propose.js";
 import { fileKey, fullPath, readReceipt } from "../record/receipts.js";
-import { readTestReceipt } from "../record/test-receipts.js";
+import { readTestReceipt } from "../runner/test-receipts.js";
 
 
 /** What the page says about one file. */
@@ -58,7 +58,7 @@ export interface LibraryEntry {
   description?: string;
   /**
    * `prepared`: the step a PREPARED replay stopped before (receipts.ts). A workflow's newest run: `via` "test"
-   * (`sap-ui-automation test`, record/test-receipts.ts, with its `tests` counts) or "sap_workflow_run".
+   * (`sap-ui-automation test`, runner/test-receipts.ts, with its `tests` counts) or "sap_workflow_run".
    */
   last?: { status: string; at: string; system?: string; steps?: { passed: number; total: number }; tests?: { passed: number; total: number }; lastPass?: string; prepared?: number; via?: "test" | "sap_workflow_run" };
   /** The trace page's file name, in the library folder. */

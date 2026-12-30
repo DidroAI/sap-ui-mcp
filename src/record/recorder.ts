@@ -13,20 +13,20 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isTableCell, lastSegment } from "../core/ids.js";
-import { codeOf } from "../sdk/code.js";
+import { codeOf } from "../screen/code.js";
 import type { NormalizedAction } from "../core/action.js";
 import { type Action, type Driver, type ObservedStep, type PersonWatcher, RecordingLost, type SessionInfo } from "../core/types.js";
-import { ledgerOf, SECRET_NAME } from "../ledger.js";
+import { ledgerOf, SECRET_NAME } from "../act/ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
 import { fioriGrid, gridIn, keyOf, rowTarget } from "./rows.js";
-import { type GridState, keyText, parseGrid, type RowKey } from "../sdk/locators.js";
 import { isVariable, masker } from "../core/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "./format.js";
+import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "../screen/format.js";
 import { detour, openable } from "./replay.js";
-import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "./fiori-screen.js";
+import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "../screen/fiori-screen.js";
 import { acceptProposals, acceptWhich, fioriSuccess, propose, proposalList } from "./propose.js";
-import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "./screen.js";
+import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "../screen/screen.js";
+import { type GridState, parseGrid, type RowKey, keyText } from "../screen/grid.js";
 
 /** @experimental */
 export interface RecorderOptions {
@@ -77,7 +77,7 @@ export interface CaptureInput {
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
-export { handleOn } from "./screen.js";
+export { handleOn } from "../screen/screen.js";
 
 const NOT_IN_VIEW = " On Fiori only the part of the page in view is read: scroll to the control first.";
 /** The id a check or capture keeps. Fiori: as the agent wrote it, as a step does: a whole id may hold parts generated on each load (`__xmlview3--`). */

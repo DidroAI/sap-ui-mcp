@@ -18,9 +18,9 @@
  * A Fiori recording is written with UI5 id suffixes (`[id$="..."]`); that
  * output is a starting point and has not been run against a launchpad.
  */
-import { literal as q, templateSafe } from "../../sdk/code.js";
+import { literal as q, templateSafe } from "../../screen/code.js";
 import { tickOf } from "../../core/tick.js";
-import type { Capture, Check, SapTest, Step } from "../format.js";
+import type { Capture, Check, SapTest, Step } from "../../screen/format.js";
 import { doing, envName, human, oneLine, refuseUnmapped } from "./words.js";
 
 export interface PlaywrightOptions {

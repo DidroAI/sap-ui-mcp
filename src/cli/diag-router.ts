@@ -6,7 +6,7 @@
 import { diagPort } from "../sapgui-diag/port.js";
 import { diagNotStarted, type SessionProbe, sharedSession } from "../sapgui-diag/remote-session.js";
 import { askRouter, ensureRouter, routerAddress, runRouter, type SpawnRouter, statusLines } from "../sapgui-diag/shared.js";
-import type { Env } from "./local.js";
+import type { Env } from "../core/local.js";
 
 export const DIAG_ROUTER_HELP = `  sap-ui-automation diag-router status|start|stop|run
                                 the network reader's SAProuter (SAP GUI without scripting), one for every server:

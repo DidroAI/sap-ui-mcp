@@ -635,7 +635,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         return undefined;
       }
     };
-    // Full view: a dialog that reports an error, by its state or its message box icon (record/fiori-screen.ts reads it).
+    // Full view: a dialog that reports an error, by its state or its message box icon (screen/fiori-screen.ts reads it).
     if (!opts.compact && isA(c, "sap.m.Dialog") && (c.getState?.() === "Error" || /(?:^|\/)(?:message-)?error$/.test(String(c.getIcon?.() ?? "")))) s.push("(error)");
     if (isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) s.push(c.getSelected() ? "[x] checked" : "[ ] unchecked");
     else if (isA(c, "sap.m.Switch")) s.push(c.getState() ? "[x] on" : "[ ] off");

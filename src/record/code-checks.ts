@@ -1,5 +1,5 @@
 /**
- * The static checks on a workflow's code (record/code-tools.ts), read with TypeScript's own parser: they
+ * The static checks on a workflow's code (mcp/code-tools.ts), read with TypeScript's own parser: they
  * see the code as the engine runs it. A lone \r ends a `//` comment there, and so it does here; a
  * hand-written lexer that disagreed with the engine once let code through as a comment (G3 audit, fix 4).
  * The copy that runs differs from the checked text only at the places this parse found (`StaticFacts`):

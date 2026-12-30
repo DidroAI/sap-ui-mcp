@@ -128,7 +128,7 @@ function workflowTypeProblems(code: string, inputNames?: string[], outputNames?:
     const detail = ts.flattenDiagnosticMessageText(diagnostic.messageText, "\n");
     return `line ${line + 1}:${character + 1} (TS${diagnostic.code}): ${detail}`;
   });
-  const fixtures = program.getSourceFile(sdkFile("runner/collect"));
+  const fixtures = program.getSourceFile(sdkFile("sdk/collect"));
   return problems.concat(workflowDiagnostics(file, program.getTypeChecker(), fixtures, inputNames, outputNames));
 }
 

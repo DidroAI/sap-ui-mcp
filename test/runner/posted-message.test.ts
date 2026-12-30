@@ -11,7 +11,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { policyFromEnv } from "../../src/core/guard.js";
-import type { SapTest } from "../../src/record/format.js";
+import type { SapTest } from "../../src/screen/format.js";
 import { replay } from "../../src/record/replay.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { connect } from "../../src/sdk/session.js";

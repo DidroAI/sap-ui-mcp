@@ -17,7 +17,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { actionOf, actionsOf, AGENT_COMMANDS } from "../../src/cli/agent.js";
 import { TARGET_NAMES } from "../../src/record/export/index.js";
 import { parseTestArgs } from "../../src/runner/cli.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { ButtonLocator, ControlLocator, GridLocator, Sap, StatusLocator } from "../../src/sdk/index.js";
 import { page, sections, sorted, tables } from "../helpers/docs-helpers.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -63,7 +63,7 @@ export function commandsOf(markdown: string): string[][] {
 const MD = page("getting-started/tutorial.md");
 const CLI = source("cli.ts");
 const AGENT = source("cli/agent.ts");
-const RECORD_CLI = source("record/cli.ts");
+const RECORD_CLI = source("cli/record.ts");
 const TRACE_CLI = source("trace/cli.ts");
 /** The dispatcher's own commands, and the agent CLI's. */
 const COMMANDS = new Set([...strings(CLI, /cmd === "([a-z][a-z-]*)"/g), ...AGENT_COMMANDS]);

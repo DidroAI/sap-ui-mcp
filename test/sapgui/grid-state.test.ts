@@ -15,7 +15,7 @@ import { rowTitles } from "../../src/core/row-titles.js";
 import { Views } from "../../src/core/views.js";
 import type { Control, Screen } from "../../src/sapgui/facts.js";
 import { forAgent, fullView } from "../../src/sapgui/format.js";
-import { parseGrid } from "../../src/sdk/locators.js";
+import { parseGrid } from "../../src/screen/grid.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 type Grid = NonNullable<Control["grid"]>;

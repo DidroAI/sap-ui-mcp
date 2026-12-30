@@ -164,7 +164,7 @@ export type Verb = (typeof VERBS)[number];
  */
 export const LOOK = "look";
 /**
- * `{"do":"readTable",...}`: not an action either, but a run of them (src/read-table.ts, GitHub #303): the server opens
+ * `{"do":"readTable",...}`: not an action either, but a run of them (src/mcp/read-table.ts, GitHub #303): the server opens
  * SE16N, sets the filters, runs it and reads the rows, each step judged as an action of its own. Sent alone.
  */
 export const READ_TABLE = "readTable";

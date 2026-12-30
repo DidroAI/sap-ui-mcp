@@ -137,7 +137,7 @@ function quotedAt(l: string, p: number): string | undefined {
 
 /**
  * The fields the agent's compact view shows with a value, as [handle, value], read from its text alone (not
- * through record/screen.ts, whose reading the check tests):
+ * through screen/screen.ts, whose reading the check tests):
  *   SAP GUI scripting, Web GUI   txtKUAGV-KUNNR  field  Sold-To Party = "1000"  (read-only)
  *   DIAG                         r3  Sold-To Party  KUAGV-KUNNR@20="1000"  ZX-A@40=[typed]   (several on a row)
  *   Fiori                        Input #soldTo "Sold-To Party": "1000" (read-only)
@@ -175,7 +175,7 @@ export function shownFields(view: string): [string, string][] {
 /**
  * The smoke checks, on whatever screen the session shows: reads only, and one rating (assess sends nothing).
  * Each read is compared with a source the SDK's reader does not parse: a field with the compact view the agent
- * reads (core/compact.ts, not record/screen.ts), a table with the cells the full view lists one by one.
+ * reads (core/compact.ts, not screen/screen.ts), a table with the cells the full view lists one by one.
  */
 export async function smoke(sap: Sap): Promise<Smoke[]> {
   const out: Smoke[] = [];

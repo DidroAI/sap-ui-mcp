@@ -10,7 +10,7 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
 import { HostError, HostTimeout } from "../../src/sapgui/host.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { connect } from "../../src/sdk/index.js";
 import type { Surface } from "../../src/core/types.js";
 import { tempDirs } from "../helpers/tmp.js";
