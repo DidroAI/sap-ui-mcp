@@ -4,6 +4,7 @@
  */
 import type { Locator } from "playwright-core";
 import { isTableCell, parentId } from "../core/ids.js";
+import { matchNamed } from "../core/match.js";
 import { lookCall, ROW_CAP } from "../core/reads.js";
 import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../core/action.js";
 import type { Sideways } from "../core/rows.js";
@@ -701,7 +702,7 @@ export function listCellId(view: string, sid: string, r: number, col: unknown, c
  * the full view ("columns: VBELN=Sales Document | NETWR=Net Value (Item)"):
  * the id itself, or a title, as sap_look's "cols" takes them (before, a
  * title was refused by "grid": live 2026-11-23, VA05). "col" as it is when
- * neither fits (the page names the columns then).
+ * neither fits, or several columns have that title (the page finds the column by the same rule then, or names them).
  */
 export function gridColumnId(view: string, sid: string, col: unknown): unknown {
   if (typeof col !== "string" || !col.trim()) return col;
@@ -712,8 +713,6 @@ export function gridColumnId(view: string, sid: string, col: unknown): unknown {
     return at < 0 ? { id: c, title: "" } : { id: c.slice(0, at), title: c.slice(at + 1) };
   });
   const want = col.trim();
-  const byId = columns.find((c) => c.id === want) ?? columns.find((c) => c.id.toLowerCase() === want.toLowerCase());
-  if (byId) return byId.id;
-  const byTitle = columns.find((c) => norm(c.title) === norm(want));
-  return byTitle ? byTitle.id : col;
+  const { hits } = matchNamed(columns.map((c) => ({ key: c.id, texts: [c.title] })), want, "text");
+  return hits.length === 1 ? columns[hits[0] as number]?.id : col;
 }

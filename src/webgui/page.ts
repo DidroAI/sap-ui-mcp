@@ -13,6 +13,7 @@
  * methods (tree nodes, ALV cells, value-help rows, the menu bar) is read
  * from the rendered page.
  */
+import { carriesMatcher, matchNamed } from "../core/match.js";
 
 export interface LookResult {
   transaction: string;
@@ -1944,7 +1945,7 @@ export function markControl(ident: string): MarkedControl | string {
  * marked for Playwright; with a column and no row or node, the column's
  * header. A column the table does not have is said, not guessed.
  */
-export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; col?: string | number | undefined; dbl?: boolean | undefined }): string {
+export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; col?: string | number | undefined; dbl?: boolean | undefined }, match = matchNamed): string {
   // Web GUI of S/4HANA 2025 breaks String.prototype.matchAll (as Web GUI breaks trim): loop with exec.
   const execAll = (text: string, re: RegExp): RegExpExecArray[] => {
     const out: RegExpExecArray[] = [];
@@ -2024,24 +2025,42 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     const own = tr.querySelector("td[lsmatrixrowindex]");
     rowIdx = own ? Number(own.getAttribute("lsmatrixrowindex")) : Number(tr.getAttribute("iidx")) + 1;
   } else rowIdx = Number(a.row ?? 0) + 1;
-  // The column `col` names: by its id (VBELN), its title, or its number counted from 0.
+  // The column `col` names: by its id (VBELN), its title, its number counted from 0, or a part of its title that no
+  // other column has.
   const colIds = (/ColumnI[dD]s:\[([^\]]*)\]/.exec(root.getAttribute("data-ls") ?? "")?.[1] ?? "")
     .split(",")
     .filter(Boolean)
     .map((x) => x.replace(/^'|'$/g, ""));
   const ths = Array.from(root.querySelectorAll("th[lsmatrixcolindex]"));
-  const column = (col: string): { th: Element | undefined; ci: number } => {
-    const th =
-      ths.find((t) => sidOf(t).endsWith(`/col${col}`)) ??
-      ths.find((t) =>
-        (t.getAttribute("title") ?? (t as HTMLElement).innerText)
-          .replace(/\s+/g, " ")
-          .includes(col),
-      );
-    let ci = th ? Number(th.getAttribute("lsmatrixcolindex")) : NaN;
-    if (Number.isNaN(ci) && colIds.indexOf(col) >= 0) ci = colIds.indexOf(col) + 1;
-    if (Number.isNaN(ci) && /^\d+$/.test(col) && (!colIds.length || Number(col) < colIds.length)) ci = Number(col) + 1;
-    return { th: th ?? ths.find((t) => Number(t.getAttribute("lsmatrixcolindex")) === ci), ci };
+  const thAt = (ci: number) => ths.find((t) => Number(t.getAttribute("lsmatrixcolindex")) === ci);
+  const columns: { key: string; texts: string[]; ci: number }[] = [];
+  for (const t of ths) {
+    const ci = Number(t.getAttribute("lsmatrixcolindex"));
+    const sid = sidOf(t);
+    const at = sid.indexOf("/col");
+    const key = at < 0 ? "" : sid.slice(at + 4);
+    const title = t.getAttribute("title") || (t as HTMLElement).innerText || "";
+    const had = columns.find((c) => c.ci === ci);
+    if (!had) columns.push({ key, texts: [title], ci });
+    else {
+      had.key ||= key;
+      had.texts.push(title);
+    }
+  }
+  // A column scrolled out of view has no header drawn: its id alone.
+  colIds.forEach((id, i) => {
+    if (columns.some((c) => c.key === id)) return;
+    const drawn = columns.find((c) => c.ci === i + 1 && !c.key);
+    if (drawn) drawn.key = id;
+    else columns.push({ key: id, texts: [], ci: i + 1 });
+  });
+  const column = (col: string): { th: Element | undefined; ci: number; several?: string } => {
+    let m = match(columns, col, "text");
+    const n = /^\d+$/.test(col) && (!colIds.length || Number(col) < colIds.length) ? Number(col) + 1 : NaN;
+    if (!m.hits.length && !Number.isNaN(n)) return { th: thAt(n), ci: n };
+    if (!m.hits.length) m = match(columns, col);
+    const ci = m.hits.length === 1 ? (columns[m.hits[0] as number]?.ci ?? NaN) : NaN;
+    return { th: thAt(ci), ci, ...(m.several ? { several: m.several } : {}) };
   };
   // Each column with its title, as the view's line writes it (P2P-01: "col":"WERKS" was answered with bare ids, and the
   // next call was a look for "Plant"). A column scrolled out of view has no header drawn: its id alone.
@@ -2065,6 +2084,7 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     }
   }
   const named = a.col !== undefined && a.col !== "" ? column(String(a.col)) : undefined;
+  if (named?.several) return `"${a.col}" fits several columns of ${sidOf(root)}: ${named.several}. Give "col" as the id of the one meant`;
   if (named && Number.isNaN(named.ci)) return noColumn(String(a.col));
   // A column without a row or a node: the column itself, by its header.
   if (named && a.row === undefined && a.node === undefined) {
@@ -2133,6 +2153,8 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   exp?.setAttribute("data-sap-act", "expander");
   return "ok";
 }
+
+carriesMatcher(markRow);
 
 /** A node of a tree as the page holds it (treeRows). */
 export interface TreeRow {

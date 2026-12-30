@@ -562,6 +562,32 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await inPage<string>("window.opened")).toBe("0001");
   });
 
+  test("a grid column: its id, its whole title, its number, then the only title that holds the text; several are refused by name", async () => {
+    await open();
+    // Six columns; "Street 1" holds the number of another column, two titles start with "Net", two are the same.
+    const cols = [["ZSTR1", "Street 1"], ["ZQTY", "Quantity"], ["ZNETOLD", "Net price (old)"], ["ZNET", "Net price"], ["ZNOTE1", "Remark"], ["ZNOTE2", "Remark"]] as const;
+    await P().evaluate((c) => {
+      const g = document.getElementById("grid#9") as HTMLElement;
+      const G = "wnd[0]/usr/cntlRESULT/shell";
+      g.setAttribute("lsdata", `{29:{ColumnIDs:[${c.map((x) => `'${x[0]}'`).join(",")}],ModalNo:0,SID:'${G}',Type:'GuiGridView'}}`);
+      g.removeAttribute("data-ls");
+      const th = c.map((x, i) => `<th lsmatrixrowindex="0" lsmatrixcolindex="${i + 1}" onclick="window.header='${x[0]}'" lsdata="{17:{ModalNo:0,SID:'${G}/col${x[0]}',Type:'GuiTableColumn'}}">${x[1]}</th>`).join("");
+      const td = c.map((x, i) => `<td lsmatrixrowindex="1" lsmatrixcolindex="${i + 1}" ondblclick="window.opened='${x[0]}'">v${i}</td>`).join("");
+      g.innerHTML = `<thead><tr>${th}</tr></thead><tbody><tr>${td}</tr></tbody>`;
+    }, cols as unknown as [string, string][]);
+    const hit = async (col: string, row?: number) => {
+      const said = await actRaw(S(), { do: "grid", id: "cntlRESULT/shell", col, ...(row === undefined ? { how: "select" } : { row, how: "double" }) }).then(() => "", (e: Error) => e.message);
+      return said || (await inPage<string>(row === undefined ? "window.header" : "window.opened"));
+    };
+    for (const [col, id] of [["ZQTY", "ZQTY"], ["1", "ZQTY"], ["Net price", "ZNET"], ["net price", "ZNET"], ["Quan", "ZQTY"], ["(old)", "ZNETOLD"], ["znote2", "ZNOTE2"]] as const) {
+      expect([col, await hit(col, 0)]).toEqual([col, id]);
+      expect([col, await hit(col)]).toEqual([col, id]);
+    }
+    expect(await hit("Net", 0)).toBe('"Net" fits several columns of wnd[0]/usr/cntlRESULT/shell: "Net price (old)" (ZNETOLD), "Net price" (ZNET). Give "col" as the id of the one meant');
+    expect(await hit("Remark", 0)).toContain('"Remark" (ZNOTE1), "Remark" (ZNOTE2)');
+    expect(await refusal(actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "Net", value: "5" }))).toContain('"Net" fits several columns');
+  });
+
   test("a tree node is clicked on its text, not on the empty element before it, and the view marks it", async () => {
     await open();
     // Every click that reaches the tree, and whether the browser made it (a click of the mouse) or a script did.

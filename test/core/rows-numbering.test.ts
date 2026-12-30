@@ -246,6 +246,8 @@ describe("P10. a grid column by its title in actions, as sap_look's cols takes i
     expect(gridColumnId(full, G, "net value (item)")).toBe("VBAP_NETWR");
     expect(gridColumnId(full, G, "vbeln")).toBe("VBELN");
     expect(gridColumnId(full, G, "NOPE")).toBe("NOPE");
+    // Two columns with one title: left to the page, which names them.
+    expect(gridColumnId(`${G}  grid  3 rows; columns: ZNOTE1=Remark | ZNOTE2=Remark`, G, "Remark")).toBe("Remark");
     expect(gridColumnId(full, G, undefined)).toBeUndefined();
   });
 });
