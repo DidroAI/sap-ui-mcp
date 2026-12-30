@@ -241,6 +241,22 @@ describe.skipIf(!exe)("Web Dynpro actions in a real Chrome", () => {
       expect((await events()).filter((e) => e.dom === "WD21" || e.dom === "WD22").map((e) => e.dom)).toEqual(["WD22"]);
     });
 
+    test("combo: a part of a text chooses the one entry that has it; several are refused by name, and a part of a key names none", async () => {
+      await pg().evaluate(() => {
+        for (const [dom, key, text] of [["WD20", "ZNLO", "Normal (old)"], ["WD21", "2", "Normal"], ["WD22", "3", "Not urgent"]] as const) {
+          const it = document.getElementById(dom) as HTMLElement;
+          it.setAttribute("data-itemkey", key);
+          it.setAttribute("data-itemvalue1", text);
+          it.textContent = text;
+        }
+      });
+      expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "Nor" }))).toThrow('"Nor" fits more than one entry: "Normal (old)" (ZNLO), "Normal" (2). Nothing was chosen. Choose by key or by the whole text.');
+      expect(await rejected(act({ do: "combo", id: "ddlb_priority", key: "ZN" }))).toThrow('No entry "ZN" in dropdown ddlb_priority');
+      expect(await act({ do: "combo", id: "ddlb_priority", key: "Normal" })).toBe('combo "Priority" = "Normal"; idle');
+      expect(await act({ do: "combo", id: "ddlb_priority", key: "urgent" })).toBe('combo "Priority" = "Not urgent"; idle');
+      expect((await events()).filter((e) => /^WD2[012]$/.test(e.dom)).map((e) => e.dom)).toEqual(["WD21", "WD22"]);
+    });
+
     test("check: clicks only when the box is not as asked", async () => {
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent" on; idle');
       expect(await act({ do: "check", id: "chk_urgent", value: true })).toBe('check "Urgent": already checked');

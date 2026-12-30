@@ -2,7 +2,7 @@
  * Finding, in the page, the part of a Web Dynpro control an action works
  * on, and marking it (`data-sap-wda-act`) for Playwright to click or type
  * into. Runs in the page (`markWda`, `wdaRowsShown`), so it uses nothing from
- * outside itself.
+ * outside itself but what it is given (`markWda`: core/match.ts carriesMatcher).
  *
  * The control was found by its stable id or its place in the view
  * (view.ts `wdaFind`), which gives its DOM id of this rendering. The page
@@ -10,6 +10,7 @@
  * (its stable id, else its label) before it marks anything: the
  * control acted on is the one the view named.
  */
+import { carriesMatcher, matchNamed } from "../core/match.js";
 import type { WdaKind } from "./page.js";
 
 /** The attribute that marks the element to act on. */
@@ -70,7 +71,7 @@ export interface Marked {
 }
 
 /** Runs in the page: marks the part of the control the request names; a string says why it cannot. */
-export function markWda(req: MarkRequest): Marked | string {
+export function markWda(req: MarkRequest, match = matchNamed): Marked | string {
   const norm = (s: string | null | undefined) => (s ?? "").replace(/[\s ​]+/g, " ").trim();
   for (const x of Array.from(document.querySelectorAll(`[${req.attr}]`))) x.removeAttribute(req.attr);
   /** Entry `key` of an element's lsdata, S/4HANA's JSON or older releases' JavaScript. */
@@ -273,16 +274,22 @@ export function markWda(req: MarkRequest): Marked | string {
     case "entry": {
       // S/4 names the list in lsdata's 3; ECC has the chosen entry's key there, and the list in aria-controls and in 2 (live 2026-12).
       const found = [lsv(el, "3"), inputOf(el).getAttribute("aria-controls"), lsv(el, "2")].map((id) => Array.from(document.getElementById(String(id ?? ""))?.querySelectorAll("[ct=LIB_I], [role=option]") ?? [])).find((l) => l.length);
-      const items = (found ?? []).map((e) => ({ e, texts: [norm(e.getAttribute("data-itemvalue1")) || norm(e.textContent), norm(e.getAttribute("data-itemkey"))].filter(Boolean) }));
+      const items = (found ?? []).map((e) => ({ e, texts: [norm(e.getAttribute("data-itemvalue1")) || norm(e.textContent)], key: norm(e.getAttribute("data-itemkey")) }));
       if (!items.length) return "its list of entries is not open";
       // A key first, then a text one entry has alone: entries may share a text (G2 and JGL, both "Credit Memo").
-      const w = norm(req.name ?? "").toLowerCase();
-      const key = (i: (typeof items)[number]) => norm(i.e.getAttribute("data-itemkey"));
-      const byKey = items.find((i) => key(i).toLowerCase() === w);
-      const same = items.filter((i) => (i.texts[0] ?? "").toLowerCase() === w);
-      const keys = same.map(key).filter(Boolean);
-      if (w && !byKey && same.length > 1) return `"${norm(req.name ?? "")}" is the text of more than one entry${keys.length ? ` (keys ${keys.join(", ")})` : ""}: nothing was chosen. Choose by key`;
-      return pick(byKey ? [byKey] : items, req.name ?? "");
+      const name = norm(req.name ?? "");
+      const { hits, several } = match(items, name);
+      const fit = hits.flatMap((i) => items[i] ?? []);
+      if (fit.length > 1) {
+        const keys = fit.map((i) => i.key).filter(Boolean);
+        return fit.every((i) => (i.texts[0] ?? "").toLowerCase() === name.toLowerCase())
+          ? `"${name}" is the text of more than one entry${keys.length ? ` (keys ${keys.join(", ")})` : ""}: nothing was chosen. Choose by key`
+          : `"${name}" fits more than one entry: ${several}. Nothing was chosen. Choose by key or by the whole text`;
+      }
+      const named = (i: (typeof items)[number]) => i.texts[0] || i.key;
+      if (!fit[0]) return { names: items.map(named).filter(Boolean) };
+      mark(fit[0].e);
+      return { text: named(fit[0]) };
     }
     case "menu": {
       const menu = document.getElementById(String(lsv(el, "14") ?? "") || el.getAttribute("aria-controls") || "");
@@ -331,3 +338,4 @@ export function markWda(req: MarkRequest): Marked | string {
   }
   return "unknown part";
 }
+carriesMatcher(markWda);
