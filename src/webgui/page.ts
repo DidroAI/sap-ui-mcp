@@ -2122,7 +2122,8 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
     const sid = sidOf(root);
     const what = `column ${a.col}${numbered ? ` (${numbered})` : ""} of ${sid}`;
     if (named.th || isTree) return `${a.node === undefined ? `row ${a.row}` : `node ${a.node}`} has no cell in ${what} on this page: nothing was done`;
-    const to = inRow.every((td) => Number(td.getAttribute("lsmatrixcolindex")) > named.ci) ? "left" : "right";
+    // Fixed columns on the left are always drawn: only a column past the last one drawn is to the right.
+    const to = named.ci > Math.max(...inRow.map((td) => Number(td.getAttribute("lsmatrixcolindex")))) ? "right" : "left";
     return `${what} is out of view: {"do":"scroll","id":"${sid}","to":"${to}"} until the view lists it, then repeat this action`;
   }
   // A tree's hierarchy column named by its title ("Dialog Structure"): the node's text in it, as without a column.

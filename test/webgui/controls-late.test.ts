@@ -661,6 +661,9 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
       expect(await refusal(actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col, value: "5" }))).toBe(said);
       await untouched();
     }
+    // ZA is a fixed column, always drawn: what is hidden beside it is to the left.
+    await grid({ ZA: "hc", ZP: "hc" });
+    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "ZQ" }))).toBe(out("ZQ", "left"));
     // Its header is on the page, the row's cell is not.
     await grid({ ZQ: "hc", ZN: "hc", ZP: "h" });
     expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "ZP" }))).toBe(`row 0 has no cell in column ZP of ${G} on this page: nothing was done`);
