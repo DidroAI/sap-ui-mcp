@@ -1767,7 +1767,7 @@ export class DiagDriver implements Driver {
 
   async act(given: Action): Promise<string> {
     // The screen the action was judged on, else the one on show now (an action no assess saw). An okcode that starts a
-    // transaction (/n, /nVA03) means the same on any screen and is held to none: server.ts leave() sends /n unjudged.
+    // transaction (/n, /nVA03) means the same on any screen and is held to none: act-engine.ts leave() sends /n unjudged.
     const judged = this.judged && [this.judged.action, this.judged.resolved].includes(JSON.stringify(given)) ? this.judged.step : (this.conn.steps.get(this.mode) ?? 0);
     this.judged = undefined;
     const anyScreen = given.do === "okcode" && okcodeKind(String(given.value ?? "")).kind === "transaction";

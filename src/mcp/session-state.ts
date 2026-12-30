@@ -1,7 +1,7 @@
 /**
  * What the server keeps per session id, apart from its views (core/views.ts). SAP GUI ids are positions
  * ("ses[0]"): when an id is seen with another logon, everything here but the logon is forgotten together
- * (server.ts attach), and the views with it.
+ * (server-state.ts attach), and the views with it.
  */
 import type { Notation } from "../core/notation.js";
 import type { HistoryEntry } from "../record/history.js";

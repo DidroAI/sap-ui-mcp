@@ -17,9 +17,10 @@ import type { Action, Assessment, Driver, SessionInfo, Surface } from "../../src
 import type { Transport } from "../../src/sapgui/facts.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { sapguiSurface } from "../../src/sapgui/index.js";
-import { AGENT_META, createServer } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { fakeHost } from "../sapgui/fixtures.js";
+import { AGENT_META } from "../../src/mcp/options.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

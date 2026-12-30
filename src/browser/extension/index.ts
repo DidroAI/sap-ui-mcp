@@ -6,6 +6,7 @@
  * One relay per process (relay.ts), started on first use. Its CDP endpoint is
  * handed to Playwright's `connectOverCDP` like any other Chrome endpoint.
  */
+import { SERVER_VERSION } from "../../core/version.js";
 import type { DoctorCheck } from "../../core/types.js";
 import type { Recorder } from "../../record/recorder.js";
 import { type Brand, brandOfPath, brandOfUserAgent, browserName } from "../brand.js";
@@ -58,8 +59,6 @@ export async function extensionRelay(env: Env = process.env): Promise<ExtensionR
   if (starting) return starting;
   starting = (async () => {
     const port = wantedPort(env);
-    // The server's version goes in the relay's hello. Loaded here, not at the top: server.ts is large.
-    const { SERVER_VERSION } = await import("../../mcp/server.js");
     const r = new ExtensionRelay({ code: readOrCreateCode(env).code, version: SERVER_VERSION, ...(port !== undefined ? { port } : {}) });
     await r.start();
     if (panel) r.setPanel(panel);
@@ -421,7 +420,7 @@ export function heldElsewhere(info: ExtensionInfo | undefined = relay?.extension
   return `${e.tabs === 1 ? "1 SAP tab is" : `${e.tabs} SAP tabs are`} held by another copy of sap-ui-automation${where}: a tab belongs to one copy until that copy stops. In a chat, sap_logon opens a tab of the chat's own. Else that copy lets go: the CLI daemon with sap-ui-automation daemon stop, a paused test --debug run with sap-ui-automation test --step <id> stop, another chat or agent panel when it ends.`;
 }
 
-/** sap_systems and sap_logon's way to the extension (server.ts SystemsAccess), for one environment. */
+/** sap_systems and sap_logon's way to the extension (options.ts SystemsAccess), for one environment. */
 export function systemsAccess(env: Env) {
   return {
     list: () => extensionSystems.list(env),

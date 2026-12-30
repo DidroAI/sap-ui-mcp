@@ -21,7 +21,7 @@
  * - Web GUI's grids are left as they are: under the same rule 6 of 16 were read next (lists: 33 of 47), and the
  *   field test's tokens rose.
  *
- * The caller (server.ts reportRows, batch-runner.ts) adds what the answer's text does not tell: the call's last
+ * The caller (act-engine.ts reportRows, batch-runner.ts) adds what the answer's text does not tell: the call's last
  * action ran, sent the screen to SAP, led to another screen, was no write, and its step is over (reads.ts mayGoOn).
  *
  * The answer stays true by taking the read's own lines: its note says which rows it read, where the list is

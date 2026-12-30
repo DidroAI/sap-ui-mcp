@@ -8,10 +8,10 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { SystemsAccess } from "../../src/mcp/server.js";
 import { policyFromEnv } from "../../src/core/guard.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../../test/helpers/fakes.js";
+import type { SystemsAccess } from "../../src/mcp/options.js";
 
 const out: Record<string, unknown> = {};
 const systems: SystemsAccess = { list: async () => [], logon: async () => ({}) as never };

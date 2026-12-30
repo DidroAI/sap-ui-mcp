@@ -53,7 +53,7 @@ const starts = (words: string): RegExp => new RegExp(HEAD + words);
 
 /** The errors of a call that say so, where the answer starts. */
 const ANSWER_SAYS: [Dead, RegExp][] = [
-  // An action refused while SAP works (server.ts unsettledText, webgui/running.ts and session.ts, sapgui-diag), SAP GUI's busy session.
+  // An action refused while SAP works (act-engine.ts unsettledText, webgui/running.ts and session.ts, sapgui-diag), SAP GUI's busy session.
   ["busy", starts(String.raw`SAP is still working on (?:a step sent before|the step sent \d+ s ago|the step before this one|the last step)\b`)],
   ["busy", starts("SAP GUI is still busy with the last step")],
   // browser/frozen.ts: TabFrozen, and frozenText for an action that was not sent or whose fate is not known.

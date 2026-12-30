@@ -10,8 +10,9 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { queryView, searchView } from "../../src/core/query.js";
 import { readArgsOf } from "../../src/core/reads.js";
 import { ActionError } from "../../src/core/types.js";
-import { createServer, UNCHANGED } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
+import { UNCHANGED } from "../../src/mcp/look-tools.js";
 
 const FIORI = [
   "FIORI  Synthetic-manage  system XYZ/100  user TESTER",

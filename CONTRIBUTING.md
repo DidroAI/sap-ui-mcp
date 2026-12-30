@@ -60,7 +60,10 @@ src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW
 ```
 
 - **The server** (`src/mcp/server.ts`) knows only the types in
-  `src/core/types.ts`. It never talks to SAP GUI or Chrome itself.
+  `src/core/types.ts`. It never talks to SAP GUI or Chrome itself. Each tool
+  is in a file of its own (`act-tools.ts`, `look-tools.ts`, ...); an action is
+  judged and run in `act-engine.ts`, and what the tools share is in
+  `server-state.ts`.
 - **The registry** (`src/core/registry.ts`) asks every surface for its
   sessions, filters them by `SAP_ALLOW_SYSTEMS`, keeps one driver per
   session, and checks the driver is still on its session each time it is
@@ -416,7 +419,7 @@ environment `npm`. A maintainer can check it with
 1. Set the version in `package.json`, `server.json` (three places: top-level
    `version`, npm package `version`, and OCI `identifier` tag),
    `mcpb/manifest.json`, `plugin/.claude-plugin/plugin.json`, and `SERVER_VERSION`
-   (`src/mcp/server.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
+   (`src/core/version.ts`) and `SDK_VERSION` (`src/sdk/session.ts`); a test checks
    they agree. Move the "Unreleased" changelog entries under it.
 2. Merge that to `main`, then tag it there: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` builds and tests, then waits for approval in the `npm`

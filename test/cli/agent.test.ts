@@ -633,6 +633,6 @@ describe("helpers", () => {
 });
 
 test("the CLI's MCP client goes by the product's name in the side panel", async () => {
-  const { agentName } = await import("../../src/mcp/server.js");
+  const { agentName } = await import("../../src/mcp/options.js");
   expect(agentName(CLI_CLIENT)).toBe("sap-ui-automation CLI");
 });

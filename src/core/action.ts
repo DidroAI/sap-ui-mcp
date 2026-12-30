@@ -369,7 +369,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
   const raw = input as Record<string, unknown>;
   if (typeof raw.do !== "string") throw new ActionError('An action needs "do", e.g. {"do":"set","id":"<id from sap_look>","value":"1000"}; an app opens with {"do":"open","app":"#SalesOrder-manage"}.');
   const named = raw.do.trim().toLowerCase();
-  // Answered by the server as one action (server.ts act); anywhere else, said how to send it.
+  // Answered by the server as one action (act-tools.ts act); anywhere else, said how to send it.
   if (named === READ_TABLE.toLowerCase())
     throw new ActionError('readTable runs alone: send it as the one action of sap_act, e.g. {"do":"readTable","table":"T001","where":{"LAND1":"US"}}, not inside "actions".');
   const verb = VERB_ALIASES[named] ?? (VERBS as readonly string[]).find((v) => v === named);
@@ -435,7 +435,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
     // A path is walked down: every node on it is expanded, the last one too unless "how" or an item ("col") says otherwise.
     if (out.col === undefined || out.col === "") out.how ??= "expand";
   }
-  // A tree without an id is the screen's only tree: the server names it before the guard judges the action (server.ts judge).
+  // A tree without an id is the screen's only tree: the server names it before the guard judges the action (act-engine.ts judge).
   if (NEEDS_ID.has(verb as Verb) && !(verb === "tree" && (out.node !== undefined || out.path !== undefined)) && (typeof out.id !== "string" || !out.id.trim()))
     throw new ActionError(`${verb} needs "id": the id of a control from sap_look, e.g. {"do":"${verb}","id":"btn[8]"}.`);
   if (out.row !== undefined && out.row !== null && !(typeof out.row === "number" && Number.isInteger(out.row) && out.row >= 0))

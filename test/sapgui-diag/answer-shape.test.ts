@@ -9,9 +9,9 @@
  * examples.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { UNCHANGED } from "../../src/mcp/server.js";
 import { passedMessages } from "../../src/sapgui-diag/index.js";
 import { FLOWS, type Measured, runFlow } from "./flows.js";
+import { UNCHANGED } from "../../src/mcp/look-tools.js";
 
 const answers = new Map<string, Measured[]>();
 beforeAll(async () => {

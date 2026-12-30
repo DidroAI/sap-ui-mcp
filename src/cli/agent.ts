@@ -480,7 +480,7 @@ function listShort(line: string): string {
   return list ? `${mark}${list.head}  (${[...list.parts, "whole in the screen file"].join("; ")})` : line;
 }
 
-/** The first line of sap_look's answer when the screen is the one the last act answered with (server.ts UNCHANGED). */
+/** The first line of sap_look's answer when the screen is the one the last act answered with (look-tools.ts UNCHANGED). */
 const UNCHANGED_HEAD = "Unchanged since your last sap_act";
 
 /** Runs one agent CLI command; answers the exit code. */

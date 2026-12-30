@@ -4,9 +4,10 @@ import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, want
 import { CONFIRM_REMOVED, policyFromEnv } from "../core/guard.js";
 import { messageOf } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
-import { createServer, SERVER_NAME } from "./server.js";
+import { createServer } from "./server.js";
 import { ledgerFromEnv, stateHome } from "../act/ledger.js";
 import { surfacesFromEnv } from "../surfaces.js";
+import { SERVER_NAME } from "../core/version.js";
 
 /**
  * The line for the client's server log when SAP_WRITE is still "confirm", a removed mode now read as off:

@@ -127,3 +127,11 @@ export function labelOn(view: string | undefined, id: unknown): string {
   }
   return "";
 }
+
+export async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult> {
+  try {
+    return await f();
+  } catch (e) {
+    return fail(messageOf(e));
+  }
+}

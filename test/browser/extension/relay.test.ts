@@ -19,8 +19,8 @@ import { installNativeHost } from "../../../src/browser/extension/native.js";
 import { FrameCipher, hmac, sessionKey } from "../../../src/browser/extension/pairing.js";
 import { ExtensionRelay, type ExtensionTab } from "../../../src/browser/extension/relay.js";
 import { WebSocket } from "../../../src/browser/extension/ws.js";
-import { SERVER_VERSION } from "../../../src/mcp/server.js";
 import { Client, CODE, EXT_ORIGIN, FakeExtension, type Msg, realTab, UA } from "../../helpers/extension-fake.js";
+import { SERVER_VERSION } from "../../../src/core/version.js";
 
 /** A CDP client, as Playwright would be. */
 class Cdp {

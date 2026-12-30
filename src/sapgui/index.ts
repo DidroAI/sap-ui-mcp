@@ -919,7 +919,7 @@ class SapguiDriver implements Driver {
    * The screen for a look: the last read when it is under SAME_MS old, nothing was sent since, and SAP GUI says the
    * same screen now (one "info", no walk of the controls); else a new read. The judge's look and a batch's read steps
    * come ms after a read: each read walks every control over COM. Never for `fresh`, the check right before an action
-   * (server.ts actAsJudged): info says no tick, button or field, and that check must see them.
+   * (act-engine.ts actAsJudged): info says no tick, button or field, and that check must see them.
    */
   private async lookScreen(fresh = false, recalled?: Recalled): Promise<Screen> {
     // The check of an action judged on a read from before (recall): the screen is read whole, and it must be that
@@ -1136,7 +1136,7 @@ class SapguiDriver implements Driver {
     const row = Number(action.row);
     const bar = target.scroll;
     if (!bar) throw new ActionError(`row ${row} of the list ${id} is not on the screen, and the list does not scroll. Nothing was done.`);
-    // What the guard judged: the same judgement on the same screen (server.ts actAsJudged read it right before).
+    // What the guard judged: the same judgement on the same screen (act-engine.ts actAsJudged read it right before).
     const before = await this.listJudged(screen, action, target);
     const place = this.placeOf(screen, target);
     const source = this.rowSource(target);

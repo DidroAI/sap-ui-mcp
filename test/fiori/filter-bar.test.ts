@@ -150,7 +150,7 @@ describe("the filters not in the bar", () => {
     installPage(wide());
     const alone = ui5Look({ compact: true, id: SFB });
     expect(hasRows(alone)).toBe(false);
-    // As sap_look {"id":<bar>,"query":"Due"} searches a control without rows (server.ts part).
+    // As sap_look {"id":<bar>,"query":"Due"} searches a control without rows (look-tools.ts part).
     const hit = queryView(alone, "Due", { full: true });
     expect(hit).toContain("NOT IN THE BAR: 200 filters, one per line");
     expect(hit).toContain("  Net Due Date #NetDueDate");

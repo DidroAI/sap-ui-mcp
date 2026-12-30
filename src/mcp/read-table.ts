@@ -8,10 +8,10 @@
  * always a grid, which SAP GUI scripting and Web GUI read with every column (SE16 gives a classic list on many systems,
  * cut at its list width and at the screen's), and its field list names each field by its technical name.
  *
- * Every step is an action of its own: normalised, judged by the guard on the screen it acts on (server.ts judge), run,
+ * Every step is an action of its own: normalised, judged by the guard on the screen it acts on (act-engine.ts judge), run,
  * and kept in the history, the ledger and a recording that is on, as the agent's own step would be. readTable only
  * reads: a step the guard rates as a possible write is not run, whatever SAP_WRITE allows. The steps run in the
- * session's turn (server.ts serial), one call.
+ * session's turn (server-state.ts serial), one call.
  *
  * The answers to what agents send (0.9.0 final check, SAP-255): a search with no hit is "0 rows match", not an error;
  * a range "A..B" and, on a date, ">=", ">", "<=", "<" and a year go into SE16N's From and To, dates in the user's
@@ -981,7 +981,7 @@ async function guarded(ctx: BatchContext, at: string | undefined, raw: Record<st
     return e instanceof NotRun ? `Not run: ${e.message}` : messageOf(e);
   }
   ctx.tell(info, acting, "ran");
-  // A step that led into a transaction the agent may not work in is left at once, as after any action (server.ts perform).
+  // A step that led into a transaction the agent may not work in is left at once, as after any action (act-engine.ts perform).
   const after = await driver.refresh().catch(() => undefined);
   const landed = after && sessionRefusal(ctx.policy, after);
   if (landed) return `this led to a transaction the agent may not work in: ${landed}. ${await ctx.leave(driver, after.surface)}`;
