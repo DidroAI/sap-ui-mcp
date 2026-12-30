@@ -1659,8 +1659,9 @@ async function actHtml(session: WebGuiSession, a: Action): Promise<string> {
   const id = String(a.id);
   const n = /html\[(\d+)\]$/.exec(id)?.[1];
   const viewers = await viewerFrames(session);
-  const v = viewers.find((x) => id.startsWith(`${x.sid}/`)) ?? viewers[0];
-  if (!v || !n) throw new ActionError(`no HTML viewer control ${id}`);
+  // Only the viewer the id names.
+  const v = viewers.find((x) => id.startsWith(`${x.sid}/`));
+  if (!v || !n) throw new ActionError(`no HTML viewer control ${id} on this screen: take its id from sap_look`);
   const { frames } = await readViewer(session, v.frame); // numbers the controls as the view did
   const hit = frames.find((x) => Number(n) >= x.from && Number(n) <= x.to);
   if (!hit) throw new ActionError(`no HTML viewer control ${id}`);
