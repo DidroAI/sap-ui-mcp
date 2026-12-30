@@ -21,6 +21,7 @@ import { tidy } from "../../src/record/tidy.js";
 import { registerRecordTools } from "../../src/record/tools.js";
 import { connect } from "../../src/sdk/index.js";
 import { createServer } from "../../src/server.js";
+import { onFakeClock } from "../helpers/advancing-fake-clock.js";
 import { DETAILS, FAKE_PNG, FakeSap } from "../helpers/record-fakes.js";
 import { messyRun } from "../helpers/tidy-fixtures.js";
 import { tempDirs } from "../helpers/tmp.js";
@@ -365,6 +366,36 @@ describe("sap_record", () => {
     sap.lag = 2;
     const r = await replay(sap.driver(), policy, t, { pollMs: 5 });
     expect(resultText(r).split("\n")[0]).toStartWith("PASS  late");
+  });
+
+  test("SAP still working when the wait is over: the step fails, may have written, and nothing is sent after it", async () => {
+    const { sap, test: t, policy } = await recordCreateAndDisplay();
+    // The save's own checks would hold on any screen: only SAP's answer is missing.
+    const bare = structuredClone(t);
+    delete bare.steps[4]!.expect;
+    delete bare.steps[4]!.capture;
+    const busyFrom = (at: (a: { do: string; key?: unknown }) => boolean) => {
+      const d = sap.driver();
+      const act = d.act;
+      d.act = (a) => {
+        sap.lag = at(a) ? Number.POSITIVE_INFINITY : 0;
+        return act(a);
+      };
+      return d;
+    };
+    sap.acts = [];
+    const save = await onFakeClock(() => replay(busyFrom((a) => a.do === "key" && a.key === 11), policy, bare));
+    expect(save.passed).toBe(false);
+    expect(save.steps[4]).toMatchObject({ outcome: "fail", phase: "landing", mayHaveWritten: true });
+    expect(save.steps[4]?.failures[0]).toStartWith("SAP is still working on step 5 (waited 15 s): whether it saved is not known");
+    expect(save.steps[5]?.outcome).toBe("skipped");
+    // The save is the last thing sent: no step after it, no /n.
+    expect(sap.acts.at(-1)).toMatchObject({ do: "key", key: 11 });
+    // A run on a screen SAP still works on sends nothing at all.
+    const sent = sap.acts.length;
+    const again = await onFakeClock(() => replay(sap.driver(), policy, bare));
+    expect(again.aborted).toStartWith("SAP is still working on a step sent before (waited 15 s)");
+    expect(sap.acts.length).toBe(sent);
   });
 
   test("a captured value is the variable in the steps after it, and not in the step that made it", async () => {

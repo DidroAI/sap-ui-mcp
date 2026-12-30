@@ -32,7 +32,7 @@ import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
 import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "./format.js";
 import { applyCapture, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions } from "./repair.js";
-import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled, savedMessage } from "./screen.js";
+import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, readSettled, savedMessage, stillWorking } from "./screen.js";
 import { fioriControl } from "./fiori-screen.js";
 import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
 
@@ -151,7 +151,6 @@ const a = (what: string) => `${/^[aeiou]/i.test(what) ? "an" : "a"} ${what}`;
 const first = (e: unknown) => (e instanceof Error ? e.message : String(e)).split("\n")[0] ?? "";
 const where = (r: { transaction?: string | undefined; program?: string | undefined; screen?: string | undefined }) => `${r.transaction ?? "?"} ${r.program ?? "?"}/${r.screen ?? "?"}`;
 
-/** The screen a step led to: read once the step is over (see readSettled). */
 /**
  * Whether a recording's `recorded.by` ("sap-ui-automation 0.9.0", "... (cli)") names a version before 0.9.1, when
  * "row" on a scrolled SAP GUI list was the row on the screen (SAP-253). A file that names none is taken as written now.
@@ -163,9 +162,19 @@ export function screenRowsFrom(by: string | undefined): boolean {
   return major === 0 && (minor < 9 || (minor === 9 && patch < 1));
 }
 
+/** SAP is still working when the wait for its answer is over: the screen is the one from before the step. Nothing is judged on it, nor sent. */
+class StillWorking extends Error {}
+
+/** The screen a step led to: read once the step is over (see readSettled). Throws StillWorking when it is not over by then. */
 async function read(driver: Driver, pollMs?: number): Promise<ParsedScreen> {
-  return readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
+  const screen = await readSettled(() => driver.look({ compact: false }), 15_000, pollMs);
+  if (stillWorking(screen.text)) throw new StillWorking("SAP is still working on a step sent before (waited 15 s), and the screen is the one from before that step. Look at it again in a moment (sap_look); if it stays busy, the session may have lost its connection to SAP");
+  return screen;
 }
+
+/** A step SAP has not answered: what it did is not known, a save least of all. */
+const stillWorkingText = (n: number, wrote: boolean) =>
+  `SAP is still working on step ${n} (waited 15 s): whether it ${wrote ? "saved" : "ran, or saved anything,"} is not known, so it was not judged and nothing was sent after it. Look at the screen (sap_look) until SAP is done${wrote ? ", then check in SAP whether it saved" : ""} before running anything again`;
 
 /** The run cannot start, for a reason said as it is. */
 class Abort extends Error {}
@@ -743,7 +752,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
     // A resumed run goes on from the screen as it is: what is open there is the step's business.
     if (!resumed) screen = await cleanStart(screen);
   } catch (e) {
-    return finish(e instanceof Abort ? e.message : `could not start: ${first(e)}`);
+    return finish(e instanceof Abort || e instanceof StillWorking ? e.message : `could not start: ${first(e)}`);
   }
   let failed = false;
   // The step before typed a value and nothing sent it yet (rows.ts PlaceOptions).
@@ -1041,6 +1050,11 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
       } else if (e instanceof RepairRefused) {
         if (r.repair) r.repair.outcome = "refused";
         r.failures.push(`the repair was refused: ${e.message}`);
+      } else if (e instanceof StillWorking) {
+        // Sent, and not answered: no check, no step and no /n after it.
+        phase = "landing";
+        stays = true;
+        r.failures.push(step.action ? stillWorkingText(i + 1, r.mayHaveWritten === true) : e.message);
       }
       else if (e !== undefined) r.failures.push(first(e));
     }
