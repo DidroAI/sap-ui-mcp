@@ -394,8 +394,16 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 - **Pages inside a launchpad that are not SAPUI5, Web GUI or Web Dynpro**
   (a BSP page, a page of another product) are not read or acted on.
   `sap_look` names the site of such a frame in a `NOTE` line; the steps in it
-  are the user's. SAP Analytics Cloud stories are not tested. What an app
-  draws as a picture (a canvas) is not read either.
+  are the user's. What an app draws as a picture (a canvas) is not read
+  either.
+- **Pages that run SAPUI5 but draw their content with controls of their
+  own**, such as an SAP Analytics Cloud story: `sap_look` shows their text
+  (buttons, fields, table rows on screen), to read only. The lines have no
+  id and nothing in them can be acted on; the steps are the user's. With
+  writes off, keys are refused while such a part has the focus. With
+  `SAP_MASK_FIELDS` set the text is left out, since its fields cannot be
+  held to the list. A story's own SAPUI5 dialogs, such as the one for its
+  variables, are read and acted on as any other. Not tested on a real story.
 - Through the extension, a frame from a site that is not shared cannot be
   reached at all: `sap_look` says so, and `sap_screenshot` is refused while
   it is on screen, since a password in it could not be boxed. To share the
