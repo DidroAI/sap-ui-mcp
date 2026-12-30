@@ -44,7 +44,7 @@
  */
 import { decodeRounds } from "../core/guard.js";
 import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
-import { actsIn, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
+import { actsIn, changesRecord, exitWord, safeTexts, viewCloser } from "../core/safe-text.js";
 import { closestText, distance } from "../core/ids.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
 import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
@@ -86,6 +86,8 @@ const CLEAR_NAMES = /^(?:löschen|effacer|borrar|limpiar|limpar|apagar|eliminar|
 const ID_DISCARDS = /(?:--|::)discard$/i;
 const DISCARD_NAMES =
   /^(?:rejeter|rejeitar|(?:delete|löschen|rejeter|supprimer|rejeitar|eliminar|excluir|rifiutare|eliminare)\s.*(?:draft|entwurf|brouillon|version préliminaire|borrador|rascunho|versão preliminar|bozza|versione preliminare)|entwurf löschen)$/iu;
+/** Discard Changes, on Discard or Cancel (ID_DISCARD), where "cancel" with an object is a commit word: "Annuler les modifications". */
+const DISCARD_CHANGES = /^(?:annuler|anular|cancelar|annullare)\s+(?:(?:les|las|los|as|le)\s+)?(?:modifications|modificaciones|cambios|alterações|modifiche)$/iu;
 /** The button that opens the list of messages (errors, warnings) of a page, and an entry of that list. */
 const MESSAGES = /\.MessageButton$|\.MessageListItem$|\.MessageItem$/;
 const ID_MESSAGES = /(?:--|::)(showMessages|MessageButton)$/;
@@ -239,6 +241,9 @@ const ID_EVENT_WORDS = new Set("press|pressed|click|clicked|tap|button|btn|event
  * a value help, whatever the field is named ("onValueHelpPostingDate", "onReleaseCodeVH").
  */
 const CLOSES_OR_HELPS = /(?:^| )(?:value help|vh|f4)(?: |$)|^(?:close|cancel|dismiss|hide) (?:.* )?(?:dialog|popup|popover|fragment)$|(?:^| )(?:dialog|popup|popover|fragment) (?:close|cancel|dismiss)$/;
+/** Cancel or Close and no other word, and a handler that says only what such a button leaves: "onCancelCreate", "onCancelSaveVariant". */
+const LEAVE_NAMES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar|fechar|annulla|chiudi|annuleren|sluiten)$/iu;
+const LEAVES_WHAT = /^(?:(?:cancel|close) (?:create|creation|save|delete)(?: variant)?|(?:create|creation|save|delete)(?: variant)? (?:cancel|close))$/;
 /**
  * May the control's id decide (ID_READ, ID_SAFE)? SAP's own standard actions always. Any other such ending ("--close",
  * "-btnClear") an app may give a control of its own: only where neither its text nor a named press handler writes or acts.
@@ -247,13 +252,14 @@ const CLOSES_OR_HELPS = /(?:^| )(?:value help|vh|f4)(?: |$)|^(?:close|cancel|dis
 const idDecides = (f: ControlFacts) => {
   if (ID_STANDARD.test(f.id)) return true;
   const text = f.text.trim();
-  const named = (ID_GO.test(f.id) && GO_NAMES.test(text)) || (ID_CLEAR.test(f.id) && !!f.inFilterBar && CLEAR_NAMES.test(text)) || (ID_DISCARDS.test(f.id) && DISCARD_NAMES.test(text));
-  if (!named && (commitText(text) || actsIn(text, false))) return false;
+  const named = (ID_GO.test(f.id) && !!f.inFilterBar && GO_NAMES.test(text)) || (ID_CLEAR.test(f.id) && !!f.inFilterBar && CLEAR_NAMES.test(text)) || (ID_DISCARDS.test(f.id) && DISCARD_NAMES.test(text)) || (ID_DISCARD.test(f.id) && DISCARD_CHANGES.test(text));
+  if (!named && (commitText(text) || actsIn(text, false) || changesRecord(text))) return false;
+  const leaves = LEAVE_NAMES.test(text);
   return !(f.handlers ?? []).some((h) => {
     const w = handlerWords(h)
       .filter((x) => !ID_EVENT_WORDS.has(x))
       .join(" ");
-    return !CLOSES_OR_HELPS.test(w) && (HANDLER_COMMIT.test(w) || !!commitWord(w) || !!actWord(w));
+    return !CLOSES_OR_HELPS.test(w) && !(leaves && LEAVES_WHAT.test(w)) && (HANDLER_COMMIT.test(w) || !!commitWord(w) || !!actWord(w) || !!changesRecord(w));
   });
 };
 /** Verbs of a handler that sets how buttons look, and the words of that state. */
@@ -461,7 +467,7 @@ const quickViewLink = (f: ControlFacts) =>
  * At least one says navigation, a popover or its links. Not "before" or "callback": "onBeforeNavigation" names when
  * it runs, not what it does.
  */
-const NAV_ID_EVENT_WORDS = new Set("smart|semantic|opens|opened|navigated|targets|obtained|inner|main|and|action|actions|available".split("|"));
+const NAV_EVENT_WORDS = new Set("smart|semantic|opens|opened|navigated|targets|obtained|inner|main|and|action|actions|available".split("|"));
 const NAV_SAYS = new Set("nav|navigate|navigated|navigation|popover|link|links|semantic|target|targets".split("|"));
 /**
  * Is a handler of a smart link's popover, or of a navigation from it, named for that only? A template handler of SAP
@@ -477,7 +483,7 @@ function navMovesOnly(handler: string): boolean {
   if (movesOnly(handler)) return true;
   const words = handlerWords(handler);
   if (!words.length || handlerWrites(handler) || actWord(words.join(" "))) return false;
-  return words.some((w) => NAV_SAYS.has(w)) && words.every((w) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w) || NAV_ID_EVENT_WORDS.has(w));
+  return words.some((w) => NAV_SAYS.has(w)) && words.every((w) => MOVE_VERBS.has(w) || MOVE_NOUNS.has(w) || NAV_EVENT_WORDS.has(w));
 }
 /**
  * A press of a smart link (sap.ui.comp.navpopover.SmartLink, UI5's class) by its id, as UI5 1.122 and later runs it:

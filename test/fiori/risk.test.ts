@@ -291,12 +291,19 @@ describe("fiori risk table", () => {
       ["app--bar-btnClear", "Release Items"],
       ["app--bar-btnClear", "Löschen"],
       ["app--bar-btnGo", "Post"],
+      ["app--btnGo", "Execute"],
+      ["app--btnGo", "Start"],
+      ["app--items-btnSearch", "Run"],
+      ["app--close", "Settle"],
+      ["app--cancel", "Purge"],
+      ["app--share", "Reset Status"],
+      ["app--cancel", "Rejeter"],
       ["app--supplier-valueHelp", "Create"],
       ["app--supplier-valueHelp-settle", "Settle"],
       ["app--items-searchField-settle", "Settle"],
     ] as const)
       expect([id, text, at(id, text)]).toEqual([id, text, "commit"]);
-    for (const h of ["onApprove", "onPostInvoice", "onExecutePayment"]) expect([h, at("app--close", "締め", { handlers: [h] }, "ja")]).toEqual([h, "commit"]);
+    for (const h of ["onApprove", "onPostInvoice", "onExecutePayment", "onSettle", "onPay"]) expect([h, at("app--close", "締め", { handlers: [h] }, "ja")]).toEqual([h, "commit"]);
     // The plain texts, a language the lists do not cover, and handlers that only close or answer the event.
     for (const [id, text] of [["app--cancel", "Cancel"], ["app--close", "Close"], ["app--bar-btnClear", "Clear"], ["app--share", "Share"], ["app--supplier-valueHelp", ""], ["app--items-searchField", ""]] as const)
       expect([id, text, at(id, text)]).not.toEqual([id, text, "commit"]);
@@ -306,6 +313,10 @@ describe("fiori risk table", () => {
     for (const [text, language] of [["Start", "de-DE"], ["Lancer", "fr-FR"], ["Ejecutar", "es-ES"]] as const) expect([text, at("app--bar-btnGo", text, { inFilterBar: true }, language)]).toEqual([text, "read"]);
     for (const text of ["Löschen", "Borrar", "Limpiar"]) expect([text, at("app--bar-btnClear", text, { inFilterBar: true })]).toEqual([text, "read"]);
     expect(at(`${V2}discard`, "Rejeter", {}, "fr-FR")).toBe("navigate");
+    for (const id of ["cancel", "discard"]) expect([id, at(`${V2}${id}`, "Annuler les modifications", {}, "fr-FR")]).toEqual([id, "navigate"]);
+    // A plain Cancel whose handler says what it leaves; one that names more is judged by it.
+    for (const h of ["onCancelCreate", "onCreateCancel", "onCancelSaveVariant", "onCancelDelete"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "navigate"]);
+    for (const h of ["onCancelAndDelete", "onCancelPost"]) expect([h, at("app--cancel", "Cancel", { handlers: [h] })]).toEqual([h, "commit"]);
     // SAP's own standard actions decide whatever their text says.
     expect(at(`${V4}FooterBar::StandardAction::Cancel`, "Annuler les modifications", {}, "fr-FR")).toBe("navigate");
   });
