@@ -26,6 +26,13 @@ const wordsOf = (...means: string[]) =>
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => escapeRe(w).replace(/ /g, "\\s+"));
 
+/** The same of these languages only, as one pattern. */
+const wordsIn = (languages: readonly ("en" | "de")[], ...means: string[]) =>
+  `(?:${SAFE_WORDS.filter((r) => means.includes(r.means))
+    .flatMap((r) => languages.flatMap((l) => r.words[l] ?? []))
+    .map((w) => escapeRe(w).replace(/ /g, "\\s+"))
+    .join("|")})`;
+
 /** A modifier of a key combination: "Ctrl+", "Shift+", "Strg+". */
 const MODIFIER = "(?:ctrl|strg|control|shift|umsch|umschalt|alt|maj|mayús|mayus)\\s*\\+\\s*";
 const KEY = "(?:f\\d{1,2}|enter|eingabe|entrée|intro|esc|escape|page\\s*up|page\\s*down|bild\\s*(?:↑|↓|auf|ab|hoch|runter)|pos1|home|end|entf|del|tab|[a-z0-9])";
@@ -190,6 +197,21 @@ export const switchesMode = (...texts: (string | undefined)[]): boolean => {
   return words.length > 0 && words.every(switchName);
 };
 
+/** What a selection screen's own button that runs the report may be named, besides the report: "Execute", "Run", "Start", "Online". */
+const RUNS = new Set("execute|run|start|online|ausführen|starten|exécuter|lancer|démarrer|ejecutar|iniciar".split("|"));
+const RUN_FILLERS = new Set(["the", "test", "den", "das", "le", "la", "el"]);
+/** Every text given (a label, its tooltip) is empty or names running the report and nothing else: "Execute", "Run the report". */
+export const runsReport = (...texts: (string | undefined)[]): boolean => {
+  const words = texts.map(bareWords).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  return (
+    words.length > 0 &&
+    words.every((t) => {
+      const w = t.split(/[\s/]+/).filter(Boolean);
+      return w.some((x) => RUNS.has(x)) && w.every((x) => RUNS.has(x) || PROGRAM_WORDS.has(x) || RUN_FILLERS.has(x));
+    })
+  );
+};
+
 /** "Execute", "Ausführen", "Exécuter", "Ejecutar", "Start", "Run": what F8 does on a selection screen (it runs the report). */
 const EXECUTE_RE = /(?<![\p{L}\p{N}])(?:execute|exec\.?|run|start|ausführen|exécuter|ejecutar)(?![\p{L}\p{N}])/giu;
 /**
@@ -306,19 +328,27 @@ const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?
  * a noun of payroll is no verb ("Pay Scale Details").
  */
 const CHANGES_RE = oneOf(
-  "purge|overwrite|maintain(?!\\s+(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
-    "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:les?|la)\\s+(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobrescribir|mantener|pagar|liquidar|revocar",
+  "purge|overwrite|maintain(?!\\s+(?:the\\s+)?(?:(?:display|selection|list)\\s+)?(?:layouts?|variants?)(?![\\p{L}\\p{N}]))|settle|revoke|pay(?!\\s+(?:scale|grade|group|period|date|type|class|level|slip|stub|statement|run)s?(?![\\p{L}\\p{N}]))" +
+    "|überschreiben|(?<!(?:layouts?|varianten?)\\s)pflegen|bezahlen|begleichen|widerrufen|purger|écraser|gérer(?!\\s+(?:(?:les?|la)\\s+)?(?:mises?\\s+en\\s+forme|variantes?)(?![\\p{L}\\p{N}]))|payer|révoquer|purgar|depurar|sobrescribir|mantener(?!\\s+(?:(?:el|las?|los)\\s+)?(?:layouts?|variantes?|disposición|disposiciones)(?![\\p{L}\\p{N}]))|pagar|liquidar|revocar",
 );
 /** Verbs that take back or empty what they name: a filter, a sort order or a selection is only the view's, a status or a history is not. */
 const TAKES_BACK_RE = oneOf(
   "reset|undo|clear|zurücksetzen|rückgängig(?:\\s+machen)?|zurücknehmen|leeren|réinitialiser|remettre\\s+à\\s+zéro|défaire|vider|restablecer|reinicializar|deshacer|vaciar",
 );
 /** Safe words that name the view: "Reset Filter", "Undo Sorting of Selection Fields", "Clear Selection". */
-const VIEW_NOUN = `(?:${wordsOf("filter", "sort", "list layout", "selection criteria and variants", "choose or select", "find", "totals", "list columns", "expand or collapse").join("|")}|sorting|sortierung|suche|recherche|búsqueda|clasificación)`;
+const VIEW_ROWS = ["filter", "sort", "list layout", "selection criteria and variants", "choose or select", "find", "totals", "list columns", "expand or collapse"];
+const VIEW_NOUN = `(?:${wordsOf(...VIEW_ROWS).join("|")}|sorting|sortierung|suche|recherche|búsqueda|clasificación)`;
 const VIEW_NOUN_RE = oneOf(VIEW_NOUN);
-const VIEW_NOUN_LAST_RE = new RegExp(`(?<![\\p{L}\\p{N}])${VIEW_NOUN}[\\s.…]*$`, "iu");
 /** Safe words that name a record or its data: "Clear History", "Reset Status". */
-const RECORD_NOUN_RE = new RegExp(`(?<![\\p{L}\\p{N}])(?:\\p{L}*(?:übersicht|historie|status|details?)|${wordsOf("show information").join("|")}|détails?|detalles?)(?![\\p{L}\\p{N}])`, "iu");
+const RECORD_NOUN = `(?:\\p{L}*(?:übersicht|historie|status|details?)|${wordsOf("show information").join("|")}|détails?|detalles?)`;
+const RECORD_NOUN_RE = oneOf(RECORD_NOUN);
+/**
+ * Where such a word only says which filter, sort order or selection: right before it in English and German ("Status
+ * Filter"), or after "of" and its like ("Sorting of Details", "filtre du statut"). In "Status of Selection", "estado de
+ * la selección" and "Status and Filter" the status itself is named.
+ */
+const OF = "(?:(?:of|for|by|von|für|nach|de|du|des|der|del|par|pour|por|para)\\s+(?:(?:the|den|dem|der|die|das|las?|les?|los|el)\\s+)?|d['’]\\s*|de\\s+l['’]\\s*)";
+const RECORD_OF_VIEW_RE = oneOf(`(?:${RECORD_NOUN}[\\s-]+)+(?:sorting|sortierung|${wordsIn(["en", "de"], ...VIEW_ROWS)})|${VIEW_NOUN}\\s+${OF}${RECORD_NOUN}`, "giu");
 /** A label that leads with a display verb (in German: ends with one) and joins nothing to it. */
 const onlyShows = (t: string) => (SHOW_FIRST_RE.test(t) || SHOW_LAST_RE.test(t)) && !JOINED_RE.test(t);
 /** The verb of a label that changes something in SAP whatever stands beside it (CHANGES_RE): "Settle", "Purge Data". */
@@ -332,8 +362,12 @@ export function changesWhatItNames(t: string): string | undefined {
   const changes = changeVerb(t);
   if (changes) return changes;
   const back = TAKES_BACK_RE.exec(t)?.[0];
-  return back && !(VIEW_NOUN_RE.test(t) && (!RECORD_NOUN_RE.test(t) || VIEW_NOUN_LAST_RE.test(t))) ? back : undefined;
+  return back && !(VIEW_NOUN_RE.test(t) && !RECORD_NOUN_RE.test(t.replace(RECORD_OF_VIEW_RE, " "))) ? back : undefined;
 }
+/** changesWhatItNames where the text need hold no safe word, beside an id or a function code: "Clear" alone changes nothing in SAP. */
+export const changesRecord = (t: string): string | undefined => changeVerb(t) ?? (RECORD_NOUN_RE.test(t) ? changesWhatItNames(t) : undefined);
+/** "Maintain Selections", the whole label: on a selection screen it opens the criteria. */
+export const maintainsSelection = (t: string): boolean => /^(?:maintain\s+selections?|selektion(?:en)?\s+pflegen|gérer\s+(?:les?\s+|la\s+)?sélections?|mantener\s+(?:las?\s+)?selecci(?:ón|ones))[\s.…]*$/iu.test(t.trim());
 
 /**
  * Does a safe word make this label safe? `true` when it does; the reason when
@@ -389,16 +423,21 @@ export function safeTexts(language: string | undefined | null, ...texts: (string
   return true;
 }
 
+/** "Delete", "Cancel all the" and their like, before what ALV takes out of the view. */
+const TAKE_AWAY = "(?:delete|remove|clear|supprimer|effacer|annuler|borrar|eliminar|suprimir|anular|cancelar|excluir|apagar|cancellare|eliminare|annullare)\\s+(?:(?:all|the|tou(?:s|tes)|les?|la|tod[ao]s|el|los|las|os?|as?|tutt[ie]|il|i)\\s+)*";
 /** What ALV itself calls some of its functions with a word that writes or acts anywhere else ("Delete Filter", "List Output"). */
 const ALV_NAMES: [codes: RegExp, names: RegExp][] = [
   [
     /^&(?:DELETE_FILTER|ILD)$/,
-    /^(?:(?:delete|remove|supprimer|effacer|annuler|borrar|eliminar|suprimir|anular|excluir|apagar|cancellare|eliminare|annullare)\s+(?:the\s+|le\s+|les\s+|el\s+|los\s+|o\s+|il\s+)?(?:filters?|filtres?|filtros?|filtri)|filter\s+(?:löschen|entfernen|verwijderen|wissen))$/iu,
+    new RegExp(`^(?:${TAKE_AWAY}(?:filter(?:s|\\s+criteri(?:on|a))?|(?:critères?\\s+de\\s+|criterios?\\s+de\\s+)?filtr(?:es?|os?|i))|(?:alle\\s+)?filter(?:s|kriterien|kriterium)?\\s+(?:löschen|entfernen|verwijderen|wissen))$`, "iu"),
   ],
-  [/^&SAL$/, /^(?:annuler|anular|cancelar|annullare)\s+(?:la\s+|a\s+)?(?:sélection|selección|seleção|selezione)$/iu],
+  [
+    /^&SAL$/,
+    new RegExp(`^(?:${TAKE_AWAY}(?:selections?|sélections?|selección|selecciones|seleção|seleções|selezion[ei]|marcas)|(?:alle\\s+)?(?:markierung(?:en)?|selektion(?:en)?|auswahl|selecties?)\\s+(?:löschen|aufheben|entfernen|zurücknehmen|verwijderen|opheffen))$`, "iu"),
+  ],
   [/^&REFRESH$/, /^(?:update|mettre à jour|atualizar|aggiornare|aggiorna|bijwerken)$/iu],
   [/^&(?:LOAD|OAD|MB_VARIANT)$/, /^(?:cargar|carregar|caricare)\s+(?:la\s+|o\s+|il\s+)?(?:layout|disposición|disposição|variante)$/iu],
-  [/^&(?:PRINT_BACK_PREVIEW|RNT_PREV|MB_VIEW)$/, /^(?:list output|listausgabe|(?:édition|sortie)\s+(?:de\s+|de la\s+)?liste|salida\s+de\s+(?:la\s+)?lista)$/iu],
+  [/^&(?:PRINT_BACK_PREVIEW|RNT_PREV|MB_VIEW)$/, /^(?:list output|listausgabe|(?:édition|sortie)\s+(?:de\s+|de la\s+)?liste|salida\s+de\s+(?:la\s+)?lista|vista\s+(?:preliminar\s+|previa\s+)?de\s+(?:la\s+)?impresión)$/iu],
 ];
 /**
  * Does the function code of a grid's or a tree's toolbar button decide that it only moves or shows (core/words.ts
@@ -411,7 +450,7 @@ export function codeDecides(language: string | undefined | null, code: string | 
   if (!safeCode(code)) return false;
   const c = clean(code).toUpperCase().replace(/^=/, "");
   const named = texts.map((t) => withoutShortcut(plainText(t)).replace(/[\s.…]+$/, "")).filter((t) => /[\p{L}\p{N}]/u.test(t));
-  if (named.some((t) => (commitWord(t) || actsIn(t)) && !ALV_NAMES.some(([codes, names]) => codes.test(c) && names.test(t)))) return false;
+  if (named.some((t) => (commitWord(t) || actsIn(t) || changesRecord(t)) && !ALV_NAMES.some(([codes, names]) => codes.test(c) && names.test(t)))) return false;
   if (!named.length || /^[&%]/.test(c) || !languageCovered(language)) return true;
   return c === "PICK" && named.every((t) => namesF2(bareWords(t)));
 }

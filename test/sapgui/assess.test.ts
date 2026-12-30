@@ -293,16 +293,18 @@ describe("SAP GUI: a word that acts outweighs a safe word (the rule of Web GUI a
       assess({ ...screen("va05"), language }, { do: "toolbar", id: GRID, button: id }, { id: GRID, type: "GuiShell", name: "shell", text: "", tip: "", sub: "GridView", buttons: [{ id, text, tip, type: "Button" }] });
     test("its words outweigh the code where they write or act, and a plain code says nothing beside other words", () => {
       for (const id of ["PICK", "E", "ENTR", "BACK", "&DETAIL"])
-        for (const text of ["Release", "Post Items", "Print"]) expect([id, text, judge(id, text).risk, judge(id, "", text).risk, judge(id, text, "", "JA").risk]).toEqual([id, text, "commit", "commit", "commit"]);
+        for (const text of ["Release", "Post Items", "Print", "Purge", "Reset Status"]) expect([id, text, judge(id, text).risk, judge(id, "", text).risk, judge(id, text, "", "JA").risk]).toEqual([id, text, "commit", "commit", "commit"]);
       expect(judge("PICK", "Settle").risk).toBe("commit");
       // Only what ALV itself calls these functions is excused.
-      for (const [id, text] of [["&DELETE_FILTER", "Delete Items"], ["&LOAD", "Delete Layout"], ["&REFRESH", "Update Prices"]] as const) expect([text, judge(id, text).risk]).toEqual([text, "commit"]);
+      for (const [id, text] of [["&DELETE_FILTER", "Delete Items"], ["&LOAD", "Delete Layout"], ["&REFRESH", "Update Prices"], ["&SAL", "Delete Selected Items"], ["&DETAIL", "Settle"]] as const) expect([text, judge(id, text).risk]).toEqual([text, "commit"]);
     });
     test("with no words, with its own words, or a code of SAP's own beside words that do not write, it runs", () => {
       for (const id of ["PICK", "BACK", "&DETAIL", "&MB_SUM"]) expect([id, judge(id, "").risk]).toEqual([id, "navigate"]);
       for (const [id, text] of [
         ["BACK", "Back"], ["PICK", "Choose"], ["PICK", "Details"], ["ENTR", "Continue"], ["&DETAIL", "Details"], ["&INFO", "End User Documentation"], ["&DELETE_FILTER", "Delete Filter"],
         ["&DELETE_FILTER", "Filter löschen"], ["&PRINT_BACK_PREVIEW", "List Output"], ["&RNT_PREV", "Print Preview"], ["&SAL", "Anular selección"], ["&LOAD", "Cargar disposición"],
+        ["&SAL", "Alle Markierungen löschen"], ["&SAL", "Annuler toutes les sélections"], ["&SAL", "Anular todas las selecciones"], ["&DELETE_FILTER", "Filterkriterien löschen"],
+        ["&DELETE_FILTER", "Delete Filter Criterion"], ["&DELETE_FILTER", "Filters verwijderen"], ["&PRINT_BACK_PREVIEW", "Vista preliminar de impresión"], ["&RNT_PREV", "Vista de impresión"],
       ] as const)
         expect([id, text, judge(id, text).risk]).toEqual([id, text, "navigate"]);
       for (const [id, text] of [["BACK", "戻る"], ["&FIND", "検索"], ["&REFRESH", "Atualizar"]] as const) expect([id, text, judge(id, text, "", "JA").risk]).toEqual([id, text, "navigate"]);

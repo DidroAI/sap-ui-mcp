@@ -150,10 +150,10 @@ describe("a word for assigning or distributing work outweighs a safe word, on ev
 describe("a verb that changes what the safe word names outweighs it, on SAP GUI, Web GUI and DIAG", () => {
   test("a status, a history, details: refused", () => {
     for (const [language, texts] of [
-      ["EN", ["Reset Status", "Undo Status", "Clear History", "Purge History", "Overwrite Details", "Maintain Status", "Maintain Details", "Pay Selection", "Pay Details", "Clear Other Items", "Undo Previous", "Display/Maintain Status", "Reset Filter Status"]],
-      ["DE", ["Status zurücksetzen", "Historie leeren", "Details überschreiben", "Status pflegen", "Selektion bezahlen", "Statusübersicht zurücksetzen"]],
-      ["FR", ["Réinitialiser le statut", "Vider l'historique", "Écraser les détails", "Gérer le statut", "Payer la sélection"]],
-      ["ES", ["Restablecer estado", "Vaciar historial", "Sobrescribir detalles", "Mantener status", "Pagar selección", "Deshacer status"]],
+      ["EN", ["Reset Status", "Undo Status", "Clear History", "Purge History", "Overwrite Details", "Maintain Status", "Maintain Details", "Pay Selection", "Pay Details", "Clear Other Items", "Undo Previous", "Display/Maintain Status", "Reset Filter Status", "Reset Status of Selection", "Reset Status for Selection", "Reset Status and Filter", "Clear History/Selection"]],
+      ["DE", ["Status zurücksetzen", "Historie leeren", "Details überschreiben", "Status pflegen", "Selektion bezahlen", "Statusübersicht zurücksetzen", "Status der Selektion zurücksetzen"]],
+      ["FR", ["Réinitialiser le statut", "Vider l'historique", "Écraser les détails", "Gérer le statut", "Payer la sélection", "Réinitialiser le statut de la sélection"]],
+      ["ES", ["Restablecer estado", "Vaciar historial", "Sobrescribir detalles", "Mantener status", "Pagar selección", "Deshacer status", "Restablecer el estado de la selección", "Restablecer estado selección"]],
     ] as const)
       for (const text of texts) {
         expect([text, typeof safeTexts(language, text)]).toEqual([text, "string"]);
@@ -162,10 +162,10 @@ describe("a verb that changes what the safe word names outweighs it, on SAP GUI,
   });
   test("a filter, a sort order, a selection, and what is only shown: safe as before", () => {
     for (const [language, texts] of [
-      ["EN", ["Reset Selection", "Undo Sorting of Selection Fields", "Undo Filter", "Reset Filter", "Clear Selection", "Reset Layout", "Reset Status Filter", "Maintain Variants", "Display Reset History", "Show Pay Details", "Pay Scale Details", "Clearing Status", "Maintenance History", "Payment Details"]],
-      ["DE", ["Filter zurücksetzen", "Varianten pflegen", "Selektion zurücksetzen", "Zahlungsdetails", "Zurückgesetzten Status anzeigen"]],
-      ["FR", ["Réinitialiser le filtre", "Gérer les mises en forme", "Réinitialiser la sélection"]],
-      ["ES", ["Restablecer filtro", "Restablecer selección"]],
+      ["EN", ["Reset Selection", "Undo Sorting of Selection Fields", "Undo Filter", "Reset Filter", "Clear Selection", "Reset Layout", "Reset Status Filter", "Undo Sorting of Details", "Maintain Variants", "Maintain Selection Variants", "Maintain Display Variant", "Display Reset History", "Show Pay Details", "Pay Scale Details", "Clearing Status", "Maintenance History", "Payment Details"]],
+      ["DE", ["Filter zurücksetzen", "Varianten pflegen", "Anzeigevariante pflegen", "Selektion zurücksetzen", "Zahlungsdetails", "Zurückgesetzten Status anzeigen"]],
+      ["FR", ["Réinitialiser le filtre", "Gérer les mises en forme", "Gérer les variantes", "Réinitialiser le filtre du statut", "Réinitialiser la sélection"]],
+      ["ES", ["Restablecer filtro", "Restablecer selección", "Mantener variantes", "Mantener layout", "Mantener disposición"]],
     ] as const)
       for (const text of texts) expect([text, safeTexts(language, text)]).toEqual([text, true]);
   });
