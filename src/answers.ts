@@ -4,6 +4,7 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { endsWithId, idSegments, names } from "./core/ids.js";
+import { messageOf } from "./core/types.js";
 import { WHOLE_SCREEN } from "./core/views.js";
 
 export function text(t: string): CallToolResult {
@@ -11,6 +12,44 @@ export function text(t: string): CallToolResult {
 }
 export function fail(t: string): CallToolResult {
   return { isError: true, content: [{ type: "text", text: t }] };
+}
+
+/**
+ * The first line of an error, without its advice ("Ask the user ..., then try again") and full stop: a reason inside a
+ * sentence, whose own advice is the one to follow.
+ */
+export const reasonOf = (e: unknown): string => (messageOf(e).split("\n")[0] ?? "").replace(/\. (?:Ask|Wait|Look|Try|Call|Use|Read|List)\b.*$/, "").replace(/[.\s]+$/, "");
+
+/**
+ * SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), Web GUI did (session.ts), or SAP still
+ * working after the server's wait. A read of the screen then waits as long again: not read for the answer.
+ */
+export const STILL_BUSY = /\bdid not answer within\b|\bSAP (?:is|was) still working\b|\bstill working on it\b/i;
+
+/**
+ * The screen after an action that ran. Read once more when it fails: a page that was just being replaced reads the
+ * second time. Not when SAP did not answer in time, there or in the read of the session's facts before it (`lost`).
+ */
+export async function readAfter(read: () => Promise<string>, lost?: unknown): Promise<{ view: string } | { error: unknown }> {
+  let error = lost;
+  for (let k = 0; k < 2 && !(error !== undefined && STILL_BUSY.test(messageOf(error))); k++) {
+    try {
+      return { view: await read() };
+    } catch (e) {
+      error = e;
+    }
+  }
+  return { error };
+}
+
+/**
+ * An action ran and the screen after it could not be read (`e`): said as an action that ran, never as one that failed,
+ * which an agent sends again. `mayWrite`: the guard rated it a write, or it changes a draft on the server.
+ */
+export function unreadAfter(e: unknown, mayWrite: boolean): string {
+  return mayWrite
+    ? `it ran and may have written, but the screen after it could not be read (${reasonOf(e)}), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice`
+    : `it ran, but the screen after it could not be read (${reasonOf(e)}). Look at the screen (sap_look) before you send anything`;
 }
 
 /** Actions that send the screen to SAP: after one, the status bar is SAP's answer to it. */

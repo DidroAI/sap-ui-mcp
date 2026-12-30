@@ -74,6 +74,10 @@ export class FakeSap implements Surface {
   /** After an action, this many looks still show the screen from before it, with the note that SAP is still working. */
   lag = 0;
   private stale: { view: string; left: number } | undefined;
+  /** SAP is done with the step `lag` holds back: the next look shows where it led. */
+  done(): void {
+    this.stale = undefined;
+  }
   /** ZA01: a quantity above this shows the availability control screen after Enter. */
   available = Number.POSITIVE_INFINITY;
   /** ZA01: Save first answers with this warning in the status bar and saves nothing; the Enter that acknowledges it saves. */
@@ -276,6 +280,9 @@ export class FakeSap implements Surface {
     return "key Control+s";
   }
 
+  /** What an action does in place of the above, by `act` (the fake's own) or not: an Enter that posts, a popup or an error after a save. */
+  acting: ((a: Action, act: (a: Action) => string) => string) | undefined;
+
   driver(): Driver {
     const refresh = async (): Promise<SessionInfo> => {
       this.info = { ...this.info, transaction: this.transaction, title: this.title() };
@@ -303,7 +310,7 @@ export class FakeSap implements Surface {
       act: async (a) => {
         const view = this.view();
         this.inPage = false;
-        const note = this.run(a);
+        const note = this.acting ? this.acting(a, (x) => this.run(x)) : this.run(a);
         this.inPage = a.do === "tree" && this.treeStays;
         if (this.lag) this.stale = { view, left: this.lag };
         return note;

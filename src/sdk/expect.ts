@@ -13,7 +13,8 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { masker } from "../core/mask.js";
-import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState } from "./locators.js";
+import { ControlLocator, type ControlState, GridLocator, type GridState, notLoadedTodo, StatusLocator, type StatusState, WORKING } from "./locators.js";
+import { stillWorking } from "../record/screen.js";
 import { DEBUG_HOOK, Sap } from "./session.js";
 
 export class ExpectError extends Error {
@@ -89,9 +90,10 @@ class ControlAssertions {
    * A control whose data has not come (`loaded` false) holds no value yet: a matcher on it, negated too, does not pass
    * (SAP-230 T: toBeEmpty() passed on a field that held a supplier). Nor does one on a control not on the screen: it is
    * not unticked, nor of another value (an exported `.not.toBeChecked()`). Only `toBeVisible` (`known`) is told by then.
+   * While SAP still works on a step (`working`) the screen is the one from before it: no matcher passes.
    */
   private check(name: string, test: (s: ControlState) => boolean, describe: (s: ControlState) => string, o?: ExpectOptions, known = false, expected?: Text) {
-    const unknown = (s: ControlState) => !known && (s.loaded === false || !s.found);
+    const unknown = (s: ControlState) => s.working === true || (!known && (s.loaded === false || !s.found));
     // SAP_MASK_FIELDS: the value a listed field is checked against is as hidden as the one it holds, in every message.
     const read = async () => {
       const s = await this.l.state();
@@ -106,7 +108,7 @@ class ControlAssertions {
       o?.timeout ?? this.timeout,
       read,
       (s) => (unknown(s) ? this.negate : test(s)),
-      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its value has not loaded yet: ${notLoadedTodo(s.rest ?? "")}` : describe(s)),
+      (s) => (s.working ? WORKING : !s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its value has not loaded yet: ${notLoadedTodo(s.rest ?? "")}` : describe(s)),
     );
   }
   toHaveValue(v: Text, o?: ExpectOptions) {
@@ -145,7 +147,7 @@ class StatusAssertions {
     return new StatusAssertions(this.l, !this.negate, this.timeout);
   }
   private check(name: string, test: (s: StatusState) => boolean, o?: ExpectOptions) {
-    return poll(this.l.sap, "status bar", name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), test, (s) => `the status bar is ${s.type ? `${s.type}: ` : ""}${show(s.text)}`);
+    return poll(this.l.sap, "status bar", name, this.negate, o?.timeout ?? this.timeout, () => this.l.state(), (s) => (s.working ? this.negate : test(s)), (s) => (s.working ? WORKING : `the status bar is ${s.type ? `${s.type}: ` : ""}${show(s.text)}`));
   }
   toHaveText(v: Text, o?: ExpectOptions) {
     return this.check(`toHaveText(${show(v)})`, (s) => fits(s.text, v, true), o);
@@ -201,7 +203,7 @@ class GridAssertions {
   }
   /** Rows that have not come (`loaded` false) say nothing: a matcher on them, negated too, does not pass; `toBeVisible` (`known`) is told. */
   private check(name: string, test: (s: GridState) => boolean, describe: (s: GridState) => string, o?: ExpectOptions, range?: { from: number; to: number }, known = false) {
-    const unknown = (s: GridState) => !known && s.found && s.loaded === false;
+    const unknown = (s: GridState) => s.working === true || (!known && s.found && s.loaded === false);
     return poll(
       this.l.sap,
       `${this.l}`,
@@ -210,7 +212,7 @@ class GridAssertions {
       o?.timeout ?? this.timeout,
       () => this.l.state(range),
       (s) => (unknown(s) ? this.negate : s.found && test(s)),
-      (s) => (!s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its rows have not loaded yet: ${notLoadedTodo(s.text)}` : describe(s)),
+      (s) => (s.working ? WORKING : !s.found ? "it is not on the screen" : unknown(s) ? `it is on the screen, but its rows have not loaded yet: ${notLoadedTodo(s.text)}` : describe(s)),
     );
   }
   toHaveRowCount(n: number, o?: ExpectOptions) {
@@ -243,7 +245,7 @@ class SessionAssertions {
     return new SessionAssertions(this.sap, !this.negate, this.timeout);
   }
   private check(name: string, test: (s: Awaited<ReturnType<Sap["screen"]>>) => boolean, describe: (s: Awaited<ReturnType<Sap["screen"]>>) => string, o?: ExpectOptions) {
-    return poll(this.sap, "sap", name, this.negate, o?.timeout ?? this.timeout, () => this.sap.screen(), test, describe);
+    return poll(this.sap, "sap", name, this.negate, o?.timeout ?? this.timeout, () => this.sap.screen(), (s) => (stillWorking(s.text) ? this.negate : test(s)), (s) => (stillWorking(s.text) ? WORKING : describe(s)));
   }
   toHaveTransaction(t: string, o?: ExpectOptions) {
     return this.check(`toHaveTransaction(${show(t)})`, (s) => (s.transaction ?? "").toUpperCase() === t.toUpperCase(), (s) => `the transaction is ${show(s.transaction)}`, o);

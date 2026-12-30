@@ -20,7 +20,7 @@
  * ones that would take the call past its time budget. What cannot be read so is refused with what to send.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { fail, text } from "./answers.js";
+import { fail, STILL_BUSY, text } from "./answers.js";
 import type { BatchContext } from "./batch-runner.js";
 import { isLook, lostAnswer, NotRun } from "./batch.js";
 import { normalizeAction, READ_TABLE } from "./core/action.js";
@@ -435,11 +435,6 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
-/**
- * SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), Web GUI did (session.ts), or SAP still
- * working after the server's wait. A read of the screen then waits as long again: not read for the answer.
- */
-const STILL_BUSY = /\bdid not answer within\b|\bSAP (?:is|was) still working\b|\bstill working on it\b/i;
 /** A step the guard did not send (guarded): SAP never had it. */
 const NOT_SENT = /^(?:Not run|Refused):/;
 const SELECTION_RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";
@@ -496,6 +491,8 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
   // F8 sent in this run (it ran, or its act failed on the way and may have reached SAP): SE16N's selection is SAP's to
   // finish now. Not when the guard did not send it (SAP still busy with the step before, a refusal).
   let selecting = false;
+  /** The last step that ran: a read of the screen that fails after it names it. */
+  let ran = "";
   const step = async (raw: Record<string, unknown>, field?: string, selects = false) => {
     const why = await guarded(ctx, at, args.timeout ? { ...raw, timeout: args.timeout } : raw);
     if (selects) selecting = !why || !NOT_SENT.test(why);
@@ -503,6 +500,7 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
       at_ = ` at ${stepText(field ? { ...raw, field } : raw)}`;
       throw new Stopped(why);
     }
+    ran = stepText(field ? { ...raw, field } : raw);
   };
   // The screen once SAP is done; still busy after the wait, or its answer lost: stopped, never read as "no rows".
   let last = "";
@@ -682,9 +680,11 @@ export async function runReadTable(ctx: BatchContext, at: string | undefined, ar
     // its key ran 13 min on S/4, M5 checks). Said with what the user and the agent can do.
     const busy = e instanceof Unanswered || STILL_BUSY.test(why);
     const runs = selecting && busy ? `${/[.!?]$/.test(why) ? "" : "."} ${SELECTION_RUNS}${info.surface === "sapgui" ? " The user can end it in SAP GUI with Stop Transaction." : ""} ${MORE_KEYS}` : "";
+    // A read failed after a step that ran, not the step: said so.
+    if (!at_ && !(e instanceof Stopped) && ran) at_ = ` after ${ran}, which ran`;
     // SAP not done: a read of the screen would wait as long again (SAP GUI's host, 60 s), for a screen that says so.
     const screen_ = busy ? undefined : await driver.look({ compact: true }).catch(() => undefined);
-    const screen = screen_ === undefined ? "" : `\n\n${ctx.views.present(info.id, screen_, true)}`;
+    const screen = screen_ === undefined ? (busy ? "" : `${/[.!?]$/.test(why) ? "" : "."} The screen could not be read: look at it (sap_look) before you send anything.`) : `\n\n${ctx.views.present(info.id, screen_, true)}`;
     return fail(`${name} stopped${at_}: ${why}${runs}${screen}`);
   }
 }

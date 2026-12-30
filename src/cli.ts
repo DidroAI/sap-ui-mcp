@@ -29,6 +29,7 @@ import { installSkills, skillDrift, skillTargetsOf } from "./cli/skills.js";
 import { installAgents } from "./cli/subagents.js";
 import { policyFromEnv } from "./core/guard.js";
 import { hiddenLines, Registry } from "./core/registry.js";
+import { type Args, type Flags, parseFlags } from "./cli/flags.js";
 import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./record/cli.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { SERVER_VERSION, sessionLine } from "./server.js";
@@ -243,7 +244,7 @@ async function main(argv: string[]): Promise<number> {
       const policy = policyFromEnv();
       const ledger = ledgerFromEnv("replay");
       ledger?.runsUnder(policy, SERVER_VERSION);
-      return await replayCommand(argv.slice(1), surfacesOf(), policy, console.log, ledger, stateHome());
+      return await replayCommand(argv.slice(1), surfacesOf, policy, console.log, ledger, stateHome());
     } finally {
       await disconnectChrome().catch(() => {});
     }
@@ -252,7 +253,20 @@ async function main(argv: string[]): Promise<number> {
   return 2;
 }
 
+/** The options of a command that takes no file; what is wrong with them on stderr, and undefined. */
+function optionsOf(args: string[], known: Flags): Args | undefined {
+  try {
+    const read = parseFlags(args, known);
+    if (read.files.length) throw new Error(`Unexpected "${read.files[0]}".\n${known.usage}`);
+    return read;
+  } catch (e) {
+    console.error((e as Error).message);
+    return undefined;
+  }
+}
+
 async function initCommand(args: string[]): Promise<number> {
+  if (!optionsOf(args, { switches: ["--yes", "-y", "--force", "--dry-run"], usage: "Usage: sap-ui-automation init [--yes] [--force] [--dry-run]" })) return 2;
   const yes = args.includes("--yes") || args.includes("-y") || !process.stdin.isTTY;
   let ask: ((q: string) => Promise<string>) | undefined;
   let rl: import("node:readline/promises").Interface | undefined;
@@ -271,15 +285,18 @@ async function initCommand(args: string[]): Promise<number> {
 }
 
 function installCommand(args: string[]): number {
+  const usage = "Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]";
   if (!args.includes("--skills")) {
-    console.error("Usage: sap-ui-automation install --skills [--target claude|codex|cursor|all] [--global] [--dry-run]");
+    console.error(usage);
     return 2;
   }
+  // --target first: its own message lists what it takes.
   const targets = skillTargetsOf(args);
   if ("error" in targets) {
     console.error(targets.error);
     return 2;
   }
+  if (!optionsOf(args, { values: ["--target"], switches: ["--skills", "--global", "--dry-run"], usage })) return 2;
   const global = args.includes("--global");
   const dryRun = args.includes("--dry-run");
   // Claude Code: the test agents as subagents, not skills (SAP-45).

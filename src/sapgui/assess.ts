@@ -32,7 +32,7 @@ import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UN
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
-import { keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
+import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
 import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
@@ -1165,7 +1165,11 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
         if (e.risk === "commit" && (!b || !PLAIN_BUTTONS.has(b.type ?? "") || commitWord(entry) || commitCode(entry) || actWord(entry) || e.closes)) return e;
       }
       const what = entry === undefined ? `toolbar button "${label}"` : `toolbar button "${label}" with the entry "${entry}"`;
-      if (safeCode(id)) return { risk: "navigate", reason: what };
+      // Ending the logon, before its code and its words, as any button (assessButton): "Save and Log Off" is refused always.
+      const said = b ? [b.text, b.tip] : [id];
+      if (endsLogon(...said)) return ending(what, besidesLogoff(false, ...said) ?? (commitCode(id) ? `write (function code ${id})` : undefined));
+      // Its code, unless its words say it writes or acts, or the code may be the application's own (core/safe-text.ts codeDecides).
+      if (codeDecides(screen.language, id, b?.text, b?.tip)) return { risk: "navigate", reason: what };
       if (commitWord(b?.text, b?.tip) || commitCode(id)) return commit(`toolbar button "${label}" {${id}}`);
       // A button of SAP's own toolbar that opens an object to work on (core/words.ts OPEN_BUTTONS: CJ20N's Open).
       if (b && entry === undefined && opensObject(screen.program, id, b.text, b.tip)) return { risk: "navigate", reason: `${what} opens an object to work on` };

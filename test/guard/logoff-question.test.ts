@@ -66,6 +66,22 @@ describe("Web GUI", () => {
       expect(webguiAssess({ do: "key", key: 12 }, v, [], ctx).closes).toBeUndefined();
     }
   });
+  test("the question inside an HTML viewer, on one line or two, reads the same", () => {
+    const shown = (title: string, lines: string[], yes: string, no: string) =>
+      view(title, "", yes, no).replace("wnd[1]/usr/txtSPOP-TEXTLINE1  label  ", ["wnd[1]/usr/cntlHTML_CONTROL_CON/shell  html-viewer", ...lines.map((l) => `  ${l}`)].join("\n"));
+    const press = { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION1" };
+    const decline = { do: "press", id: "wnd[1]/usr/btnSPOP-OPTION2" };
+    for (const [title, q, yes, no, language] of QUESTIONS)
+      for (const lines of [[q], [q.slice(0, q.indexOf(" ", 12)), q.slice(q.indexOf(" ", 12) + 1)]]) {
+        const v = shown(title, lines, yes, no);
+        endsTheLogon(press, webguiAssess(press, v, [], { language }), webguiAssess(decline, v, [], { language }));
+        expect(webguiAssess({ do: "key", key: 0 }, v, [], { language }).closes).toBe(true);
+      }
+    expect(() => webguiAssess(press, shown("Confirm", ["Save the changes before you exit the system?"], "Yes", "No"), [], { language: "EN" })).toThrow("would save and log off at once");
+    // Help text in a popup that offers no answer in its body asks nothing.
+    const help = ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Display Order"', 'WINDOW wnd[1]  "Help"', "wnd[1]/usr/cntlHTML/shell  html-viewer", "  You must log off before the change takes effect.", "wnd[1]/tbar[0]/btn[0]  button  Continue (Enter)"].join("\n");
+    expect(webguiAssess({ do: "press", id: "wnd[1]/tbar[0]/btn[0]" }, help, [], { language: "EN" })).toMatchObject({ risk: "navigate" });
+  });
   test("a key with no button of its own answers it too, but Cancel, Back and help do not", () => {
     const [title, q, yes, no] = QUESTIONS[1]!;
     const v = view(title, q, yes, no);

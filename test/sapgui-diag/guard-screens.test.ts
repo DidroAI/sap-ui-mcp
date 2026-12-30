@@ -39,6 +39,16 @@ describe("a screen that only displays", () => {
     });
   });
 
+  test("a push button in the body: its words decide before a safe function code an application may reuse", () => {
+    const press = (fcode: string, text: string) => {
+      const s = screen("Change Organization: 17300031", []);
+      (s.windows[0] as DiagWindow).elements = [{ kind: "button", name: "", text, fcode, row: 1, col: 1, width: 12, input: true, hidden: false, path: [], etype: 115 } as never];
+      return assess(s, `{${fcode}}`).risk;
+    };
+    for (const fcode of ["PICK", "ENTR", "BACK"]) for (const text of ["Print", "Settle", "Assign"]) expect([fcode, text, press(fcode, text)]).toEqual([fcode, text, "commit"]);
+    for (const [fcode, text] of [["PICK", "Choose"], ["PICK", "Details"], ["ENTR", "Continue"], ["BACK", "Back"], ["PICK", ""]] as const) expect([fcode, text, press(fcode, text)]).toEqual([fcode, text, "navigate"]);
+  });
+
   describe("a screen that only displays, its keys not read whole", () => {
     // Save is a function key (Ctrl+S): when the keys were cut short (the budget, a damaged entry) or bytes were lost, a
     // missing Save proves nothing, and the button stays a write (as F8's rule in assessKey).
