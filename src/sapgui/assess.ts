@@ -32,8 +32,8 @@ import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UN
 import { ActionError, type Action, type Assessment } from "../core/types.js";
 import { codeRun, type Invoked } from "../core/code-runner.js";
 import { addressSearch } from "../core/value-help.js";
-import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, visible, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog } from "../core/words.js";
+import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut, searchLabel } from "../core/safe-text.js";
+import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, besidesLogoff, spaced as clean } from "../core/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "./keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
@@ -60,22 +60,9 @@ const INERT_TYPES = new Set([
 ]);
 const BUTTON_TYPES = new Set(["GuiButton"]);
 
-/** One space, and read as the word tables read it (core/words.ts visible: no invisible characters, fullwidth letters folded). */
-const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
-/** A search button's label without its key ("Start   (F8)") and without "Start" alone, which there only starts the search. */
-const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 const shown = (c: Control) => [c.text, c.tip].map(clean).find(Boolean) ?? c.id;
 const short = (s: string) => (s.length > 90 ? `${s.slice(0, 87)}...` : s);
 const INPUT_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiPasswordField", "GuiComboBox", "GuiCheckBox", "GuiRadioButton", "GuiTableControl"]);
-
-/**
- * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
- * read for a commit word, in every reading of SAP's "&" mnemonic ("Log &Off", "Sign-Off" stay log-offs). In a popup's
- * question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
- */
-function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
-  return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
-}
 
 /**
  * The function key a button's tooltip or text names at its end: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11,

@@ -15,10 +15,10 @@
  * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
  *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
-import { actWord, commitWord, JOINED_RE, languageCovered, outsidePreview, plainText, safeCode, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, visible, withoutTerms } from "./words.js";
+import { actWord, commitWord, JOINED_RE, languageCovered, outsidePreview, plainText, safeCode, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, withoutTerms, spaced as clean } from "./words.js";
 
-/** One space, and none of the characters that show nothing (core/words.ts visible). */
-const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
+/** A search button's label without its key ("Start   (F8)") and without "Start" alone, which there only starts the search. */
+export const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** The words of these rows of SAFE_WORDS, as patterns. */
 const wordsOf = (...means: string[]) =>

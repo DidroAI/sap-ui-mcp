@@ -272,7 +272,7 @@ export async function walkPath(session: WebGuiSession, sid: string, a: Action, a
 }
 
 /** `note` added to the first line of an answer, before the lines that follow it (a request note). */
-const appendNote = (done: string, note: string): string => {
+export const appendNote = (done: string, note: string): string => {
   const at = done.indexOf("\n");
   return at < 0 ? `${done}${note}` : `${done.slice(0, at)}${note}${done.slice(at)}`;
 };

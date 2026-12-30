@@ -27,6 +27,7 @@
  * server's: a test cannot ask for more (`test.use`, a test's own `use`). The
  * workflow's worker gets only the guard's settings as its environment.
  */
+import { fail, text } from "./answers.js";
 import { asSource, masker } from "../core/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
@@ -62,8 +63,6 @@ import { writtenLast } from "../core/ids.js";
 
 export const CODE_SUFFIX = ".sap.ts";
 
-const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
-const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: t }] });
 
 /** Are the code tools on? SAP_CODE_TOOLS=on; anything else is off. */
 export const codeToolsOn = (env: Record<string, string | undefined> = process.env): boolean => (env.SAP_CODE_TOOLS ?? "off").trim().toLowerCase() === "on";

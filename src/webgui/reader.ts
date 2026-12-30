@@ -31,14 +31,14 @@ import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
 import { readRows } from "../core/rows.js";
 import { tickOf, wantsOn } from "../core/tick.js";
 import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible } from "../core/words.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible, greyedOut } from "../core/words.js";
 import { codeOutcome } from "../core/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, lineCells, meantAction, noKeyOrButton, parseView, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
 import { collectFiles, watchFiles } from "./files.js";
 import { GAVE_UP, gaveUpOn, NO_CANCEL, sentBeforeEnd, stillRunning } from "./running.js";
-import { nodeByText, showChildren, treeNode, walkPath } from "./trees.js";
+import { nodeByText, showChildren, treeNode, walkPath, appendNote } from "./trees.js";
 import { controlOfMac, inPageOutcome, LOCAL_KEY, macPage, nothingSent, vkey, vkeyNumber } from "./keys.js";
 import { cellIntoView, cellRowIn, chooseEntry, columnsIntoView, columnsTowards, entriesOf, gridColumnId, listCellId, listScreenRow, markScrolled, NoScrollbar, nodeIntoView, UnreadScrollbar, notOnScreen, scrollTo, selectRow, tableAt, tableCellScrolled, tableIntoView, tableScreenRow } from "./lists.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup, transactionOf } from "./popups.js";
@@ -686,12 +686,6 @@ function isEscape(a: Action): boolean {
 
 /** Actions on one cell: a table control's cell cut off at the edge of its sideways scroll is moved into view first. */
 const CELL_ACTS = /^(set|check|focus|f4|press|click|dblclick|select)$/;
-
-/** A note added to an action's answer: on its first line, before what follows (a refusal note, the files). */
-const appendNote = (done: string, note: string): string => {
-  const at = done.indexOf("\n");
-  return at < 0 ? `${done}${note}` : `${done.slice(0, at)}${note}${done.slice(at)}`;
-};
 
 /** The end of a note that already says that SAP got nothing. */
 const NOTHING_TO_SAP = "nothing was sent to SAP)";
@@ -1354,10 +1348,6 @@ async function messageHelp(session: WebGuiSession, sid: string): Promise<string>
     throw new ActionError(`Web GUI did not send the click on the message of ${sid}, so its long text did not open (it holds back the click for some texts). The message itself is on the status line of the view.`);
   return `clicked the message of ${sid}: SAP shows its long text when it has one (a window with the text; close it to go on)`;
 }
-
-/** The refusal for a button, a tab or a menu entry SAP shows greyed out: a click would only wait for it and time out. */
-const greyedOut = (what: string): string =>
-  `${what} is greyed out: SAP does not offer it on this screen now (in this mode, or for this data), so nothing was clicked. Look at the screen for the function that is offered, or for what has to be chosen first.`;
 
 /** How long a menu entry may take to be drawn after its menu was opened. */
 const MENU_ROW_MS = 3000;
