@@ -632,6 +632,46 @@ describe.skipIf(!exe)("Web GUI reader: controls that answer late or hide their p
     expect(await actRaw(S(), { do: "grid", id: "cntlRESULT/shell", col: "0", how: "select" })).toStartWith("grid selected column 0 (ZM)");
   });
 
+  test("a grid column the page holds no cell of is refused with the way to it, by id and by number: no other cell is opened or typed into", async () => {
+    await open();
+    const G = "wnd[0]/usr/cntlRESULT/shell";
+    /** Four columns, of which the page holds these: the header (h) and the cell (c), which takes input. */
+    const grid = async (held: Record<string, string>) => {
+      await P().evaluate(({ G, held }) => {
+        const g = document.getElementById("grid#9") as HTMLElement;
+        const ids = ["ZA", "ZQ", "ZN", "ZP"];
+        g.setAttribute("lsdata", `{29:{ColumnIDs:[${ids.map((x) => `'${x}'`).join(",")}],ModalNo:0,SID:'${G}',Type:'GuiGridView'}}`);
+        g.removeAttribute("data-ls");
+        g.removeAttribute("data-ls-src");
+        const th = ids.map((x, i) => (held[x]?.includes("h") ? `<th lsmatrixrowindex="0" lsmatrixcolindex="${i + 1}" lsdata="{17:{ModalNo:0,SID:'${G}/col${x}',Type:'GuiTableColumn'}}">Title ${x}</th>` : "")).join("");
+        const td = ids.map((x, i) => (held[x]?.includes("c") ? `<td lsmatrixrowindex="1" lsmatrixcolindex="${i + 1}" onclick="window.opened='${x}'" ondblclick="window.opened='${x}'"><input value="${x}" style="width:40px"></td>` : "")).join("");
+        g.innerHTML = `<thead><tr>${th}</tr></thead><tbody><tr>${td}</tr></tbody>`;
+        (window as unknown as { opened?: string | undefined }).opened = undefined;
+      }, { G, held });
+    };
+    const untouched = async () => {
+      expect(await inPage<string | undefined>("window.opened")).toBeUndefined();
+      expect(await P().evaluate(() => Array.from(document.querySelectorAll("[id='grid#9'] input")).every((e) => (e as HTMLInputElement).value === e.getAttribute("value")))).toBe(true);
+    };
+    const out = (col: string, to: string) => `column ${col} of ${G} is out of view: {"do":"scroll","id":"${G}","to":"${to}"} until the view lists it, then repeat this action`;
+
+    await grid({ ZQ: "hc", ZN: "hc" });
+    for (const [col, said] of [["ZP", out("ZP", "right")], ["3", out("3 (ZP)", "right")], ["ZA", out("ZA", "left")], ["0", out("0 (ZA)", "left")]] as const) {
+      for (const how of ["double", "cell", "context", "select"]) expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col, how }))).toBe(said);
+      expect(await refusal(actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col, value: "5" }))).toBe(said);
+      await untouched();
+    }
+    // Its header is on the page, the row's cell is not.
+    await grid({ ZQ: "hc", ZN: "hc", ZP: "h" });
+    expect(await refusal(actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0, col: "ZP" }))).toBe(`row 0 has no cell in column ZP of ${G} on this page: nothing was done`);
+    await untouched();
+    // Scrolled to, it is taken; without a column, the row's first filled cell is.
+    await grid({ ZN: "hc", ZP: "hc" });
+    expect(await actRaw(S(), { do: "set", id: "cntlRESULT/shell", row: 0, col: "ZP", value: "5" })).toContain("set row 0 column ZP of");
+    expect(await P().evaluate(() => Array.from(document.querySelectorAll("[id='grid#9'] input")).map((e) => (e as HTMLInputElement).value))).toEqual(["ZN", "5"]);
+    expect(await actRaw(S(), { do: "grid", id: "cntlRESULT/shell", row: 0 })).toContain("grid double row 0");
+  });
+
   test("a tree node is clicked on its text, not on the empty element before it, and the view marks it", async () => {
     await open();
     // Every click that reaches the tree, and whether the browser made it (a click of the mouse) or a script did.

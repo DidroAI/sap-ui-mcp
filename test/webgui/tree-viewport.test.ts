@@ -185,6 +185,13 @@ describe.skipIf(!exe)("Web GUI: a tree longer than its frame", () => {
     expect(await logged()).toEqual(["scroll 12", "dbl K012"]);
   });
 
+  test("a column or item the node has none of is said, and the node is not opened instead", async () => {
+    await show();
+    await leave(0);
+    expect(await webguiActInFrame(f(), { do: "tree", id: T, node: "K001", col: "7", how: "double" }).catch((e: Error) => e.message)).toContain(`node K001 has no cell in column 7 of ${T} on this page: nothing was done`);
+    expect(await logged()).toEqual([]);
+  });
+
   test("a node the tree does not have is said, and nothing moves", async () => {
     await show();
     await leave(10);

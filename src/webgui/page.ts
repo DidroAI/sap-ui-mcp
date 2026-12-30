@@ -1944,8 +1944,8 @@ export function markControl(ident: string): MarkedControl | string {
  * A row of a smart table (grid, tree, value-help list) and one of its cells,
  * marked for Playwright; with a column and no row or node, the column's
  * header. A node is named by its key, or by its line (trees.ts nodeByText
- * finds a text's). A column the table does not have, or a name several columns fit, is said, not guessed. A column
- * taken by its number has its id noted on the cell marked (markedColumn).
+ * finds a text's). A column the table does not have, one the row has no cell of, or a name several columns
+ * fit, is said, not guessed. A column taken by its number has its id noted on the cell marked (markedColumn).
  */
 export function markRow(a: { sid: string; row?: number | undefined; node?: string | undefined; line?: number | undefined; col?: string | number | undefined; dbl?: boolean | undefined }, match = matchNamed): string {
   // Web GUI of S/4HANA 2025 breaks String.prototype.matchAll (as Web GUI breaks trim): loop with exec.
@@ -2116,6 +2116,15 @@ export function markRow(a: { sid: string; row?: number | undefined; node?: strin
   if (named) cell = inRow.find((td) => Number(td.getAttribute("lsmatrixcolindex")) === named.ci);
   const hicCell = inRow.find((td) => td.getAttribute("subct") === "HIC");
   const isTree = /Type:'GuiTree'/.test(root.getAttribute("data-ls") ?? "");
+  // A column named and no cell of it in the row: said, never another column's cell. A tree's first column is its
+  // hierarchy, whose cell is taken below.
+  if (named && !cell && !(isTree && hicCell && named.ci === Math.min(...columns.map((c) => c.ci)))) {
+    const sid = sidOf(root);
+    const what = `column ${a.col}${numbered ? ` (${numbered})` : ""} of ${sid}`;
+    if (named.th || isTree) return `${a.node === undefined ? `row ${a.row}` : `node ${a.node}`} has no cell in ${what} on this page: nothing was done`;
+    const to = inRow.every((td) => Number(td.getAttribute("lsmatrixcolindex")) > named.ci) ? "left" : "right";
+    return `${what} is out of view: {"do":"scroll","id":"${sid}","to":"${to}"} until the view lists it, then repeat this action`;
+  }
   // A tree's hierarchy column named by its title ("Dialog Structure"): the node's text in it, as without a column.
   if (isTree && cell && cell === hicCell) cell = undefined;
   // A tree node is opened on its text (in the hierarchy cell); a grid row on its first filled cell.
