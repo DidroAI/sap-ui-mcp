@@ -26,7 +26,7 @@ if (real) {
 } else {
   // The built server in this process, on the test host: the shipped functions, with the fake SAP GUI behind them.
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-  const { createServer } = await import(dist("server.js"));
+  const { createServer } = await import(dist("mcp/server.js"));
   const { policyFromEnv } = await import(dist("core/guard.js"));
   const { sapguiSurface } = await import(dist("sapgui/index.js"));
   const { PsHost, powershellExe } = await import(dist("sapgui/host.js"));
