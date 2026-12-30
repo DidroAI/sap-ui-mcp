@@ -703,6 +703,49 @@ describe("sap_replay with from, repair and format json", () => {
     expect(moved).toContain("its step 5 is taken as step 6 now");
   });
 
+  test("the proposed change written into the recording after a repair that saved: no step of the repair is sent again", async () => {
+    /** The orders the resume saved on top of the repair's, and its answer. */
+    const run = async (edit: (now: SapTest, proposed: SapTest) => SapTest, from: number) => {
+      const c = await recordCreate();
+      const t = structuredClone(c.test);
+      t.steps[4]!.expect = [{ check: "status", op: "contains", value: "has been saved" }];
+      t.steps[5]!.expect = [{ check: "title", op: "contains", value: "Another title" }];
+      const path = join(c.dir, "create.saptest.json");
+      await writeFile(path, serializeTest(t));
+      let refused = false;
+      c.sap.acting = (a, act) => {
+        if (a.do !== "key" || a.key !== 11 || refused) return act(a);
+        refused = true;
+        c.sap.screen = "100";
+        c.sap.status = "E: Fill in all required fields";
+        return "key Ctrl+S";
+      };
+      await c.call("sap_replay", { name: "create" });
+      const orders = c.sap.orders.size;
+      // The save in another form than the recorded one, so only the proposal says what ran.
+      const actions = [{ do: "set", id: "ctxtZORD-KUNNR", value: "2200" }, { do: "key", key: 0 }, { do: "key", key: "Control+s" }];
+      const repaired = JSON.parse((await c.call("sap_replay", { name: "create", from: 5, format: "json", repair: { why: "a quantity", place: "after", actions } })).text);
+      expect(c.sap.orders.size).toBe(orders + 1);
+      expect(repaired.text).toContain("Once the proposed change is in the recording, step 6 is step 9.");
+      await writeFile(path, serializeTest(edit(structuredClone(t), repaired.proposal.test)));
+      // On the screen the step resumed at would run on: the save on the overview, the steps before it on the initial screen.
+      for (const step of t.steps.slice(0, from === 8 ? 4 : 3)) await c.sap.driver().act(normalizeAction(step.action as Record<string, unknown>));
+      const r = await c.call("sap_replay", { name: "create", from });
+      return { text: r.text, saved: c.sap.orders.size - orders - 1 };
+    };
+    const whole = (_: SapTest, p: SapTest) => p;
+    for (const from of [6, 7, 8]) {
+      const r = await run(whole, from);
+      expect([from, r.saved, r.text.includes("step 8 was sent by the run before")]).toEqual([from, 0, true]);
+    }
+    // Written in with another change, or only the repair's save.
+    expect((await run((_, p) => (p.steps.splice(9, 1), p), 6)).saved).toBe(0);
+    expect((await run((t, p) => (t.steps.splice(5, 0, p.steps[7]!), t), 6)).saved).toBe(0);
+    // The step after it goes on, also when it was changed in place.
+    expect((await run(whole, 9)).text).not.toContain("was sent by the run before");
+    expect((await run((t) => ((t.steps[5]!.action = { do: "key", key: 0 }), t), 6)).text).not.toContain("was sent by the run before");
+  });
+
   test("where the steps a run sent are in the edited recording", () => {
     const at = (n: number, ran: string, now: string) => sentNow([{ n, waits: "W: x" }], [...ran], [...now]);
     for (const [n, ran, now, is] of [

@@ -314,7 +314,8 @@ cannot change ([`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/bl
   is not sent again. After a `before` repair that saved, the recorded action
   is not sent.
   `sap_replay` remembers these steps for each recording and session while its
-  server runs, also when the recording is edited in between, and does not
+  server runs, also when the recording is edited in between or the change a
+  repair proposed is written into it, and does not
   resume at or before one either, but with `verify`. After a
   restart, and on the command line (`--from`), only the answer of the failed
   run says so: check in SAP first;
