@@ -21,7 +21,7 @@ import { actionText, homeOkcode, normalizeAction, type NormalizedAction, oneSlas
 import { changedSinceSeen, isLook, JudgeAgain, lostAnswer, MAX_BATCH, NotRun, popupPart, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "./batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, type Judged, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
-import { fail, labelOn, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
+import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "./core/notation.js";
 import { asJudged, commandFieldRefusal, CONFIRM_REMOVED, currentTcode, decide, mayDestroy, type Policy, policyOn, sameTransaction, sessionRefusal, stayRefusal, tcodeOf, tcodeRefusal, userSees, writesOn } from "./core/guard.js";
@@ -1244,7 +1244,8 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         const body = result.content.map(c => c.type === "text" ? c.text : "").join("\n");
         if (result.isError) return recover(body, result.structuredContent);
         const current = await registry.session(child).catch(() => undefined);
-        if (!current || !sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
+        if (!current) return recover(`/n${transaction} was sent, but the new tab could not be read after it, so its logon is not verified.`, result.structuredContent);
+        if (!sameWebGuiLogon(tab.logon, current.info)) return recover(changedTab);
         if (currentTcode(current.info) !== transaction)
           return recover(`Could not verify ${transaction}.\n${body}\n`);
         registry.use(child, agentOf(call));
@@ -1349,7 +1350,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
   }
 
   /** Runs an action that passed the guard on the screen `judged` (the compact view), then checks where it led. */
-  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled, agent?: string): Promise<CallToolResult> {
+  async function perform(d: Driver, action: NormalizedAction, judged: string, whole = false, risk?: string, clock?: { t0: number; judged: number; wanted: boolean }, expectedLogon?: SessionInfo, wrote?: unknown, named = false, recalled?: Recalled, agent?: string, draft = false): Promise<CallToolResult> {
     const session = d.info.id;
     const a0 = Date.now();
     // "/oVA03" opens the transaction in a new session (SAP GUI: a window; Web GUI: a browser window): follow it there.
@@ -1374,8 +1375,12 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
     const gone = d.closed?.();
     if (gone) return withData(text(`${done}${line}`), data((): ActOutput => ({ ran: 1, total: 1, stopped: { why: "closed", text: gone }, screen: {} })));
     // A menu entry, a favourite or a tree node can open a transaction no okcode named.
-    const after = await d.refresh().catch(() => undefined);
-    if (expectedLogon && (!after || !sameWebGuiLogon(expectedLogon, after))) {
+    let lost: unknown;
+    const after = await d.refresh().catch((e: unknown) => {
+      lost = e;
+      return undefined;
+    });
+    if (expectedLogon && after && !sameWebGuiLogon(expectedLogon, after)) {
       entry.outcome = { error: changedTab };
       return fail(changedTab);
     }
@@ -1389,11 +1394,11 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
         .catch((e: Error) => `(the screen could not be read: ${e.message.split("\n")[0]})`);
       return fail(`${done}\nThis led to a transaction the agent may not work in: ${landed}. ${left}\n\n${screen}`);
     }
-    // Read once more when it fails: a page that was just being replaced reads the second time.
-    const read = await d.look({ compact: true }).catch(() => d.look({ compact: true })).then((view) => ({ view }), (error: unknown) => ({ error }));
+    // A new tab whose logon could not be read is not verified, whatever its screen says.
+    const read = expectedLogon && !after ? { error: lost } : await readAfter(() => d.look({ compact: true }), lost);
     if ("error" in read) {
       // The action ran: no failure (failedOn), whose answer would have the agent send it again.
-      const why = unreadAfter(read.error, risk === "commit");
+      const why = unreadAfter(read.error, risk === "commit" || draft);
       actShown.delete(session);
       const msg = `${done}\n${why[0]?.toUpperCase()}${why.slice(1)}.${line}`;
       // In a new tab the logon is checked on this screen (openRequestedSession): not opened as asked.
@@ -1590,7 +1595,7 @@ export function createServer({ policy, surfaces, view = "diff", record, ledger, 
           // An id written nearly right: the act goes to the control the guard judged (asJudged).
           const acting = asJudged(j.action, assessment);
           const label = labelOn(views.lastComplete(info.id), acting.id);
-          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled, agent).catch((e: unknown) =>
+          const r = await perform(driver, acting, screen ?? "", whole, assessment.risk, { t0: q0, judged: Date.now() - q0, wanted }, expectedLogon, action.id, assessment.named, recalled, agent, assessment.changesDraft).catch((e: unknown) =>
             // The read from before is not the screen: judged again. The screen could not be read: said as when the judge's read fails.
             e instanceof JudgeAgain ? (e.failed === undefined ? undefined : failedOn(at, e.failed)) : e instanceof NotRun ? fail(`Not run: ${e.message}.\n\n${views.present(info.id, e.view, true)}`) : expectedLogon ? fail(messageOf(e)) : failedOn(at, e),
           );

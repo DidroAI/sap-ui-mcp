@@ -20,7 +20,7 @@
  * ones that would take the call past its time budget. What cannot be read so is refused with what to send.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { fail, text } from "./answers.js";
+import { fail, STILL_BUSY, text } from "./answers.js";
 import type { BatchContext } from "./batch-runner.js";
 import { isLook, lostAnswer, NotRun } from "./batch.js";
 import { normalizeAction, READ_TABLE } from "./core/action.js";
@@ -435,11 +435,6 @@ export function fieldRows(read: string): Map<string, { row: number; label: strin
 /** Why a step did not run, or what went wrong: the answer's reason. */
 class Stopped extends Error {}
 
-/**
- * SAP not done with a step: SAP GUI's host waited it out (host.ts timeoutText), Web GUI did (session.ts), or SAP still
- * working after the server's wait. A read of the screen then waits as long again: not read for the answer.
- */
-const STILL_BUSY = /\bdid not answer within\b|\bSAP (?:is|was) still working\b|\bstill working on it\b/i;
 /** A step the guard did not send (guarded): SAP never had it. */
 const NOT_SENT = /^(?:Not run|Refused):/;
 const SELECTION_RUNS = "SE16N's selection may run on in SAP for minutes (a large table, filtered by fields that are not its key), and the session takes no input until it ends.";

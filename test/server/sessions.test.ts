@@ -491,6 +491,27 @@ describe("parallel sessions", () => {
     expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
   });
 
+  test("newSession whose new tab's logon cannot be read after the transaction was sent: said so, not as another logon", async () => {
+    // Right after the act, and once the screen after it was read.
+    for (const when of ["act", "look"]) {
+      const { surface, call } = await setup();
+      let sent = false;
+      surface.add({ id: "source", transaction: "VA03" }, { openWebGuiTab: async () => {
+        const child = surface.add({ id: "child", transaction: "SMEN" }, {
+          onAct: (_a, s) => { s.info.transaction = "MMBE"; sent = true; if (when === "act") s.broken = "the tab closed"; },
+          failLook: () => { if (sent) child.broken = "the tab closed"; return undefined; },
+        });
+        return { id: "child", verified: true };
+      } });
+      const r = await call("sap_act", { session: "source", newSession: "MMBE", actions: [{ do: "set", id: "ctxtMS_MATNR-LOW", value: "M-01" }] });
+      expect(r.error).toBe(true);
+      expect(r.text).toContain(when === "act" ? "It ran, but the screen after it could not be read (the tab closed)." : "/nMMBE was sent, but the new tab could not be read after it, so its logon is not verified.");
+      expect(r.text).not.toContain("logon changed");
+      expect(r.text).toContain("Inspect this tab with sap_sessions and sap_look before opening another.");
+      expect(surface.acts()).toEqual([{ do: "okcode", value: "/nMMBE" }]);
+    }
+  });
+
   test("newSession with actions: the actions run in the new session, guarded there (bench INV-09: refused, a turn lost)", async () => {
     const { surface, call } = await setup();
     surface.add({ id: "source", transaction: "VA03" }, { view: "order A", openWebGuiTab: async () => {

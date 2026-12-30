@@ -355,9 +355,10 @@ other call runs in between. It ends before the next action when:
   `check` or `focus` does not end it on a message that was there before);
   a warning an Enter raised on its own screen is first accepted with
   Enter, up to 3 in a row, each judged by the guard as a typed Enter and
-  named in the Enter's line. Not a warning that was there before the Enter
-  (Save may have raised it), nor one SAP shows again, nor after an Enter
-  that may write. An action that may
+  named in the Enter's line. When that Enter fails, the batch ends: it may
+  have reached SAP, so look before you send anything. Not a warning that
+  was there before the Enter (Save may have raised it), nor one SAP shows
+  again, nor after an Enter that may write. An action that may
   write does not run after such warnings in the same batch;
 - the screen is another one (transaction, program or screen number; in
   the launchpad's Web GUI frame, also the frame's transaction). The next
@@ -744,8 +745,8 @@ or the screen. A failed batch puts the header line first, then the screen.
 
 An action that ran, but whose screen could not be read after it, is no error
 result: the answer says `It ran, but the screen after it could not be read
-(...)` (`It ran and may have written ...` for a write) and shows no screen. A
-batch stops there. Look at the screen before you send anything again.
+(...)` (`It ran and may have written ...` for a write or a change of a
+draft) and shows no screen. A batch stops there. Look at the screen before you send anything again.
 
 ### Structured content
 

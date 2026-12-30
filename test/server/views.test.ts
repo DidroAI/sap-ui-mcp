@@ -7,6 +7,7 @@ import { ActionError } from "../../src/core/types.js";
 import { type ViewMode, WHOLE_SCREEN } from "../../src/core/views.js";
 import { readRange as parseRows } from "../../src/core/reads.js";
 import { createServer } from "../../src/server.js";
+import { timeoutText } from "../../src/sapgui/host.js";
 import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { FakeSe16n } from "../helpers/se16n-fake.js";
@@ -193,7 +194,7 @@ describe("an action that ran, and the screen after it could not be read", () => 
   const LOST = new Error("The tab closed while it was read.\nCall log: ...");
   const SAVE = { do: "key", key: 11 };
   /** `reads`: how many reads after the act fail (all by default). Writes on, structured output on. */
-  async function lost(reads = Number.POSITIVE_INFINITY) {
+  async function lost(reads = Number.POSITIVE_INFINITY, error = LOST) {
     const surface = new FakeSurface("webgui");
     const { server } = createServer({ policy: policyFromEnv({}), surfaces: [surface], code: false, structured: true, pollMs: 5 });
     const client = new Client({ name: "test", version: "0" }, { capabilities: {} });
@@ -210,7 +211,7 @@ describe("an action that ran, and the screen after it could not be read", () => 
         view: screen(),
         assess: (x) => (x.do === "key" && x.key === 11 ? { risk: "commit", reason: "key 11: Save" } : { risk: "navigate", reason: x.do }),
         onAct: () => void (left = reads),
-        failLook: () => (left-- > 0 ? LOST : undefined),
+        failLook: () => (left-- > 0 ? error : undefined),
       },
     );
     await call("sap_look");
@@ -237,6 +238,34 @@ describe("an action that ran, and the screen after it could not be read", () => 
     expect(r.error).toBe(false);
     expect(r.text).toStartWith("did key\n\nNO CHANGE on ZT01");
     expect(surface.acts()).toHaveLength(1);
+  });
+  test("SAP did not answer in time: not read a second time, and the reason comes without its own advice", async () => {
+    const shown = { boxes: [{ title: "Export", text: "Replace the file?" }] };
+    for (const [found, reason] of [
+      [undefined, "SAP GUI did not answer within 60 s (a step still running, or a dialog box waiting for a person)"],
+      [{ boxes: [] }, "SAP GUI did not answer within 60 s and shows no dialog box: a step may still be running"],
+      [shown, 'SAP GUI did not answer within 60 s. It shows a dialog box "Export" (Replace the file?)'],
+    ] as const) {
+      const { surface, call } = await lost(undefined, new Error(timeoutText(60, found && { boxes: [...found.boxes] })));
+      const r = await call("sap_act", SAVE);
+      expect(r.text).toBe(`did key\nIt ran and may have written, but the screen after it could not be read (${reason}), so whether it saved is not known. Look at the screen (sap_look) before you send anything: sent again, it may write twice.`);
+      expect(surface.log.slice(surface.log.findLastIndex((l) => l.op === "act")).filter((l) => l.op === "look")).toHaveLength(1);
+    }
+  });
+  test("SAP did not answer the read of the session after the action: the screen is not read, which would wait as long again", async () => {
+    const { surface, call, s } = await lost(0);
+    s.onAct = () => void (s.broken = timeoutText(60, undefined));
+    const r = await call("sap_act", SAVE);
+    expect(r.error).toBe(false);
+    expect(r.text).toStartWith("did key\nIt ran and may have written, but the screen after it could not be read (SAP GUI did not answer within 60 s");
+    expect(surface.log.at(-1)?.op).toBe("act");
+  });
+  test("a change of a draft: it may have written, as the ledger counts it", async () => {
+    for (const args of [{ do: "key", key: 0 }, { actions: [{ do: "key", key: 0 }] }]) {
+      const { s, call } = await lost();
+      s.assess = () => ({ risk: "navigate", reason: "a draft", changesDraft: true });
+      expect((await call("sap_act", args)).text).toMatch(/it ran and may have written, but the screen after it could not be read/i);
+    }
   });
   test("an action that failed is still a failure", async () => {
     const { s, call } = await lost();
