@@ -219,6 +219,48 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
     }
     return "idle";
   }
+  /**
+   * A page that asks its server for news all the time (GitHub #368: an SAP Analytics Cloud story) is never idle for the
+   * autowaiter, and each look waited its 15 s out. Before a look (atOnce) that is no wait: true once, for POLL_MS, one
+   * address was asked and answered twice or more while nothing was drawn and nothing was busy. OData requests are no
+   * news: an app that loads its data in turns sends them to one address too. Not known without the page's observers.
+   */
+  const POLL_MS = 3000;
+  const pollWatch = (): { only: () => boolean; stop: () => void } => {
+    const answered = new Map<string, number>();
+    let since = Date.now();
+    const again = (): void => {
+      since = Date.now();
+      answered.clear();
+    };
+    const seen: { disconnect(): void }[] = [];
+    const stop = (): void => {
+      for (const x of seen.splice(0)) x.disconnect();
+    };
+    try {
+      const mo = new MutationObserver(again);
+      mo.observe(document.documentElement, { childList: true, characterData: true, subtree: true });
+      seen.push(mo);
+      const po = new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as PerformanceResourceTiming[]) {
+          const to = e.name.replace(/[?#].*$/, "");
+          if (/^(fetch|xmlhttprequest)$/.test(e.initiatorType) && !/odata/i.test(to)) answered.set(to, (answered.get(to) ?? 0) + 1);
+        }
+      });
+      po.observe({ type: "resource" });
+      seen.push(po);
+    } catch {
+      stop();
+      return { only: () => false, stop };
+    }
+    return {
+      only: () => {
+        if (busyNow()) again();
+        return Date.now() - since >= POLL_MS && Math.max(0, ...answered.values()) >= 2;
+      },
+      stop,
+    };
+  };
   /** What the autowaiter waited on after half a second (`diagnose`): said after the note. */
   let why = "";
   /** For how long the hold after an action alone kept the wait going (`sayHeld`): said after the note. */
@@ -332,6 +374,7 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
       let over = 0;
       // A look's wait asks at once (atOnce); every other wait, and every later question, after 100 ms.
       let now = o.atOnce === true && had && !inActHold();
+      const poll = o.atOnce === true ? pollWatch() : undefined;
       for (;;) {
         if (!now) await new Promise((r) => setTimeout(r, 100, "TIMEOUT_WAITER_IGNORE"));
         now = false;
@@ -358,11 +401,12 @@ export async function ui5Idle(o: IdleOptions): Promise<string> {
         }
         if (!free && lost < 2) over = 0;
         else if (!over) over = Date.now();
-        if (Date.now() - start > cap) {
+        if (Date.now() - start > cap || (!free && !held && poll?.only())) {
           done = "out";
           break;
         }
       }
+      poll?.stop();
       if (over && (done === "ok" || done === "lost")) heldFor = Date.now() - over;
     } else if (RR?.waitForUI5) {
       try {

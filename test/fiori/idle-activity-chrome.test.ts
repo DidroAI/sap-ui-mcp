@@ -723,3 +723,51 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
     expect(r.note).toMatch(/\[waited on a timer, a promise; 1000 ms timer set at SessionHandler\.userActivityHandler \(flp:\d+\); promise made at appWork /);
   });
 });
+
+/** A page whose autowaiter always waits on a request, and that asks `paths` in turns, each answered after 200 ms. */
+describe.skipIf(!process.env.SAP_TEST_CHROME)("a look's wait on a page that asks its server for news all the time (GitHub #368)", () => {
+  const { test, current } = concurrentTests(async () => openTestPage(), (s) => s.context.close());
+
+  async function wait(paths: string[], o: { atOnce?: boolean; page?: string; timeoutMs?: number } = {}): Promise<{ note: string; ms: number }> {
+    const { page } = current();
+    await page.route("**/*", async (r) => {
+      if (new URL(r.request().url()).pathname !== "/story") {
+        await new Promise((ok) => setTimeout(ok, 200));
+        return r.fulfill({ body: "{}" }).catch(() => {});
+      }
+      return r.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><body><p id="t">Stock</p><script>
+          const waiter = { name: "fetchWaiter", waiter: { isEnabled: () => true, hasPending: () => true } };
+          const mods = { "sap/ui/test/RecordReplay": {}, "sap/ui/test/autowaiter/_autoWaiter": { hasToWait: () => true, getWaiters: () => [waiter] } };
+          sap = { ui: { getCore: () => ({ getUIDirty: () => false, byId: () => undefined }), require: (m, ok) => (typeof m === "string" ? mods[m] : ok(mods[m[0]])) } };
+          (async () => { for (let i = 0; ; i++) await fetch(${JSON.stringify(paths)}[i % ${paths.length}] + "?n=" + i); })();
+          ${o.page ?? ""}
+        </script></body>`,
+      });
+    });
+    await page.goto("http://sac.test/story");
+    const t0 = Date.now();
+    const note = await page.evaluate(ui5Idle, { timeoutMs: o.timeoutMs ?? 6000, recordReplay: true, atOnce: o.atOnce ?? true });
+    return { note, ms: Date.now() - t0 };
+  }
+
+  test("ends after 3 s with nothing drawn and nothing busy, and says what UI5 waits on", async () => {
+    const r = await wait(["/news"], { timeoutMs: 15_000 });
+    expect(r.note).toStartWith("idle (busy state; UI5 still waits on work, ");
+    expect(r.ms).toBeGreaterThanOrEqual(3000);
+    expect(r.ms).toBeLessThan(12_000);
+  });
+
+  // Each is waited for to the end of its time: the page may still be loading.
+  for (const [name, paths, o] of [
+    ["the wait after an action", ["/news"], { atOnce: false }],
+    ["OData requests, one address for all", ["/sap/opu/odata4/x/$batch"], {}],
+    ["requests to a new address each time (an app loading its parts)", Array.from({ length: 60 }, (_, i) => `/part${i}`), {}],
+    ["a page that still draws", ["/news"], { page: `setInterval(() => { document.getElementById("t").textContent = "Stock " + Date.now(); }, 1000);` }],
+    ["a busy indicator that comes and goes", ["/news"], { page: `const b = document.createElement("div"); b.className = "sapUiLocalBusyIndicator"; b.style.cssText = "width:20px;height:20px;visibility:hidden"; document.body.append(b); setInterval(() => { b.style.visibility = b.style.visibility === "hidden" ? "visible" : "hidden"; }, 800);` }],
+  ] as [string, string[], { atOnce?: boolean; page?: string }][])
+    test(`is not cut short: ${name}`, async () => {
+      expect((await wait(paths, o)).ms).toBeGreaterThanOrEqual(5900);
+    });
+});
