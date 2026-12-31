@@ -9,7 +9,7 @@ import { CONFIRM_REMOVED, policyFromEnv } from "../../src/core/guard.js";
 import { type Action, ActionError, type Assessment } from "../../src/core/types.js";
 import { goOnText } from "../../src/mcp/record-tools.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
-import { codeFromEnv, createServer, type ServerOptions } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { greyedOut } from "../../src/sapgui-diag/index.js";
 import { closestFioriIds, noControl, popupInTheWay, viewHandles } from "../../src/fiori/risk.js";
 import { verbFor } from "../../src/webgui/controls.js";
@@ -17,6 +17,7 @@ import { confirmRemovedLogNote } from "../../src/mcp/stdio.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 import { withNextStep } from "../../src/mcp/texts.js";
+import { codeFromEnv, type ServerOptions } from "../../src/mcp/options.js";
 
 const tmp = tempDirs();
 

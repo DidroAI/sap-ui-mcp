@@ -52,7 +52,7 @@ describe("Claude Desktop extension manifest", () => {
   });
 
   test("the server and the SDK report the package's version (--version, serverInfo, recordings)", async () => {
-    const { SERVER_VERSION } = await import("../../src/mcp/server.js");
+    const { SERVER_VERSION } = await import("../../src/core/version.js");
     const { SDK_VERSION } = await import("../../src/sdk/session.js");
     expect(SERVER_VERSION).toBe(pkg.version);
     expect(SDK_VERSION).toBe(pkg.version);

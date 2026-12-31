@@ -32,12 +32,12 @@ import { hiddenLines, Registry } from "./core/registry.js";
 import { type Args, type Flags, parseFlags } from "./cli/flags.js";
 import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./cli/record.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
-import { SERVER_VERSION } from "./mcp/server.js";
 import { serveStdio } from "./mcp/stdio.js";
 import { showTraceCommand, TRACE_HELP, traceCommand } from "./trace/cli.js";
 import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./act/ledger.js";
 import { surfacesFromEnv } from "./surfaces.js";
 import { sessionLine } from "./mcp/texts.js";
+import { SERVER_VERSION } from "./core/version.js";
 
 /** Wraps a list for the help text, indented. */
 function wrap(text: string, indent: number, width: number): string {

@@ -17,7 +17,7 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
 
 ## Where things are
 
-- `src/mcp/server.ts`: the MCP tools. Every action goes normalise
+- `src/mcp/`: the MCP tools, one file each. Every action (`act-tools.ts`, `act-engine.ts`) goes normalise
   (`src/core/action.ts`) → assess (the surface) → guard (`src/core/guard.ts`) → act.
 - `src/core/`: guard, session registry, views. `src/screen`: a view read as facts.
   `src/act`: batches, the ledger, OData reads. `src/sapgui`, `src/webgui`,

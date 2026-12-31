@@ -245,7 +245,7 @@ export interface LookOptions {
    */
   asIs?: boolean;
   /**
-   * The check right before an action (server.ts actAsJudged, the SDK's): the screen read now, never a read taken
+   * The check right before an action (act-engine.ts actAsJudged, the SDK's): the screen read now, never a read taken
    * before it, so a tick, a button or a field changed since the judge's read refuses the act (batch.ts sinceJudged).
    * A surface that reads anew on every look ignores it.
    */
@@ -300,7 +300,7 @@ export interface Driver {
   closed?(): string | undefined;
   /**
    * SAP GUI scripting, where a read walks every control over COM: the last whole read, for the judge of a call's first
-   * action (server.ts judge), when no step was sent since and the session's facts, taken just now (`refresh`), say the
+   * action (act-engine.ts judge), when no step was sent since and the session's facts, taken just now (`refresh`), say the
    * same screen; undefined otherwise. It asks SAP GUI nothing. An action judged on it runs only once the check right
    * before the act (`look` with `fresh` and `recalled`) has read the screen whole and found it that very read.
    */
@@ -538,7 +538,7 @@ export class NotAsRecalled extends ActionError {
 
 /**
  * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
- * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (server.ts failedOn,
+ * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (act-engine.ts failedOn,
  * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.
  * @experimental
  */
@@ -548,7 +548,7 @@ export class AppsListed extends ActionError {
 
 /**
  * An open of an object's address that shows SAP's message page in place of the object (fiori/driver.ts, SAP-256); the
- * message says what the page shows. Nothing follows it in the call: the answer is no error (server.ts failedOn,
+ * message says what the page shows. Nothing follows it in the call: the answer is no error (act-engine.ts failedOn,
  * batch-runner.ts), as the open's answer was before. A step after it does not run, as after any failure.
  * @experimental
  */

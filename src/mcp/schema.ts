@@ -140,3 +140,6 @@ type CallTool = (
 export function recordToolsOff(tool: string): string {
   return `${tool} is off in this server. The user turns sap_record, sap_replay and sap_history on with SAP_RECORD_TOOLS=on in its settings. Without them, a person records with the Chrome extension's Start recording button or the CLI (sap-ui-automation record start, replay).`;
 }
+
+/** Claude Code defers MCP tools until searched for, except those marked so. */
+export const ALWAYS_LOAD = { "anthropic/alwaysLoad": true };

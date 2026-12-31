@@ -46,7 +46,7 @@ takes paths, because the user types them.
 ## What is recorded
 
 The server calls the recorder around every action it runs
-([`src/mcp/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/server.ts), one line in `perform`). While a recording is on, for the
+([`src/mcp/act-engine.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/act-engine.ts), one line in `perform`). While a recording is on, for the
 recorded session:
 
 1. read the full view of the screen (before);
@@ -553,4 +553,4 @@ Not run:
 | [`src/mcp/code-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/code-tools.ts) | `sap_library`, `sap_workflow_save` and `sap_workflow_run` (off unless `SAP_CODE_TOOLS=on`) |
 | [`src/cli/record.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli/record.ts) | `replay`, `export` and `import` on the command line |
 | [`src/record/export/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/export) | `calm.ts`, `vbs.ts`, `playwright.ts`, `sap-ts.ts` (with `sap-ts-tidy.ts`), `gherkin.ts`, and `words.ts` (a step in a tester's words) |
-| [`src/mcp/server.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/server.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |
+| [`src/mcp/act-engine.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/act-engine.ts), [`src/cli.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/cli.ts), [`src/index.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/index.ts) | the hook in `perform`, the two commands, the exports of the package |

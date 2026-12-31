@@ -16,8 +16,9 @@ import { policyFromEnv } from "../../src/core/guard.js";
 import { VERBS } from "../../src/core/action.js";
 import { AGENT_COMMANDS } from "../../src/cli/agent.js";
 import { FakeSap } from "../helpers/record-fakes.js";
-import { createServer, type SystemsAccess } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { anchors, firstColumn, links, names, page, pages, sections, sorted, tables } from "../helpers/docs-helpers.js";
+import type { SystemsAccess } from "../../src/mcp/options.js";
 
 const REPO = resolve(import.meta.dir, "../..");
 const BLOB = "https://github.com/DidroAI/sap-ui-mcp/blob/main/";
@@ -147,7 +148,7 @@ describe("docs/reference/tools.md and MCP discovery", async () => {
 
 describe("docs/reference/tools.md against the server's code", () => {
   const tools = flat(read("docs/reference/tools.md"));
-  const server = read("src/mcp/server.ts");
+  const server = readdirSync(new URL("../../src/mcp", import.meta.url)).map((f) => read(`src/mcp/${f}`)).join("\n");
 
   test("every stopped.why the server sends is listed", () => {
     const listed = /`stopped\.why` is one of (.+?)\. A single/.exec(tools)?.[1] ?? "";

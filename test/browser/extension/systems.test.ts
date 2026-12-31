@@ -16,8 +16,9 @@ import type { ExtensionSystem, LogonResult } from "../../../src/browser/extensio
 import { bundledHostScript, EXTENSION_IDS, hostManifest, installNativeHost, launcherCommand, NATIVE_HOST, nativeHostInstalled, posixLauncher, windowsLauncher } from "../../../src/browser/extension/native.js";
 import { readOrCreateCode } from "../../../src/browser/extension/pairing.js";
 import { policyFromEnv } from "../../../src/core/guard.js";
-import { createServer, type SystemsAccess } from "../../../src/mcp/server.js";
+import { createServer } from "../../../src/mcp/server.js";
 import { FakeSurface } from "../../helpers/fakes.js";
+import type { SystemsAccess } from "../../../src/mcp/options.js";
 
 const dirs: string[] = [];
 const temp = () => {

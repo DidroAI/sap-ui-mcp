@@ -22,7 +22,7 @@ import { codeOf } from "../screen/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
 import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 
-/** What the guard said about an action on a session: the return type of server.ts judge, defined here only. */
+/** What the guard said about an action on a session: the return type of act-engine.ts judge, defined here only. */
 export type Judged =
   | { driver: Driver; info: SessionInfo; refused: string; screen: string | undefined; unsettled?: undefined; assessment?: undefined; verdict?: undefined }
   | { driver: Driver; info: SessionInfo; unsettled: { why: "busy" | "lost"; screen: string }; refused?: undefined; screen?: undefined; assessment?: undefined; verdict?: undefined }
@@ -36,7 +36,7 @@ export type Judged =
       unsettled?: undefined;
       /** What is sent for the action asked (homeOkcode): judged so. */
       action: NormalizedAction;
-      /** Judged on this read from before the call (server.ts judge `recall`): the guard lets it run, and `actAsJudged` takes the read with it. */
+      /** Judged on this read from before the call (act-engine.ts judge `recall`): the guard lets it run, and `actAsJudged` takes the read with it. */
       recalled?: Recalled;
     };
 
@@ -59,7 +59,7 @@ export interface BatchContext {
   actAsJudged(d: Driver, action: NormalizedAction, judged: string, recalled?: Recalled): Promise<string>;
   /**
    * The answer's screen for the view `v`, with every row of the report's list the last action led to; `view` is the
-   * screen it is of, another one (with `note`) when a read of the rows left the list elsewhere (server.ts reportRows).
+   * screen it is of, another one (with `note`) when a read of the rows left the list elsewhere (act-engine.ts reportRows).
    */
   reportRows(d: Driver, v: string, led: boolean, present: (view: string) => string): Promise<{ shown: string; view: string; note?: string }>;
   leave(d: Driver, surface?: string): Promise<string>;
@@ -261,7 +261,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
     let submitted = false;
     /**
      * The last step that ran was an action that sent the screen to SAP, led to another screen, was no write and whose
-     * step is over: the list of the report it ran is read into the answer (server.ts reportRows). Not after a read
+     * step is over: the list of the report it ran is read into the answer (act-engine.ts reportRows). Not after a read
      * step (the agent asked for what it wants), nor after a step that only typed (a scroll would send that input),
      * nor when the action's note says SAP may still be working on it (reads.ts mayGoOn).
      */
@@ -496,7 +496,7 @@ export async function runBatch(ctx: BatchContext, ref: string | undefined, input
           continue;
         }
         // SAP's message page where an open's object was asked for, and nothing after it in the call: its line says so,
-        // with no error (server.ts failedOn: as for one action). With a step after it, a failure that stops the batch.
+        // with no error (act-engine.ts failedOn: as for one action). With a step after it, a failure that stops the batch.
         if (e instanceof ObjectNotShown && n === total) {
           lines.push(`${n}. ${messageOf(e)}`);
           ran = n;

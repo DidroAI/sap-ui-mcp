@@ -39,12 +39,14 @@ import { waitedLine } from "../core/queue.js";
 import { messageOf, type SessionInfo, type Surface } from "../core/types.js";
 import { viewModeFromEnv } from "../core/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
-import { AGENT_META, createServer, SERVER_NAME, SERVER_VERSION } from "../mcp/server.js";
+import { createServer } from "../mcp/server.js";
 import { namesNoSession } from "../core/registry.js";
 import { useMasker } from "../core/mask.js";
 import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
 import type { Ledger } from "../act/ledger.js";
 import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "../core/local.js";
+import { AGENT_META } from "../mcp/options.js";
+import { SERVER_NAME, SERVER_VERSION } from "../core/version.js";
 
 export { DaemonUnreachable, type Env, isSecret, SETTINGS, settingsDiff, settingsOf, underLock } from "../core/local.js";
 

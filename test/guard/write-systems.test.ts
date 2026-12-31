@@ -21,13 +21,14 @@ import { parseTest } from "../../src/screen/format.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { connect, policyOf } from "../../src/sdk/index.js";
-import { createServer, panelPolicy } from "../../src/mcp/server.js";
+import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 import { sessionOf, targetApp } from "../../src/fiori/session.js";
 import { extractFacts } from "../../src/webgui/page/control.js";
 import { sessionLine, writeRule, writesLine } from "../../src/mcp/texts.js";
+import { panelPolicy } from "../../src/mcp/options.js";
 
 const tmp = tempDirs();
 const FLP = "https://flp.example.com";

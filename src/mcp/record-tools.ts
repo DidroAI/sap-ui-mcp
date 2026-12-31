@@ -180,7 +180,7 @@ export function sentSince(before: Kept, now: string[]): SentStep[] {
 }
 
 /** Runs a call in the session's turn (server.ts): one call at a time per session. */
-/** Runs `f` in the session's turn (server.ts `serial`). `reads`: the call only reads the session. */
+/** Runs `f` in the session's turn (server-state.ts `serial`). `reads`: the call only reads the session. */
 export type Serial = (ref: string | undefined, label: string, f: (at: string | undefined, holdUntil?: (operation: Promise<unknown>) => void) => Promise<CallToolResult>, options?: { reads?: boolean }) => Promise<CallToolResult>;
 const direct: Serial = (ref, _label, f) => f(ref);
 /** These ops only read the session. */

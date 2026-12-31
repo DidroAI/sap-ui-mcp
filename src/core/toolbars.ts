@@ -104,7 +104,7 @@ const listed = (t: ToolbarLine) => t.buttons.map((b) => `${b.text} {${b.id}}`).j
  * that button: {"do":"toolbar","id":<toolbar>,"button":<its id>} on a control's toolbar, {"do":"press","id":<button>}
  * on a window's. The guard then judges that button, and the act presses it (acted = judged). On a toolbar that is
  * nothing else, a button that names none of its buttons is an ActionError with the toolbar verb and its buttons.
- * Any other action as it is. Called before the guard judges it (server.ts judge, the SDK), with the compact view.
+ * Any other action as it is. Called before the guard judges it (act-engine.ts judge, the SDK), with the compact view.
  */
 export function toolbarPress<A extends { do: string; id?: unknown; button?: unknown; value?: unknown; key?: unknown }>(action: A, view: string): A {
   if ((action.do !== "press" && action.do !== "click") || typeof action.id !== "string") return action;

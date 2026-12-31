@@ -314,7 +314,7 @@ describe("an action runs on the screen it was judged on", () => {
     expect(inputs(l)).toBe(0);
   });
 
-  test("/n, sent with no judgement (server.ts leave()), runs on the screen SAP ends the step with", async () => {
+  test("/n, sent with no judgement (act-engine.ts leave()), runs on the screen SAP ends the step with", async () => {
     const l = await lab();
     const d = await driverOf(l);
     await pending(l, d);

@@ -7,7 +7,7 @@
  * SAP_ALLOW_SYSTEMS, the tab's origin and its client apply. Synthetic systems, hosts and services only.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { decideOData, policyFromEnv } from "../../src/core/guard.js";
 import { assessOData, metadataRequest, normalizeOData, type ODataAsk, type ODataMetadata, parseMetadata } from "../../src/core/odata.js";
@@ -246,7 +246,7 @@ describe("no write verb in the code path, never an MCP tool (SAP-49)", () => {
   });
   test("the MCP server and the agent CLI do not reach it", () => {
     // sap_replay (mcp/record-tools.ts) never asks replay for the OData read of a save (SAP-245); the CLI's replay does.
-    for (const f of ["src/mcp/server.ts", "src/cli/agent.ts", "src/act/batch.ts", "src/mcp/batch-runner.ts", "src/mcp/record-tools.ts"]) expect([f, /odata/i.test(read(f))]).toEqual([f, false]);
+    for (const f of [...readdirSync(new URL("../../src/mcp", import.meta.url)).map((n) => `src/mcp/${n}`), "src/cli/agent.ts", "src/act/batch.ts"]) expect([f, /odata/i.test(read(f))]).toEqual([f, false]);
     expect(read("src/cli/record.ts")).toMatch(/odata: true/);
   });
 });

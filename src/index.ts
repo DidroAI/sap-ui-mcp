@@ -1,4 +1,5 @@
-export { createServer, SERVER_NAME, SERVER_VERSION } from "./mcp/server.js";
+export { createServer } from "./mcp/server.js";
+export { SERVER_NAME, SERVER_VERSION } from "./core/version.js";
 export { policyFromEnv, policyOn, decide, type Policy, type WriteMode } from "./core/guard.js";
 export { normalizeAction, VERBS, type NormalizedAction, type Verb } from "./core/action.js";
 export { Registry } from "./core/registry.js";

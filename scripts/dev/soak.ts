@@ -31,7 +31,7 @@
  * ANTHROPIC_API_KEY is set (see tokens.ts), else characters are reported.
  * Exit code 1 when a step failed.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -159,7 +159,7 @@ const env: Record<string, string> = {
 };
 if (!env.SAP_CHROME_CDP) throw new Error("SAP_CHROME_CDP is not set: point it at a Chrome with a Web GUI tab that is logged on");
 
-const { createServer } = (await import(`${SRC}/src/server.ts`)) as typeof import("../../src/mcp/server.js");
+const { createServer } = (await import(existsSync(`${SRC}/src/mcp/server.ts`) ? `${SRC}/src/mcp/server.ts` : `${SRC}/src/server.ts`)) as typeof import("../../src/mcp/server.js");
 const { policyFromEnv } = (await import(`${SRC}/src/core/guard.ts`)) as typeof import("../../src/core/guard.js");
 const { webguiSurface } = (await import(`${SRC}/src/webgui/index.ts`)) as typeof import("../../src/webgui/index.js");
 
