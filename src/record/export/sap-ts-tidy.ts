@@ -11,13 +11,13 @@
  *   - the checks tidy added from what the recording saw, and its TODO list
  *     as a comment at the top.
  */
-import { type NormalizedAction, WDA_NAME } from "../../core/action.js";
+import { type NormalizedAction } from "../../core/action.js";
 import { lastSegment, numberedSegment } from "../../core/ids.js";
 import { functionKeyName } from "../../core/vkeys.js";
 import { vkeyNumber } from "../../sapgui/keys.js";
 import { codeOf, draftTest, literal } from "../../screen/code.js";
 import { type Capture, inputsOf, type SapTest, type Step } from "../../screen/format.js";
-import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult } from "../tidy.js";
+import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult, isOpen } from "../tidy.js";
 import { checkLine, comment, groups, HOME, reading, type Refs, regex, rowLine, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { oneLine, recordedLine, refuseUnmapped } from "./words.js";
 import { bareLabel } from "../../screen/buttons.js";
@@ -35,7 +35,6 @@ export function keyName(key: unknown): string | number | undefined {
 
 const numbered = (id: string) => numberedSegment(lastSegment(id));
 const indent = (lines: string[]) => lines.map((l) => (l ? `  ${l}` : l));
-const opens = (s: Step) => (s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""))) || (s.action?.do === "open" && WDA_NAME.test(String(s.action.app ?? "")));
 const same = (a: Step["on"], b: Step["on"]) => !!a && !!b && a.program === b.program && a.screen === b.screen && a.transaction === b.transaction;
 
 export interface TidyExport extends TidyResult {
@@ -64,7 +63,7 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
   if (test.recorded.surface === "webdynpro") {
     const start = startLine(test);
     if (start) lines.push(start);
-  } else if (!(first && opens(first)) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori") lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
+  } else if (!(first && isOpen(first)) && t && !HOME.has(t.toUpperCase()) && test.recorded.surface !== "fiori") lines.push(`await sap.okcode(${q(`/n${t}`)}); // the recording started in ${oneLine(t)}`);
 
   // Blocks: the steps done on one screen. A popup, a screen SAP shows for some data only and the
   // Enter that acknowledges a save's warning stay in the block they interrupt.
@@ -72,8 +71,8 @@ export function exportTidy(original: SapTest, options: { from?: string } = {}): 
   steps.forEach((s, i) => {
     const cur = blocks.at(-1);
     const joins = !!s.on?.popup || !!optionalScreen(s.on) || acknowledgesWarning(steps[i - 1], s);
-    if (opens(s) || !cur || (!joins && !same(cur.at, s.on))) {
-      const at = opens(s) ? s.after : s.on;
+    if (isOpen(s) || !cur || (!joins && !same(cur.at, s.on))) {
+      const at = isOpen(s) ? s.after : s.on;
       blocks.push({ name: at?.title || at?.transaction || `step ${i + 1}`, at, steps: [i] });
     } else cur.steps.push(i);
   });

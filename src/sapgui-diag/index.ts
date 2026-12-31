@@ -33,8 +33,8 @@ import { distance, writtenLast } from "../core/ids.js";
 import { containerOf } from "../core/reads.js";
 import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../core/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, visible } from "../core/words.js";
+import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, searchLabel } from "../core/safe-text.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, greyedOut, spaced as clean } from "../core/words.js";
 import { addressSearch, ValueHelpTrail } from "../core/value-help.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
 import { notationNote } from "../core/notation.js";
@@ -43,7 +43,7 @@ import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } fro
 import type { Transport } from "../sapgui/facts.js";
 import { noSuchKey, tabKey, vkeyNumber } from "../sapgui/keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
-import { type ComboEntry, type ComboHow, type Geometry, lastClickRow, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK } from "./plan.js";
+import { type ComboEntry, type ComboHow, type Geometry, lastClickRow, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK, activeWindow } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { Hop, Tap } from "./router.js";
@@ -88,8 +88,6 @@ interface WindowFacts {
   foreground?: boolean;
 }
 
-/** One space, and read as the word tables read it (core/words.ts visible: no invisible characters, fullwidth letters folded). */
-const clean = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 /** The input host's NOT_INPUT: no text cursor came where a set clicked, so nothing was typed. `caret`: where it was, in screen pixels. */
 class NotInput extends ActionError {
   readonly caret: [number, number] | undefined;
@@ -106,13 +104,6 @@ class PopupOpen extends ActionError {}
 /** An action that would land on another screen than the one the guard judged it on. */
 const SCREEN_CHANGED =
   "The screen changed after this action was chosen (SAP finished a step that was still running, or SAP GUI was used meanwhile), so nothing was done. Look at the screen again (sap_look), then act on what it shows.";
-/** A search button's text without a key in parentheses, and "Start" alone as no word: BP's "Start" is the start of its search. */
-const searchLabel = (s: string | undefined) => clean(s).replace(/\([^()]*\)\s*$/, "").trim().replace(/^start$/i, "");
-
-/** The window actions go to: the topmost modal one, else the main window. */
-function active(s: DiagScreen): DiagWindow {
-  return s.windows[s.windows.length - 1] as DiagWindow;
-}
 
 /**
  * A value help's "Restrict Value Range" (F4's search criteria): the value help's program (SAPLSDH4) or its "Maximum No. of
@@ -123,7 +114,7 @@ const valueHelpCriteria = (w: DiagWindow) => w.program === "SAPLSDH4" || w.eleme
 
 /** The popup's question, when it asks whether to save, post, delete... */
 function commitQuestion(s: DiagScreen): string | undefined {
-  const w = active(s);
+  const w = activeWindow(s);
   if (!w.modal || valueHelpCriteria(w)) return undefined;
   if (commitWord(w.title)) return w.title;
   const buttons = w.elements.some((e) => e.kind === "button");
@@ -222,7 +213,7 @@ function lossUnclear(w: DiagWindow, lang: string | undefined): boolean {
  * Yes does ("Save the changes before you log off?"); `confirm` in the title only asks.
  */
 function logoffQuestion(s: DiagScreen, ctx: DiagContext = {}): { text: string; also?: string; taken?: true } | undefined {
-  const w = active(s);
+  const w = activeWindow(s);
   if (!w.modal) return undefined;
   const lines = [w.title, ...popupLines(w)];
   const lang = s.session.language;
@@ -245,7 +236,7 @@ function offPopup(off: { text: string; taken?: true }): string {
  * that saves, posts... or logs off.
  */
 function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
-  const w = active(s);
+  const w = activeWindow(s);
   if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s, ctx)) return false;
   return w.elements.some((e) => e.kind === "button") && discardsInput(w.title, ...popupLines(w));
 }
@@ -270,7 +261,7 @@ function sentKey(s: DiagScreen, action: Action): number | undefined {
     const m = /^\/(\d+)$/.exec(String(action.value ?? "").trim());
     return m ? Number(m[1]) : undefined;
   }
-  if (action.do === "toolbar") return toolbarKey(active(s), String(action.button ?? ""))?.vkey;
+  if (action.do === "toolbar") return toolbarKey(activeWindow(s), String(action.button ?? ""))?.vkey;
   try {
     const t = resolveTarget(s, action);
     return t?.kind === "key" ? t.key.vkey : undefined;
@@ -367,13 +358,13 @@ export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: D
   if (run) return run;
   const a = withEditing(judgeDiag(s, action, found, ctx), editingDiag(s));
   // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
-  const w = active(s);
+  const w = activeWindow(s);
   return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
 }
 
 /** What an action invokes, for core/code-runner.ts: a key (a menu entry runs with its key), a toolbar key, a button. */
 function invokedDiag(s: DiagScreen, action: Action, target: Target | undefined): Invoked | undefined {
-  const w = active(s);
+  const w = activeWindow(s);
   const main = w.index === 0 && !w.modal;
   const key = (n: number | undefined): Invoked | undefined => {
     if (n === undefined) return undefined;
@@ -418,7 +409,7 @@ function editingDiag(s: DiagScreen): boolean | undefined {
 }
 
 function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx: DiagContext): Assessment {
-  const w = active(s);
+  const w = activeWindow(s);
   const target = actedOn(s, action, found);
   const lang = s.session.language;
   const shows = !w.modal && displayOnly(s);
@@ -813,7 +804,7 @@ export const otherWindow = (w: { index: number }, id: string): boolean => {
  * - `NAME[0]` for a field that is not in a table: the field.
  */
 export function findTarget(s: DiagScreen, action: Action): Found {
-  const w = active(s);
+  const w = activeWindow(s);
   const raw = String(action.id ?? action.name ?? "").trim();
   if (!raw) return { none: true };
   // A whole scripting path names its window: another window's (one behind the popup) is not this one's element of
@@ -902,7 +893,7 @@ export function findTarget(s: DiagScreen, action: Action): Found {
  */
 export function nearId(s: DiagScreen, action: Action, target: Target | undefined): string | undefined {
   if (!target || typeof action.id !== "string") return undefined;
-  const w = active(s);
+  const w = activeWindow(s);
   const raw = action.id.trim();
   if (!("none" in lookup(w, raw, action, false))) return undefined;
   // The id the compact view writes for it (`ctxtVBAK-VBELN`, `tabpT\01`): written right, acted on as written.
@@ -936,7 +927,7 @@ export function tableCell(s: DiagScreen, action: Action): Action {
   if (typeof action.row !== "number" || !/^(set|check|combo|focus|f4|click|dblclick|press)$/.test(action.do)) return action;
   const raw = String(action.id ?? "").trim();
   const last = writtenLast(raw);
-  const w = active(s);
+  const w = activeWindow(s);
   if (action.col === undefined || action.col === null || String(action.col).trim() === "") {
     // A column's field name with the row ({"id":"VBAP-MATNR","row":2}): that cell, when no element has the name.
     const bare = /^[a-z]+[A-Z%<*]/.test(last) ? last.replace(/^[a-z]+/, "") : last;
@@ -1010,7 +1001,7 @@ function touchesTable(s: DiagScreen, action: Action, table: string): boolean {
   if (n?.kind === "dropdown" && n.cell?.table.name === table) return !fixedColumn(n.cell.table, n.cell.table.columns.find((c) => c.name === n.element.name)?.index);
   try {
     const t = resolveTarget(s, action);
-    return t?.kind === "cell" && t.table === table && !fixedColumn(active(s).tables.find((x) => x.name === table), t.column);
+    return t?.kind === "cell" && t.table === table && !fixedColumn(activeWindow(s).tables.find((x) => x.name === table), t.column);
   } catch {
     return false;
   }
@@ -1028,7 +1019,7 @@ export function resolveTarget(s: DiagScreen, action: Action): Target | undefined
 
 /** The ids the active window offers, as the compact view writes them (`ctxtVBAK-VBELN`, `tabpT\01`, `btn[3]`): what a refused id is compared with. */
 export function idsOf(s: DiagScreen): string[] {
-  const w = active(s);
+  const w = activeWindow(s);
   const out: string[] = [];
   for (const e of w.elements) if (!e.hidden && e.kind !== "label" && (e.kind !== "group" || e.name)) out.push(elementId(w, e));
   for (const t of w.tabstrips) for (const tab of t.tabs) if (tab.fcode || tab.id) out.push(tabId(tab));
@@ -1046,7 +1037,7 @@ export function idsOf(s: DiagScreen): string[] {
  */
 function behindPopupText(s: DiagScreen, ident: string, doing: string): string | undefined {
   if (s.windows.length < 2 || !ident.trim()) return undefined;
-  const front = active(s);
+  const front = activeWindow(s);
   for (let i = s.windows.length - 2; i >= 0; i--) {
     const w = s.windows[i] as DiagWindow;
     let found: Found;
@@ -1082,7 +1073,7 @@ export function noTargetText(s: DiagScreen, ident: string, doing = "press"): str
   const want = ident.trim().replace(slashedName(ident) ? /^.*\/(?=(?:ctxt|txt|lbl|chk|rad|cmb|btn|pwd|box|tabp)\/[^/]+\/[^/]+$)/ : /^.*\//, "");
   // btn[N] is function key N: a key the screen does not have is said with the keys it has.
   if (/^btn\[\d+\]$/i.test(want)) {
-    const has = [...active(s).toolbar, ...active(s).keys].filter((k) => k.enabled && k.vkey !== undefined);
+    const has = [...activeWindow(s).toolbar, ...activeWindow(s).keys].filter((k) => k.enabled && k.vkey !== undefined);
     const list = [...new Map(has.map((k) => [k.vkey, `btn[${k.vkey}] "${clean(k.text || k.tooltip) || k.key}"`])).values()];
     return `No key "${want}" on this screen (btn[N] is function key N)${list.length ? `. It has: ${list.slice(0, 15).join(", ")}${list.length > 15 ? ", ..." : ""}` : ""}. Press one of these, or a button by its text.`;
   }
@@ -1091,7 +1082,7 @@ export function noTargetText(s: DiagScreen, ident: string, doing = "press"): str
   if (bar) return readOnlyToolbar(bar, want);
   // A cell of a table row not on show (the table scrolled by a read): said, with the scroll.
   const cell = /^(.+)\[(\d+)\]$/.exec(want);
-  const owner = cell ? active(s).tables.find((t) => t.columns.some((c) => same(c.name, cell[1] ?? "", true))) : undefined;
+  const owner = cell ? activeWindow(s).tables.find((t) => t.columns.some((c) => same(c.name, cell[1] ?? "", true))) : undefined;
   if (cell && owner && !owner.rows.some((r) => r.index === Number(cell[2]))) {
     const on = owner.rows.map((r) => r.index);
     const shown = on.length ? ` (rows ${Math.min(...on)} to ${Math.max(...on)} are)` : "";
@@ -1104,7 +1095,7 @@ export function noTargetText(s: DiagScreen, ident: string, doing = "press"): str
     .sort((a, b) => a.d - b.d)
     .slice(0, 3)
     .map((x) => x.id);
-  const w = active(s);
+  const w = activeWindow(s);
   const keys = [...w.toolbar, ...w.keys].filter((k) => k.enabled && (k.text || k.tooltip));
   // {CODE} for a toolbar button or a function key: the traffic carries no function code for them.
   const code = /^\{.+\}$/.test(ident.trim()) && keys.length
@@ -1113,16 +1104,12 @@ export function noTargetText(s: DiagScreen, ident: string, doing = "press"): str
   return `No control "${ident}" on this screen${close.length ? ` (closest: ${close.join(", ")})` : ""}. Use an id from sap_look (ctxtNAME, btnNAME, tabpCODE, FIELD[n], @row,col; the screen may have changed).${code}`;
 }
 
-/** The refusal for a button, a key, a tree node or a menu entry SAP shows greyed out: SAP would do nothing with it. */
-export const greyedOut = (what: string): string =>
-  `${what} is greyed out: SAP does not offer it on this screen now (in this mode, or for this data), so nothing was clicked. Look at the screen for the function that is offered, or for what has to be chosen first.`;
-
 /**
  * Why an action goes to something SAP greys out on this screen, or
  * undefined: said at once, before any input reaches SAP GUI.
  */
 export function greyedRefusal(s: DiagScreen, action: Action, target: Target | undefined): string | undefined {
-  const w = active(s);
+  const w = activeWindow(s);
   const clicks = /^(press|click|dblclick|select|f4)$/.test(action.do);
   if (target?.kind === "key" && !target.key.enabled && clicks) return greyedOut(target.what);
   if (target?.kind === "node" && target.disabled && clicks) return greyedOut(target.what);
@@ -1232,7 +1219,7 @@ function atFocus(w: DiagWindow, e: DiagElement): boolean {
  */
 export function onlyOpen(s: DiagScreen, t: Extract<Target, { kind: "element" | "cell" }>): boolean {
   if (s.message?.type !== "E") return false;
-  const w = active(s);
+  const w = activeWindow(s);
   if (t.window.index !== w.index) return false;
   // A grid or a text editor may hold the caret: where it is, the decoder does not know.
   if (w.controls.some((c) => c.kind === "grid" || (c.kind === "text" && !c.readOnly))) return false;
@@ -1478,7 +1465,7 @@ export class DiagDriver implements Driver {
     const s = this.judging(this.screen());
     if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
     // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
-    const w = active(s);
+    const w = activeWindow(s);
     this.fromF4 = this.valueHelp.look(w.modal || w.index > 0 ? { window: w.index, title: w.title } : undefined);
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };
     const action = tableCell(s, given);
@@ -1569,7 +1556,7 @@ export class DiagDriver implements Driver {
 
   /** The pixels of the windows: cells from the traffic (or a calibration, or the area's size), the Windows controls of the window acted on. */
   private geometry(s: DiagScreen, wins: WindowFacts[]): Geometry {
-    const main = !active(s).modal;
+    const main = !activeWindow(s).modal;
     const top = wins[wins.length - 1] as WindowFacts;
     const env = cellsFromEnv(this.shared.env.SAP_DIAG_CELL);
     // A popup is the host window of its title: a dialog SAP GUI left with no owner (a dropped connection's error,
@@ -1595,7 +1582,7 @@ export class DiagDriver implements Driver {
         return cellPoint(hostOf(w).area as Rect, w.size, row - scrolledRows(w), col, width, c);
       },
       get cells() {
-        return cellsOf(active(s));
+        return cellsOf(activeWindow(s));
       },
       controls: (acting.controls ?? []) as { cls: string; rect: Rect }[],
     };
@@ -1612,7 +1599,7 @@ export class DiagDriver implements Driver {
   private async run(s: DiagScreen, plan: Plan, wins: WindowFacts[], o: WaitOptions, t0: number): Promise<string> {
     const traffic = this.conn.traffic;
     const session = wins[0]?.hwnd;
-    const main = !active(s).modal;
+    const main = !activeWindow(s).modal;
     const decode0 = traffic.decodeMs;
     const mark = traffic.mark();
     // A mark before the last input too: the request it makes is the one whose answer ends the wait.
@@ -1880,7 +1867,7 @@ export class DiagDriver implements Driver {
       } catch {
         t = undefined;
       }
-      const w = active(s);
+      const w = activeWindow(s);
       const from = w.elements.find((e) => e.name === onFrom.name && e.row === onFrom.row && e.col === onFrom.col);
       const plan = t?.kind === "element" && from ? planFieldTabOn(w, from, t.element, t.what, String(action.value ?? "")) : undefined;
       if (plan && t?.kind === "element") {
@@ -1898,7 +1885,7 @@ export class DiagDriver implements Driver {
       } catch {
         t = undefined;
       }
-      const table = t?.kind === "cell" && t.table === chain.table && t.index === chain.index ? active(s).tables.find((x) => x.name === chain.table) : undefined;
+      const table = t?.kind === "cell" && t.table === chain.table && t.index === chain.index ? activeWindow(s).tables.find((x) => x.name === chain.table) : undefined;
       const plan = t?.kind === "cell" && table ? planTabOn(table, t.index, chain.column, t.column, t.what, String(action.value ?? "")) : undefined;
       if (plan && t?.kind === "cell") {
         const wins = await this.windows(s);
@@ -1912,12 +1899,12 @@ export class DiagDriver implements Driver {
     }
     if (sideways && touchesTable(s, action, sideways))
       throw new ActionError(`SAP GUI scrolled the table ${sideways} sideways to reach a cell, so where its cells are on the screen is not known until SAP's next screen: nothing was done. Send what was typed with Enter ({"do":"key","key":0}) first, then go on in the table.`);
-    const scrolledScreen = this.screenMoved && this.screenMoved.step === step0 && this.screenMoved.mode === this.mode && !active(s).modal;
+    const scrolledScreen = this.screenMoved && this.screenMoved.step === step0 && this.screenMoved.mode === this.mode && !activeWindow(s).modal;
     if (scrolledScreen && action.do !== "key" && action.do !== "okcode" && !(action.do === "scroll" && /^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? ""))))
       throw new ActionError(`SAP GUI scrolled the screen (${this.screenMoved?.why === "tab" ? "to a field under the window's edge reached with Tab" : "with the mouse wheel"}), so where its fields are is not known until SAP's next screen: nothing was done. Send Enter ({"do":"key","key":0}) first.`);
-    if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(active(s)) || active(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
+    if (action.do === "scroll" && (/^(screen|usr|wnd\[0\](\/usr)?)$/i.test(String(action.id ?? "")) || ((action.id === undefined || action.id === "") && !scrollables(s).length && (screenScrolls(activeWindow(s)) || activeWindow(s).elements.some((e) => e.scrolledOut && !e.hidden))))) {
       const wins = await this.windows(s);
-      const plan = planScreenScroll(active(s), action.to, this.geometry(s, wins));
+      const plan = planScreenScroll(activeWindow(s), action.to, this.geometry(s, wins));
       // The cursor in a table of a subscreen that scrolls on its own: the wheel may go to that table (the focus window),
       // whose scrolling sends the screen to SAP. Refused, wherever the wheel turns.
       const inTable = this.focusTable && this.focusTable.step === step0 && this.focusTable.mode === this.mode ? this.focusTable : undefined;
@@ -1938,12 +1925,12 @@ export class DiagDriver implements Driver {
     // A table cell by the table's own row number: a row that is not on show is scrolled to first.
     const cell = /^(.+)\[(\d+)\]$/.exec(String(action.id ?? ""));
     if (cell && !resolveTarget(s, action)) {
-      const table = active(s).tables.find((t) => t.columns.some((c) => c.name.toUpperCase() === cell[1]?.toUpperCase()));
+      const table = activeWindow(s).tables.find((t) => t.columns.some((c) => c.name.toUpperCase() === cell[1]?.toUpperCase()));
       if (table && !table.rows.some((r) => r.index === Number(cell[2])) && (table.totalRows === undefined || Number(cell[2]) < table.totalRows)) {
         const said = await this.scrollTo(table.name, Number(cell[2]), o);
         s = this.screen();
         // Never the n-th row on show instead: when the page keys did not bring row n, nothing is done.
-        const again = active(s).tables.find((t) => t.name === table.name);
+        const again = activeWindow(s).tables.find((t) => t.name === table.name);
         if (!again?.rows.some((r) => r.index === Number(cell[2]))) throw new ActionError(`Row ${cell[2]} of the table ${table.name} is not on show after scrolling (${said}), so nothing was done in it. Look at the screen (sap_look) and scroll the table there first.`);
       }
     }
@@ -2020,10 +2007,10 @@ export class DiagDriver implements Driver {
         const atCursor =
           action.do === "set" &&
           !this.inputSince(step0) &&
-          ((target?.kind === "element" && target.element.scrolledOut && target.element.input && atFocus(active(s), target.element)) || ((target?.kind === "element" || target?.kind === "cell") && onlyOpen(s, target)));
+          ((target?.kind === "element" && target.element.scrolledOut && target.element.input && atFocus(activeWindow(s), target.element)) || ((target?.kind === "element" || target?.kind === "cell") && onlyOpen(s, target)));
         // The caret must be in the screen area, below SAP GUI's toolbar: never in the command field, where Enter would run the text.
         // The area's top as SAP GUI shows it: a screen SAP GUI scrolled has its first row there, not row 0.
-        plan = atCursor ? cursorPlan(target.what, String(action.value ?? ""), g.at(active(s), scrolledRows(active(s)), 0, 1)[1] - g.cells.y0, caretRow(target, g)) : planPlain(s, action, target, g, local(named));
+        plan = atCursor ? cursorPlan(target.what, String(action.value ?? ""), g.at(activeWindow(s), scrolledRows(activeWindow(s)), 0, 1)[1] - g.cells.y0, caretRow(target, g)) : planPlain(s, action, target, g, local(named));
         if (action.do === "set" && (target?.kind === "element" || target?.kind === "cell")) plan = { ...plan, note: this.keepTyped(target, String(action.value ?? ""), s, atCursor) };
         // A box ticked without a function code stays in SAP GUI until the next Enter: kept like a typed value.
         if (action.do === "check" && plan.answer === "no" && plan.steps.length && (target?.kind === "element" || target?.kind === "cell")) this.keepTicked(target, s);
@@ -2061,7 +2048,7 @@ export class DiagDriver implements Driver {
     // The typed values this step sends to SAP: checked on the screen it brings.
     const sent = plan.answer !== "no" && plan.steps.length ? (this.staged?.typed ?? this.conn.typed.get(this.mode) ?? []).filter((x) => x.step === before) : [];
     // Back, Cancel or Exit on SAP Easy Access: the popup it brings is SAP's Log Off popup (DiagContext).
-    const leaves = !active(s).modal && menuMain(s) && [3, 12, 15].includes(sentKey(s, action) ?? -1);
+    const leaves = !activeWindow(s).modal && menuMain(s) && [3, 12, 15].includes(sentKey(s, action) ?? -1);
     const note = await this.run(s, plan, wins, o, t0);
     if (leaves && (this.conn.steps.get(this.mode) ?? 0) !== before) this.left = { step: this.conn.steps.get(this.mode) ?? 0, mode: this.mode };
     // A click or typing in a field, a box or a dropdown: SAP GUI's keyboard focus is there now, not where SAP set the cursor.

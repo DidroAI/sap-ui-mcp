@@ -75,7 +75,8 @@ interface Item {
 }
 
 const TRACE_ONLY = ["screen", "shot", "shotMask", "code"] as const;
-const isOpen = (s: Step) => (s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""))) || (s.action?.do === "open" && WDA_NAME.test(String(s.action.app ?? "")));
+/** A step that opens a transaction or an app: it starts from any screen. */
+export const isOpen = (s: Step) => (s.action?.do === "okcode" && /^\/n\S/i.test(String(s.action.value ?? ""))) || (s.action?.do === "open" && WDA_NAME.test(String(s.action.app ?? "")));
 const marked = (s: Step) => !!(s.expect?.length || s.capture?.length || s.note);
 const sameScreen = (a: ScreenRefT | undefined, b: ScreenRefT | undefined) => !!a && !!b && a.program === b.program && a.screen === b.screen && a.transaction === b.transaction;
 const text = (s: Step) => (s.action ? actionText(s.action as NormalizedAction) : "(check only)");

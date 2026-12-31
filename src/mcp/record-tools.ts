@@ -9,6 +9,7 @@
  * an agent cannot make the server read or write elsewhere, and a link in
  * that directory is never read or written through (core/files.ts).
  */
+import { fail, text } from "./answers.js";
 import { lstat, mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -31,10 +32,8 @@ import { repairSchema } from "../record/repair.js";
 import { type SentStep, sentOf, type StepResult, realVariablesOf, replay, resultText } from "../record/replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "./structured.js";
 
-const text = (t: string): CallToolResult => ({ content: [{ type: "text", text: t }] });
 /** Code, which the masker masks as code (core/mask.ts maskCode). */
 const code = (t: string): CallToolResult => ({ content: [asSource({ type: "text" as const, text: t })] });
-const fail = (t: string): CallToolResult => ({ isError: true, content: [{ type: "text", text: t }] });
 async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {
     return await f();

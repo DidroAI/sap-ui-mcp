@@ -660,7 +660,8 @@ const INVISIBLE = /[\p{Cf}\u034F]/gu;
  * ligature letter shows as the letter and splits no word for the reader, only for a regex.
  */
 export const visible = (s: string | undefined): string => (s ?? "").replace(INVISIBLE, "").normalize("NFKC").replace(INVISIBLE, "");
-const spaced = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
+/** One space, and read as the word tables read it (visible). */
+export const spaced = (s: string | undefined) => visible(s).replace(/\s+/g, " ").trim();
 
 /** Every string of a value read as `visible` reads it (arrays and plain objects copied): for a surface's facts before it judges them. */
 export function folded<T>(v: T): T {
@@ -2010,3 +2011,16 @@ export function alike(a: string, b: string): boolean {
   const y = nameWords(b);
   return x.some((p) => y.some((q) => p === q || (p.length >= 4 && q.length >= 4 && p.slice(0, 4) === q.slice(0, 4))));
 }
+
+/**
+ * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
+ * read for a commit word, in every reading of SAP's "&" mnemonic ("Log &Off", "Sign-Off" stay log-offs). In a popup's
+ * question `confirm` only asks for the answer ("Confirm" / "Do you want to log off?").
+ */
+export function besidesLogoff(question: boolean, ...texts: (string | undefined)[]): string | undefined {
+  return commitBesides(question ? ["log off", "confirm"] : ["log off"], ...texts);
+}
+
+/** The refusal for a button, a key, a tree node or a menu entry SAP shows greyed out: SAP would do nothing with it. */
+export const greyedOut = (what: string): string =>
+  `${what} is greyed out: SAP does not offer it on this screen now (in this mode, or for this data), so nothing was clicked. Look at the screen for the function that is offered, or for what has to be chosen first.`;

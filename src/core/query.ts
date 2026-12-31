@@ -19,18 +19,9 @@
  * field drawn below the viewport, and the agent scrolled and searched again). Such a line ends with OFF_SCREEN's
  * mark, and the answer says how to bring it into view in one action.
  */
+import { unquoted } from "./rowsearch.js";
 import { MAX_READ_ROWS } from "./reads.js";
 import { ActionError } from "./types.js";
-
-/** A text without the quotes around it; a scan, not a regular expression (one with "+$" is slow on many quotes). */
-function unquoted(t: string): string {
-  const q = (c: string | undefined) => c === '"' || c === "'" || c === "`";
-  let a = 0;
-  let b = t.length;
-  while (a < b && q(t[a])) a++;
-  while (b > a && q(t[b - 1])) b--;
-  return t.slice(a, b);
-}
 
 /**
  * The terms of a query: "a|b" is either; "a b" is a line that holds both, in any order (field test 2026-12-15: "DISMM
