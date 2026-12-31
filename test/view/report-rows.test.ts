@@ -9,8 +9,8 @@ import { mayGoOn } from "../../src/core/reads.js";
 import { LEFT_SCROLLED, readRows } from "../../src/view/rows.js";
 import { Views, WHOLE_SCREEN } from "../../src/view/views.js";
 import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
-import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/reader.js";
 import { type ListFixture, listSource, listView, stock } from "../fixtures/lists.js";
+import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/act.js";
 
 /** An action's answer for the screen: the whole view, with the status bar and a button after the list. */
 const answer = (f: ListFixture) => `${WHOLE_SCREEN}\n${compact(listView(f, 0))}\nbtn[3]  button  Back (F3)\nsbar  status  S: ${f.lines.length} items displayed`;

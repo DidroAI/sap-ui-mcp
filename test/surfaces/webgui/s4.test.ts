@@ -419,7 +419,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(said).toContain("is behind a popup");
     expect(said).toContain('"Exit Order Processing"');
     // At once: a select that went on to the menu would first wait up to 5 s for a click on the Menu button behind the
-    // popup (chooseMenu in src/surfaces/webgui/reader.ts). The refusal takes about 0.1 s; the room above that is for a loaded machine.
+    // popup (chooseMenu in src/surfaces/webgui/actions/menus.ts). The refusal takes about 0.1 s; the room above that is for a loaded machine.
     expect(Date.now() - t0).toBeLessThan(4000);
   });
 
@@ -428,7 +428,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     await load(MENU);
     expect(await refusal(act({ do: "select", id: "menu[1]/menu[7]" }))).toContain('No menu entry "menu[1]/menu[7]" on this screen');
     // At once, from the menu bar's templates: the Menu button was never clicked, so no menu was opened and nothing
-    // waited for the entry to be drawn (MENU_ROW_MS, 3 s, in src/surfaces/webgui/reader.ts). Checked by that, not by a clock.
+    // waited for the entry to be drawn (MENU_ROW_MS, 3 s, in src/surfaces/webgui/actions/menus.ts). Checked by that, not by a clock.
     expect(await page.evaluate(() => (window as unknown as { toggled?: number }).toggled)).toBeUndefined();
   });
 

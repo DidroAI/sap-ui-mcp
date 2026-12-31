@@ -1,5 +1,5 @@
 /**
- * A classic list (ABAP list) by its rows, as Web GUI takes them (surfaces/webgui/reader.ts rowCellAction).
+ * A classic list (ABAP list) by its rows, as Web GUI takes them (surfaces/webgui/actions/cells.ts rowCellAction).
  *
  * A list is the user area itself: its cells are controls named by their place only, "usr/lbl[col,row]",
  * "usr/chk[col,row]", with the row counted on the screen. A list keeps title rows at the top of its area and

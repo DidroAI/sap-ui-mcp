@@ -9,11 +9,12 @@ import type { Page } from "playwright-core";
 import { compact } from "../../../src/view/compact.js";
 import { decide, policyFromEnv } from "../../../src/guard/guard.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
-import { coveredBy, plainTimeout, view } from "../../../src/surfaces/webgui/reader.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
 import { menuLines } from "../../../src/surfaces/webgui/screen.js";
 import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { concurrentTests } from "../../helpers/concurrent.js";
 import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
+import { coveredBy, plainTimeout } from "../../../src/surfaces/webgui/act.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

@@ -91,7 +91,7 @@ export const LOCAL_KEY = /^(Shift\+)?(Tab|Arrow(Up|Down|Left|Right)|Space|Home|E
  * What the answer says when an action sent no request with a step to SAP:
  * SAP did nothing, whatever the page shows. Undefined for actions that
  * never send one (typing, the focus, listing a dropdown's entries). The
- * reader says it only when no frame of the page sent a request (reader.ts):
+ * reader says it only when no frame of the page sent a request (act.ts):
  * it is never said where what reached SAP is not known.
  */
 export function nothingSent(a: Action): string | undefined {

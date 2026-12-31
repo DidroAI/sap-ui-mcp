@@ -3,7 +3,7 @@
  * selecting rows, and the entries of a dropdown.
  */
 import type { Locator } from "playwright-core";
-import { isTableCell, parentId } from "../../core/ids.js";
+import { isTableCell, parentId, lastSegment } from "../../core/ids.js";
 import { matchNamed } from "../../core/match.js";
 import { lookCall, ROW_CAP } from "../../core/reads.js";
 import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../../guard/action.js";
@@ -718,4 +718,11 @@ export function gridColumnId(view: string, sid: string, col: unknown): unknown {
   const want = col.trim();
   const { hits } = matchNamed(columns.map((c) => ({ key: c.id, texts: [c.title] })), want, "text");
   return hits.length === 1 ? columns[hits[0] as number]?.id : col;
+}
+
+/** A table cell's id read as [id, table, row] (`.../tblX/txtY[2,5]` -> .../tblX, "5"); null for an id of no cell. */
+export function cellIn(id: string): [string, string, string] | null {
+  const row = /.\[\d+,(\d+)\]$/.exec(lastSegment(id))?.[1];
+  const table = parentId(id);
+  return row !== undefined && table ? [id, table, row] : null;
 }

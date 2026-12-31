@@ -18,12 +18,13 @@ import { type Action, ActionError, type Assessment, type DiscoverOptions, type D
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
 import { evalLs } from "./controls.js";
-import { act, assess, look, view } from "./reader.js";
+import { assess, look, view } from "./reader.js";
 import { runningSince, sentBeforeEnd } from "./running.js";
 import { cookieIdentity, lookRead, pageShows } from "./screen.js";
 import { endedText, fromWebGui, frozenAt, SessionEnded, tabAnswers, WebGuiSession } from "./session.js";
 import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../../guard/action.js";
 import { extractFacts, focusedControl, type PageFacts } from "./page/control.js";
+import { act } from "./act.js";
 
 type Env = Record<string, string | undefined>;
 

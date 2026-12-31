@@ -334,7 +334,8 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI (synthetic pages in Chrom
 
   async function open(at: "VA03" | "SMEN" | "S000") {
     const { webguiView } = await import("../../../src/surfaces/webgui/index.js");
-    const { act, assess } = await import("../../../src/surfaces/webgui/reader.js");
+    const { assess } = await import("../../../src/surfaces/webgui/reader.js");
+    const { act } = await import("../../../src/surfaces/webgui/act.js");
     const { WebGuiSession } = await import("../../../src/surfaces/webgui/session.js");
     const { fastWebGuiSession, sharedChrome } = await import("../../helpers/shared-chrome.js");
     const context = await (await sharedChrome()).newContext();

@@ -13,9 +13,9 @@ import type { BrowserContext, Page } from "playwright-core";
 import { deadView } from "../../../src/session/stuck.js";
 import { stillWorking } from "../../../src/view/screen.js";
 import { refuseIfEnded, STILL_WORKING, webguiView } from "../../../src/surfaces/webgui/index.js";
-import { act } from "../../../src/surfaces/webgui/reader.js";
 import { extractEnded, WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "../../helpers/shared-chrome.js";
+import { act } from "../../../src/surfaces/webgui/act.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

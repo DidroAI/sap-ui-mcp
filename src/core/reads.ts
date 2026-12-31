@@ -13,7 +13,7 @@ import { ActionError } from "./types.js";
 
 /**
  * How an action's note ends when the screen read after it may not be where its step leads: Web GUI still showed its
- * loading sign, or a request of the page was still open, when the server stopped waiting (surfaces/webgui/reader.ts). The
+ * loading sign, or a request of the page was still open, when the server stopped waiting (surfaces/webgui/act.ts). The
  * server sends such a screen nothing on its own (act-engine.ts reportRows: no scroll for the rows of a list).
  */
 export const MAY_GO_ON = "not what the step should lead to, look again in a moment.)";
