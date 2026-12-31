@@ -6,7 +6,7 @@ Each SAP method has the same small contract here. Each business expectation is w
 | Method | Fixture | Real code under test |
 | --- | --- | --- |
 | Windows scripting | [`methods/sapgui.ts`](methods/sapgui.ts): a fake of the PowerShell host. It answers with SAP GUI scripting facts and moves between screens. | `src/surfaces/sapgui` driver, view and assess |
-| DIAG | [`methods/diag.ts`](methods/diag.ts): synthetic DIAG messages ([`../diag/build.ts`](../diag/build.ts)) and a fake input host. | `src/surfaces/diag/decoder` decoder and view, `src/surfaces/diag` driver |
+| DIAG | [`methods/diag.ts`](methods/diag.ts): synthetic DIAG messages ([`../surfaces/diag/decoder/build.ts`](../surfaces/diag/decoder/build.ts)) and a fake input host. | `src/surfaces/diag/decoder` decoder and view, `src/surfaces/diag` driver |
 | Web GUI | [`methods/webgui.ts`](methods/webgui.ts): synthetic Web GUI pages in headless Chrome, with a fake SAP behind their POSTs. | `src/surfaces/webgui` reader, actions and waits |
 | Fiori | [`methods/fiori.ts`](methods/fiori.ts): a fake tab that runs the in-page functions on a stand-in for UI5 ([`../helpers/fiori-fixtures.ts`](../helpers/fiori-fixtures.ts)). | `src/surfaces/fiori` driver, `page/look.ts` and risk rules |
 

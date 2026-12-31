@@ -95,7 +95,7 @@ In the desktop session where SAP GUI is open and logged on:
 ```
 bun run build
 set E2E_FULL_OUT=full.txt
-node test\sapgui\e2e.mjs --real
+node test\surfaces\sapgui\e2e.mjs --real
 ```
 
 It lists the sessions, prints the compact view of the active one, times a

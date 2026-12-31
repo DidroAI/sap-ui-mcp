@@ -8,7 +8,7 @@
  * (review of 75cc736, P3): each reads the code or a second page as the truth, so the drift cannot come back.
  */
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -323,6 +323,35 @@ describe("links between pages", () => {
       }
     }
     expect(broken).toEqual([]);
+  });
+});
+
+describe("the markdown files outside docs/ name files that exist", () => {
+  // Tracked files only (a note of yours is not judged); docs/ has its own build, and the changelog names files as they were.
+  const listed = Bun.spawnSync(["git", "ls-files", "-z", "--", "*.md", ":!docs", ":!CHANGELOG.md"], { cwd: REPO });
+  const files = listed.stdout.toString().split("\0").filter((f) => f !== "" && existsSync(join(REPO, f)));
+
+  test("the files are found", () => {
+    expect(files).toContain("test/contract/README.md");
+    expect(files).toContain("test/surfaces/sapgui/README.md");
+  });
+  test("every relative link", () => {
+    const broken = files.flatMap((f) =>
+      links(read(f))
+        .map((l) => l.href)
+        .filter((href) => !/^(?:[a-z]+:|#|\/)/i.test(href) && !existsSync(join(REPO, dirname(f), href.split("#")[0] ?? "")))
+        .map((href) => `${f}: ${href}`),
+    );
+    expect(broken).toEqual([]);
+  });
+  test("every path of a source, test or script file, in commands too, with either slash", () => {
+    const gone = files.flatMap((f) =>
+      [...read(f).matchAll(/(?<![\w./\\-])(?:src|test|scripts)[/\\][\w./\\-]*\.(?:ts|js|mjs|ps1|py|sh)\b/g)]
+        .map((m) => m[0].replaceAll("\\", "/"))
+        .filter((path) => !existsSync(join(REPO, path)))
+        .map((path) => `${f}: ${path}`),
+    );
+    expect(gone).toEqual([]);
   });
 });
 
