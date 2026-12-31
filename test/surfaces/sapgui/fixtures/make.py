@@ -1,21 +1,21 @@
 """Builds the synthetic SAP GUI world the sapgui tests run on.
 
-    python3 test/sapgui/fixtures/make.py
+    python3 test/surfaces/sapgui/fixtures/make.py
 
 Writes world.json: a made-up SAP GUI (one connection, a few sessions, each on
 one kind of screen), as the object tree SAP GUI scripting would expose. No
 data from a real system. The fake SAP GUI for Windows tests
-(test/sapgui/fake-sapgui.wsc) serves this file through COM.
+(test/surfaces/sapgui/fake-sapgui.wsc) serves this file through COM.
 
 The other fixtures are made from world.json, not by this script:
 
-- facts/<session>.json is what the PowerShell host (src/sapgui/ps/) answers
+- facts/<session>.json is what the PowerShell host (src/surfaces/sapgui/ps/) answers
   for each session of this world, captured on Windows through the fake SAP
   GUI;
 - expected/<session>.txt is the full text view of each session, which
   format.test.ts holds the formatter to.
 
-See test/sapgui/README.md for how to renew them.
+See test/surfaces/sapgui/README.md for how to renew them.
 """
 
 from __future__ import annotations

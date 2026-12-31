@@ -14,10 +14,10 @@
  * A grid's rows read by range say which rows they are, not "49 more rows (22 sent so far)".
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/screen.js";
-import { diagView } from "../../src/diag/view.js";
-import { resolveTarget } from "../../src/sapgui-diag/index.js";
-import { namedControl } from "../../src/sapgui-diag/plan.js";
+import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
+import { resolveTarget } from "../../../../src/surfaces/diag/index.js";
+import { namedControl } from "../../../../src/surfaces/diag/plan.js";
 
 const key = (vkey: number, k: string, text: string, tooltip = ""): DiagKey => ({ vkey, key: k, text, tooltip, icon: "", enabled: true });
 

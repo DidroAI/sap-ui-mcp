@@ -21,11 +21,11 @@
  *   lines and writes a space in its place into a field that has one
  *   (`oneLine`), never the Enter key: "OR\n/nSE38" must not run a command;
  * - `value` and `key` are a string, a number, a boolean or absent (open's `key` as above).
- * Anything else is refused with an ActionError, and so is a value that holds "[masked]" (core/mask.ts): the
+ * Anything else is refused with an ActionError, and so is a value that holds "[masked]" (mask/mask.ts): the
  * placeholder of a hidden value, never the value.
  */
-import { refusePlaceholder } from "./mask.js";
-import { type Action, ActionError } from "./types.js";
+import { refusePlaceholder } from "../mask/mask.js";
+import { type Action, ActionError } from "../core/types.js";
 
 /** Every `do` the server accepts. Each surface supports a subset and says so when it does not. */
 /**
@@ -475,7 +475,7 @@ export function normalizeAction(input: unknown): NormalizedAction {
       throw new ActionError('open needs "app": the intent of a Fiori launchpad app ({"do":"open","app":"#SalesOrder-manage"}) or, in a Web Dynpro tab, the application ({"do":"open","app":"/ZNS/ZAPP"}).');
     out.app = oneSlashName(out.app);
     // A Fiori page's address as the answer wrote it with a part left out ("…": draft keys of an item, a draft's short
-    // guid, a cut end; fiori/page/look.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
+    // guid, a cut end; surfaces/fiori/page/look.ts): it opens nothing, or another page (SAP-256: SAP's "The requested data was not
     // found", read by the agent as "no such object").
     // An app's title or a name with "…" is no address (no "#", no "&/"): the title search answers it (review of #346).
     const written = (out.app as string).trim();

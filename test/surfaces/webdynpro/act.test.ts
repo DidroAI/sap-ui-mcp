@@ -4,22 +4,22 @@
  * DOM id), a field is left after typing, the action waits for the round trip, and ids that name no control, or
  * several, or a control behind a popup, are refused with the reason.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/act.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webdynpro/act.test.ts
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { sinceJudged } from "../../src/act/batch.js";
-import { stillWorking } from "../../src/screen/screen.js";
-import { ActionError } from "../../src/core/types.js";
-import { afterFirst, clickFailed, inputFailed, tokensGone } from "../../src/webdynpro/act.js";
-import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";
-import { wdaInFlight, wdaWait, watchWda } from "../../src/webdynpro/idle.js";
-import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
-import { WDA_CONFIRM, wdaActPage, wdaKeysPage, wdaTokenPage, FAKE_LS } from "../helpers/webdynpro-fixtures.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage, rejected } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { sinceJudged } from "../../../src/act/batch.js";
+import { stillWorking } from "../../../src/view/screen.js";
+import { ActionError } from "../../../src/core/types.js";
+import { afterFirst, clickFailed, inputFailed, tokensGone } from "../../../src/surfaces/webdynpro/act.js";
+import { ACT_ATTR, type MarkRequest, markWda } from "../../../src/surfaces/webdynpro/controls.js";
+import { wdaInFlight, wdaWait, watchWda } from "../../../src/surfaces/webdynpro/idle.js";
+import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../../src/surfaces/webdynpro/driver.js";
+import { WDA_CONFIRM, wdaActPage, wdaKeysPage, wdaTokenPage, FAKE_LS } from "../../helpers/webdynpro-fixtures.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage, rejected } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Each action waits for its round trip (150 ms here) and a quiet moment after it.

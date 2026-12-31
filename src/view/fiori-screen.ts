@@ -1,5 +1,5 @@
 /**
- * Reads a native Fiori view back (SAP-230): the full view of the Fiori driver (fiori/page/look.ts ui5Look), one UI5 control
+ * Reads a native Fiori view back (SAP-230): the full view of the Fiori driver (surfaces/fiori/page/look.ts ui5Look), one UI5 control
  * per line, indented under the control that holds it:
  *
  *   PAGE Manage Sales Orders (#SalesOrder-manageV2&/)

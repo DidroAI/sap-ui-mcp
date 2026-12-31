@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
 import { type Daemon, type Env, startDaemon } from "../../src/cli/daemon.js";
 import { pickLines } from "../../src/cli/pick.js";
-import { resetMasker } from "../../src/core/mask.js";
+import { resetMasker } from "../../src/mask/mask.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const GUI = [

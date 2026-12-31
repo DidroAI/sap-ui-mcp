@@ -22,9 +22,9 @@
  * - SAP is still working on the step, or its answer was lost (`lostAnswer`).
  * - the step may write (the guard judged it a commit, and it ran): its line keeps SAP's message from right
  *   after it, and no later step runs, so no later message can hide that a write happened (batch-runner.ts `runBatch`).
- *   Not a step that is a write only because nothing says it is safe (core/guard.ts `merelyUnknown`) when SAP
+ *   Not a step that is a write only because nothing says it is safe (guard/guard.ts `merelyUnknown`) when SAP
  *   showed no message and no new popup after it (`shownAfter`), and it stayed on its screen.
- * - SAP's message after a step says it saved (screen/screen.ts `savedMessage`), whatever the guard rated the step:
+ * - SAP's message after a step says it saved (view/screen.ts `savedMessage`), whatever the guard rated the step:
  *   as after a write (the Enter that accepts a Save's warning posts, SAP-256). Any other new success or
  *   information message is kept on the step's line, and the batch goes on.
  *
@@ -36,11 +36,11 @@
  *
  * This file is the part without a session: reading the batch, and the rules.
  */
-import { emptyOkcode, LOOK, type NormalizedAction, normalizeAction } from "../core/action.js";
-import { okcodeKind, sameTransaction } from "../core/guard.js";
+import { emptyOkcode, LOOK, type NormalizedAction, normalizeAction } from "../guard/action.js";
+import { okcodeKind, sameTransaction } from "../guard/guard.js";
 import { type ReadArgs, readArgsOf } from "../core/reads.js";
 import { ActionError } from "../core/types.js";
-import { isPopupId, type ParsedScreen, parseScreen, stillWorking } from "../screen/screen.js";
+import { isPopupId, type ParsedScreen, parseScreen, stillWorking } from "../view/screen.js";
 import { endsWithId, idSegments } from "../core/ids.js";
 
 /**
@@ -456,7 +456,7 @@ const lineId = (l: string) => (l.split("  ", 1)[0] ?? "").replace(/\[\d+,\d+\]$/
  * compact view writes it ("#tail") or the full one ("id=<full id>"), sent
  * with or without "#", as that tail or as a longer one (the driver finds a
  * control by a tail of its id cut at "--" or "::", or at "-", ":" or "." when
- * 4 characters or more: src/fiori/page/look.ts idsOf). Live 2026-11-23: a
+ * 4 characters or more: src/surfaces/fiori/page/look.ts idsOf). Live 2026-11-23: a
  * batch stopped after a tile press opened the app, though the next id
  * ("SalesOrder-inner", sent without "#") was on it.
  */
@@ -465,7 +465,7 @@ export function idOn(view: string, id: string): boolean {
   if (!want) return false;
   const fiori = view.startsWith("FIORI");
   const bare = want.replace(/^#/, "").replace(/^id=/, "");
-  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/fiori/page/look.ts idsOf). */
+  /** `x` ends with the tail `y`, cut as the Fiori driver cuts (src/surfaces/fiori/page/look.ts idsOf). */
   const tailOf = (x: string, y: string) => x.length > y.length && x.endsWith(y) && (/(--|::)$/.test(x.slice(0, x.length - y.length)) || (y.replace(/^:+/, "").length >= 4 && /[-:.]/.test(x.charAt(x.length - y.length - 1))));
   for (const l of view.split("\n")) {
     const got = lineId(l);
@@ -524,7 +524,7 @@ export function staleWrite(seen: ParsedScreen, now: ParsedScreen): string | unde
   return `it may write, and SAP is not on the screen you last saw: it is now ${where(now)}. Read the screen below; send the action again only if it is still what you want here`;
 }
 
-/** The id of a Web Dynpro control without a stable id: its place among its kind in its window (webdynpro/view.ts PLACE). */
+/** The id of a Web Dynpro control without a stable id: its place among its kind in its window (surfaces/webdynpro/view.ts PLACE). */
 const PLACE_ID = /^(?:main|popup\d+)\/[a-z]+\[\d+\]$/i;
 
 /**
@@ -643,7 +643,7 @@ const CELL_KIND = /^(?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%/])/;
 /**
  * The table control (tableKey) an action's id names with a "row", in a view: the table's id, a path through it
  * ("wnd[0]/usr/tblX/txtV_TVAK-AUART"), or one of its columns ("txtV_TVAK-AUART", "V_TVAK-AUART"), which SAP GUI's
- * driver sends to that table's row (sapgui/index.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
+ * driver sends to that table's row (surfaces/sapgui/index.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
  * the view, not a table's row: undefined, as for an id no table of the view holds or more than one does.
  */
 export function rowTable(id: string, view: string): string | undefined {

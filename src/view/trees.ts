@@ -2,7 +2,7 @@
  * Trees on a screen, read from its text view (the same lines on every
  * surface: `<id>  tree  ...`).
  */
-import { ActionError, type Driver } from "./types.js";
+import { ActionError, type Driver } from "../core/types.js";
 
 /** The ids of the trees of a view: those of the window in front when it has any (a popup's tree), else all. */
 export function treeIds(view: string): string[] {

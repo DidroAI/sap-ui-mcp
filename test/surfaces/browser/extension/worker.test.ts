@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const bg = readFileSync(resolve(import.meta.dir, "../../../extension/background.js"), "utf8");
+const bg = readFileSync(resolve(import.meta.dir, "../../../../extension/background.js"), "utf8");
 
 /** The source of a top-level function of background.js. */
 function source(name: string): string {

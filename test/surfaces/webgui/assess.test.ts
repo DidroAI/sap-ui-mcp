@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton, toolbarButtonIn } from "../../src/webgui/assess.js";
-import { resolveIn } from "../../src/webgui/screen.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { compact } from "../../../src/view/compact.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { type AssessContext, assessAction, findControl, keyName, parseView, popupButton, toolbarButtonIn } from "../../../src/surfaces/webgui/assess.js";
+import { resolveIn } from "../../../src/surfaces/webgui/screen.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 // Synthetic screens in the reader's full format: no SAP data.
 const EDIT = [

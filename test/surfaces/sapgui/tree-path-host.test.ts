@@ -2,7 +2,7 @@
  * host-lib.ps1's walk down a tree's path (Tree-Path), run by PowerShell on a tree written in PowerShell: the four
  * functions that call SAP GUI (G, T, M, S) read that tree instead. A step that several nodes fit names their keys, and
  * each key, put back as that step, names its node (GitHub #273). Runs where a PowerShell is on the path (the CI
- * runners); the whole host against a fake SAP GUI is test/sapgui/e2e.mjs. Made-up names.
+ * runners); the whole host against a fake SAP GUI is test/surfaces/sapgui/e2e.mjs. Made-up names.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -11,7 +11,7 @@ const shell = process.platform === "win32" ? "powershell.exe" : Bun.which("pwsh"
 
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/sapgui/ps/host-lib.ps1'), [ref]$null, [ref]$null)
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1'), [ref]$null, [ref]$null)
 $want = 'New-List', 'Strings', 'Norm-Text', 'Node-Text', 'Tree-Path', 'Tree-Pick', 'Tree-Several'
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { if ($want -contains $f.Name) { Invoke-Expression $f.Extent.Text } }
 $script:textCol = @{}

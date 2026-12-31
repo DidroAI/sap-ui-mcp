@@ -6,12 +6,12 @@
  * selects its row where the table has a row selector. The guard judges what is acted on. Synthetic screens.
  */
 import { describe, expect, test } from "bun:test";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { normalizeAction } from "../../src/core/action.js";
-import type { Action } from "../../src/core/types.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import type { Action } from "../../../src/core/types.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1).replace(/^[a-z]+/, "").replace(/\[\d+,\d+\]$/, ""), text, tip: "", ...extra });
 
@@ -326,7 +326,7 @@ describe("keys by the names an agent writes: F13 to F24, and a button's text", (
     expect(acts).toEqual([{ do: "key", key: 20 }]);
   });
   test("F13 is vkey 13 and F24 vkey 24", async () => {
-    const { vkeyNumber } = await import("../../src/sapgui/keys.js");
+    const { vkeyNumber } = await import("../../../src/core/sapgui-keys.js");
     expect([vkeyNumber("F13"), vkeyNumber("f24"), vkeyNumber("F25")]).toEqual([13, 24, undefined]);
   });
   test("a key that is a button's text presses that button, judged as that press", async () => {

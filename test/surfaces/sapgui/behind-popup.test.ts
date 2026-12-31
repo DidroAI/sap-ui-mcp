@@ -5,12 +5,12 @@
  * does too, in the same words, naming the popup and its buttons, and nothing reaches SAP GUI. Synthetic screens.
  */
 import { describe, expect, test } from "bun:test";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import type { Screen } from "../../src/sapgui/facts.js";
-import { behindPopup } from "../../src/sapgui/popup.js";
-import { on } from "../helpers/sapgui-one-screen.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import type { Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { behindPopup } from "../../../src/surfaces/sapgui/popup.js";
+import { on } from "../../helpers/sapgui-one-screen.js";
 
 const STRIP = "wnd[0]/usr/tabsTABSTRIP_HEAD";
 const TBL = "wnd[0]/usr/tblZITEMS";

@@ -2,20 +2,20 @@
  * One action on a session: judged (the guard decides), run, and its answer written.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { namedToolbarButton } from "../core/toolbars.js";
-import { namedTree } from "../core/trees.js";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, opensWdaInWebgui } from "../core/action.js";
+import { namedToolbarButton } from "../view/toolbars.js";
+import { namedTree } from "../view/trees.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction, setAsOkcode, opensWdaInWebgui } from "../guard/action.js";
 import { changedSinceSeen, JudgeAgain, lostAnswer, NotRun, samePlace, shortNote, sinceJudged, trimNote, placeMoved, staleWrite } from "../act/batch.js";
 import { type Judged } from "./batch-runner.js";
 import { fail, labelOn, readAfter, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
-import { asJudged, commandFieldRefusal, decide, policyOn, sessionRefusal, stayRefusal, userSees } from "../core/guard.js";
+import { asJudged, commandFieldRefusal, decide, policyOn, sessionRefusal, stayRefusal, userSees } from "../guard/guard.js";
 import { cellReadBack, mayGoOn, okcodePopup, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "../core/reads.js";
-import { listOnShow, reportRead, withReportRows } from "../core/report-rows.js";
+import { listOnShow, reportRead, withReportRows } from "../view/report-rows.js";
 import { ActionError, AppsListed, type Assessment, type Driver, messageOf, NotAsRecalled, ObjectNotShown, type Recalled, type SessionInfo } from "../core/types.js";
-import { parseScreen, savedMessage, stillWorking } from "../screen/screen.js";
+import { parseScreen, savedMessage, stillWorking } from "../view/screen.js";
 import { refusedOn } from "../act/ledger.js";
-import { codeOf } from "../screen/code.js";
-import { namesSid } from "../webdynpro/ids.js";
+import { codeOf } from "../view/code.js";
+import { namesSid } from "../core/webdynpro-ids.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
 import { WDA_WAY_OUT, withNextStep } from "./texts.js";
 import type { ServerState } from "./server-state.js";
@@ -79,7 +79,7 @@ export function actEngine(shared: ServerState, opener: SessionOpener) {
 
   /**
    * An action's answer for the screen `v`, with every row of the report's list the action led to
-   * (core/report-rows.ts): the read sap_look makes, made here, so that the agent does not spend its next turn on it.
+   * (view/report-rows.ts): the read sap_look makes, made here, so that the agent does not spend its next turn on it.
    * `present` writes the answer's screen from a view and counts that view as given (views.acted).
    * `led`: the call's last action ran, sent the screen to SAP, led to another screen, was no write, and its step is
    * over. After a write the server sends SAP nothing on its own, after input not yet sent no scroll (a request to

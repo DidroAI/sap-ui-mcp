@@ -10,11 +10,11 @@
  *   than the window (the last part of this file).
  */
 import { describe, expect, test } from "bun:test";
-import type { Action } from "../../src/core/types.js";
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
-import { maximizeOff, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { belowReach, type Geometry, lastClickRow, planCombo, planPlain, planScreenScroll, planTabOn, scrolledReach } from "../../src/sapgui-diag/plan.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { cellMetrics, cellPoint } from "../../../src/surfaces/diag/geometry.js";
+import { maximizeOff, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { belowReach, type Geometry, lastClickRow, planCombo, planPlain, planScreenScroll, planTabOn, scrolledReach } from "../../../src/surfaces/diag/plan.js";
 import { AREA, cell, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e }) as DiagElement;

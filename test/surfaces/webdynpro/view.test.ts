@@ -3,12 +3,12 @@
  * means, the view of a read screen, behind a popup, a long table, sap_look with an id.
  */
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { STUB_ROWS, VIEW_BUDGET } from "../../src/core/reads.js";
-import type { WdaFacts } from "../../src/webdynpro/facts.js";
-import { namesSid, resolveWda, wdaHandles } from "../../src/webdynpro/ids.js";
-import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
-import { wdaControlView, wdaFind, wdaIds, wdaView } from "../../src/webdynpro/view.js";
+import { compact } from "../../../src/view/compact.js";
+import { STUB_ROWS, VIEW_BUDGET } from "../../../src/core/reads.js";
+import type { WdaFacts } from "../../../src/surfaces/webdynpro/facts.js";
+import { namesSid, resolveWda, wdaHandles } from "../../../src/core/webdynpro-ids.js";
+import type { WdaControl, WdaPage } from "../../../src/surfaces/webdynpro/page.js";
+import { wdaControlView, wdaFind, wdaIds, wdaView } from "../../../src/surfaces/webdynpro/view.js";
 
 const P = "fpm_ovp_component./ztest/order";
 

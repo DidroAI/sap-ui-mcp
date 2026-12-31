@@ -21,7 +21,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DiagDecoder, diagView } from "../../src/diag/index.js";
+import { DiagDecoder, diagView } from "../../src/surfaces/diag/decoder/index.js";
 
 const [capture, rangesFile, outArg] = process.argv.slice(2);
 if (!capture || !rangesFile) {

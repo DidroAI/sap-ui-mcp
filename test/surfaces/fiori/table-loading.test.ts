@@ -8,13 +8,13 @@
  * the upper bounds hold on a loaded machine too.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { useFakeClock } from "../helpers/advancing-fake-clock.js";
-import { FakeControl, type FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Idle, ui5TablesLoading } from "../../src/fiori/page/idle.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import type { SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { useFakeClock } from "../../helpers/advancing-fake-clock.js";
+import { FakeControl, type FakeEl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Idle, ui5TablesLoading } from "../../../src/surfaces/fiori/page/idle.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 useFakeClock();

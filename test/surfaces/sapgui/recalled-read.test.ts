@@ -10,14 +10,14 @@
 import { describe, expect } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { NotAsRecalled, type Recalled, type Surface } from "../../src/core/types.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { NotAsRecalled, type Recalled, type Surface } from "../../../src/core/types.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 // Each test has a world, a host and a server of its own, and mostly waits a model's turn: they run at once.

@@ -1,15 +1,15 @@
 /**
- * A report's list, whole, in the answer of the action that ran it (core/report-rows.ts): which list of an answer
+ * A report's list, whole, in the answer of the action that ran it (view/report-rows.ts): which list of an answer
  * is read, and the answer with the read's rows in place of the rows on show. Synthetic lists: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { listOnShow, REPORT_CHARS, REPORT_ROWS, reportRead, withReportRows } from "../../src/core/report-rows.js";
+import { compact } from "../../src/view/compact.js";
+import { listOnShow, REPORT_CHARS, REPORT_ROWS, reportRead, withReportRows } from "../../src/view/report-rows.js";
 import { mayGoOn } from "../../src/core/reads.js";
-import { LEFT_SCROLLED, readRows } from "../../src/core/rows.js";
-import { Views, WHOLE_SCREEN } from "../../src/core/views.js";
-import { STILL_WORKING } from "../../src/webgui/index.js";
-import { lingeredNote, UNSETTLED_NOTE } from "../../src/webgui/reader.js";
+import { LEFT_SCROLLED, readRows } from "../../src/view/rows.js";
+import { Views, WHOLE_SCREEN } from "../../src/view/views.js";
+import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
+import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/reader.js";
 import { type ListFixture, listSource, listView, stock } from "../fixtures/lists.js";
 
 /** An action's answer for the screen: the whole view, with the status bar and a button after the list. */
@@ -189,7 +189,7 @@ describe("listOnShow: the same list on show again is told from another result", 
     expect(listOnShow(answer(stock(31, true)), "usr")).not.toBe(on.join("\n"));
     expect(listOnShow(a.replace("Part 4", "Part X"), "usr")).not.toBe(on.join("\n"));
     expect(listOnShow(a, "other")).toBe("");
-    // Not the hints of its line, which a later view of the same screen says in brief (core/views.ts hintsOnce).
+    // Not the hints of its line, which a later view of the same screen says in brief (view/views.ts hintsOnce).
     const brief = a.replace(/\)  \(rows numbered in the whole list[^\n]*\)$/m, ")  (rows numbered in the whole list; as explained before)");
     expect(brief).not.toBe(a);
     expect(listOnShow(brief, "usr")).toBe(on.join("\n"));

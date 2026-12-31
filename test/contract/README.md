@@ -5,10 +5,10 @@ Each SAP method has the same small contract here. Each business expectation is w
 
 | Method | Fixture | Real code under test |
 | --- | --- | --- |
-| Windows scripting | [`methods/sapgui.ts`](methods/sapgui.ts): a fake of the PowerShell host. It answers with SAP GUI scripting facts and moves between screens. | `src/sapgui` driver, view and assess |
-| DIAG | [`methods/diag.ts`](methods/diag.ts): synthetic DIAG messages ([`../diag/build.ts`](../diag/build.ts)) and a fake input host. | `src/diag` decoder and view, `src/sapgui-diag` driver |
-| Web GUI | [`methods/webgui.ts`](methods/webgui.ts): synthetic Web GUI pages in headless Chrome, with a fake SAP behind their POSTs. | `src/webgui` reader, actions and waits |
-| Fiori | [`methods/fiori.ts`](methods/fiori.ts): a fake tab that runs the in-page functions on a stand-in for UI5 ([`../helpers/fiori-fixtures.ts`](../helpers/fiori-fixtures.ts)). | `src/fiori` driver, `page/look.ts` and risk rules |
+| Windows scripting | [`methods/sapgui.ts`](methods/sapgui.ts): a fake of the PowerShell host. It answers with SAP GUI scripting facts and moves between screens. | `src/surfaces/sapgui` driver, view and assess |
+| DIAG | [`methods/diag.ts`](methods/diag.ts): synthetic DIAG messages ([`../diag/build.ts`](../diag/build.ts)) and a fake input host. | `src/surfaces/diag/decoder` decoder and view, `src/surfaces/diag` driver |
+| Web GUI | [`methods/webgui.ts`](methods/webgui.ts): synthetic Web GUI pages in headless Chrome, with a fake SAP behind their POSTs. | `src/surfaces/webgui` reader, actions and waits |
+| Fiori | [`methods/fiori.ts`](methods/fiori.ts): a fake tab that runs the in-page functions on a stand-in for UI5 ([`../helpers/fiori-fixtures.ts`](../helpers/fiori-fixtures.ts)). | `src/surfaces/fiori` driver, `page/look.ts` and risk rules |
 
 The business data is in [`scenario.ts`](scenario.ts): one sales order, in English and in German. It has
 header fields (one of them blank), a status message, items, the same items filtered, and the "save
@@ -106,9 +106,9 @@ Two wrong answers are not pinned yet:
   by message.
 
 Every other fixed wrong answer in `CHANGELOG.md` and the git log already has a test where it was
-fixed. For example: `test/sapgui/table.test.ts`, `test/webgui/waits.test.ts`,
-`test/webgui/s4.test.ts`, `test/fiori/answers.test.ts`, `test/diag/*`, `test/sapgui-diag/*`,
-`test/core/rows-numbering.test.ts`, `test/webgui/lists.test.ts`, `test/core/registry.test.ts` and
+fixed. For example: `test/surfaces/sapgui/table.test.ts`, `test/surfaces/webgui/waits.test.ts`,
+`test/surfaces/webgui/s4.test.ts`, `test/surfaces/fiori/answers.test.ts`, `test/surfaces/diag/decoder/*`, `test/surfaces/diag/*`,
+`test/view/rows-numbering.test.ts`, `test/surfaces/webgui/lists.test.ts`, `test/session/registry.test.ts` and
 `test/mcp/server.test.ts`.
 
 ## Lab smoke set

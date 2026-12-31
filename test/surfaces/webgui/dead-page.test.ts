@@ -6,16 +6,16 @@
  * timeout (180 s), and the agents found the truth only in a screenshot; in none of the 14 did the screen come back
  * (130 calls after the first such answer). The page is made up here; needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/dead-page.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/dead-page.test.ts
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { deadView } from "../../src/core/stuck.js";
-import { stillWorking } from "../../src/screen/screen.js";
-import { refuseIfEnded, STILL_WORKING, webguiView } from "../../src/webgui/index.js";
-import { act } from "../../src/webgui/reader.js";
-import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
-import { fastWebGuiSession, sharedChrome } from "../helpers/shared-chrome.js";
+import { deadView } from "../../../src/session/stuck.js";
+import { stillWorking } from "../../../src/view/screen.js";
+import { refuseIfEnded, STILL_WORKING, webguiView } from "../../../src/surfaces/webgui/index.js";
+import { act } from "../../../src/surfaces/webgui/reader.js";
+import { extractEnded, WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { fastWebGuiSession, sharedChrome } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
@@ -144,7 +144,7 @@ describe.skipIf(!exe)("a Web GUI page that holds no SAP screen while its lock st
     expect(view).toContain("ask the user to reload the tab");
     // The step it waits for is named, as on a screen that is there.
     expect(view).toContain("The step (key Enter) was sent");
-    // The judge waits for it and acts on nothing (screen/screen.ts), and a row of such answers is counted (core/stuck.ts).
+    // The judge waits for it and acts on nothing (view/screen.ts), and a row of such answers is counted (session/stuck.ts).
     expect(stillWorking(view)).toBe(true);
     expect(deadView(view)).toBe("busy");
     // The compact view says the same.

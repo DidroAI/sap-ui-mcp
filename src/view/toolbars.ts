@@ -6,8 +6,8 @@
  * "key":"Cancel"} (field tests 2026-12-12 and 12-14, SAP-124). The toolbar has no control of its own, so the guard
  * refused it as "not on the screen", and the agent needed one or two calls to find {"do":"toolbar"}.
  */
-import { names } from "./ids.js";
-import { type Action, ActionError, type AssessOptions, type Assessment, type Driver } from "./types.js";
+import { names } from "../core/ids.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type Driver } from "../core/types.js";
 
 /** One button of a toolbar line: its text and its id (the braces). */
 export interface ToolbarEntry {

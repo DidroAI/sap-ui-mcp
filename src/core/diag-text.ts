@@ -1,5 +1,5 @@
 /** Small helpers for the texts of the stream. */
-import { vkeyName } from "../core/vkeys.js";
+import { vkeyName } from "./vkeys.js";
 
 /** Bytes as text in the session's code page (UTF-8 on a Unicode system, else Latin-1). */
 export function decode(b: Uint8Array, utf8 = true): string {

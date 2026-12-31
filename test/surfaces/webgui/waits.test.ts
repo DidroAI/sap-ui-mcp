@@ -3,21 +3,21 @@
  * GUI: a key or a click sends one POST (or none), the page is locked
  * (`oLS.bLocked()`) until the answer is in. It needs a Chrome to run in:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/waits.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/waits.test.ts
  *
  * Without SAP_TEST_CHROME the tests are skipped. No SAP data: the page is made up.
  */
 import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
-import { ActionError } from "../../src/core/types.js";
-import { STILL_WORKING, webguiView } from "../../src/webgui/index.js";
-import { SURE_START_MS } from "../../src/webgui/controls.js";
-import { act, assess, look, nothingSent, VALUE_HELP_MS, vkey } from "../../src/webgui/reader.js";
-import { inPageOutcome } from "../../src/webgui/keys.js";
-import { extractEnded, WebGuiSession } from "../../src/webgui/session.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
-import { topWindowOpen } from "../../src/webgui/page/popups.js";
+import { ActionError } from "../../../src/core/types.js";
+import { STILL_WORKING, webguiView } from "../../../src/surfaces/webgui/index.js";
+import { SURE_START_MS } from "../../../src/surfaces/webgui/controls.js";
+import { act, assess, look, nothingSent, VALUE_HELP_MS, vkey } from "../../../src/surfaces/webgui/reader.js";
+import { inPageOutcome } from "../../../src/surfaces/webgui/keys.js";
+import { extractEnded, WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage, sharedChrome } from "../../helpers/shared-chrome.js";
+import { topWindowOpen } from "../../../src/surfaces/webgui/page/popups.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { exportTest } from "../../src/record/export/index.js";
-import { FORMAT, parseTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest } from "../../src/view/format.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const screen = { transaction: "ZT05", program: "ZLIST", screen: "0500", title: "Synthetic List of Orders" };

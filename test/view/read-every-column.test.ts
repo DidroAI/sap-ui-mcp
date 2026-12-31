@@ -6,14 +6,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import { ALL_COLUMNS, allColumns, capRows, READ_BUDGET, readCols } from "../../src/core/reads.js";
-import { onlyColumns, pageOf, readRows, type RowSource, type Sideways } from "../../src/core/rows.js";
+import { onlyColumns, pageOf, readRows, type RowSource, type Sideways } from "../../src/view/rows.js";
 
 const FRAME = ["TRANSACTION ZT05  PROGRAM ZLIST  SCREEN 500", 'WINDOW wnd[0]  "Synthetic items"'];
 const rowLines = (text: string) => text.split("\n").filter((l) => /^ {2}row \d+/.test(l));
 
 /**
  * A Web GUI table control of `n` columns: 0 and 1 fixed, then `w` from `start`, as Web GUI draws only the columns in
- * view. `sideways` scrolls a page at a time toward the columns asked for, as webgui/lists.ts columnsTowards does.
+ * view. `sideways` scrolls a page at a time toward the columns asked for, as surfaces/webgui/lists.ts columnsTowards does.
  */
 function webTable(values: string[][], n = 30, w = 8, visible = 3) {
   const T = "wnd[0]/usr/tblZITEMS";

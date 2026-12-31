@@ -10,13 +10,13 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { lostAnswer } from "../../src/act/batch.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../../src/core/types.js";
-import { parseTest } from "../../src/screen/format.js";
+import { parseTest } from "../../src/view/format.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { createServer } from "../../src/mcp/server.js";
-import { idItem, message, windowStart } from "../diag/build.js";
-import { fakeDriver, screen as diagScreen, win } from "../sapgui-diag/fake-driver.js";
+import { idItem, message, windowStart } from "../surfaces/diag/decoder/build.js";
+import { fakeDriver, screen as diagScreen, win } from "../surfaces/diag/fake-driver.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();

@@ -1,4 +1,4 @@
-# The dialog boxes SAP GUI shows, for src/sapgui/host.ts after a request ran out of time (sapGuiBoxes).
+# The dialog boxes SAP GUI shows, for src/surfaces/sapgui/host.ts after a request ran out of time (sapGuiBoxes).
 #
 # Read with Windows' own calls only (SapUiBoxes in host-lib.ps1), never through SAP GUI scripting: that is what did
 # not answer. The boxes of SAP GUI's processes (saplogon, saplgpad, sapgui), or of -ProcessIds (comma-separated,

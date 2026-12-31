@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { ExtensionInChromium, PASSWORD, WEBGUI } from "../../helpers/extension-in-chromium.js";
+import { ExtensionInChromium, PASSWORD, WEBGUI } from "../../../helpers/extension-in-chromium.js";
 
 /** Chrome for Testing or Chromium: see test/helpers/extension-in-chromium.ts. */
 const exe = process.env.SAP_TEST_CHROME;

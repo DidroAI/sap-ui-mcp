@@ -4,8 +4,8 @@
  * pages a grid sends a request per page (0.9.0 hunt, review-surfaces F6: up to 60 full-page reads in a row).
  */
 import { describe, expect, test } from "bun:test";
-import type { Action, Assessment, ObservedStep } from "../../src/core/types.js";
-import { PersonWatch, type Post } from "../../src/webgui/observe.js";
+import type { Action, Assessment, ObservedStep } from "../../../src/core/types.js";
+import { PersonWatch, type Post } from "../../../src/surfaces/webgui/observe.js";
 
 const body = (...posts: Post[]) => JSON.stringify(posts);
 const scroll: Post = { post: "action/100/wnd[0]/usr/cntlGRID/shellcont/shell", content: "firstvisiblerow=20" };

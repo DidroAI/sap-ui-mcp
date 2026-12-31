@@ -3,19 +3,19 @@
  * on the Web GUI tab's host, client and language, and the answer names its session; Web GUI keeps its own screen.
  * A made-up Web GUI page and Web Dynpro page (test/helpers/webdynpro-fixtures.ts) served locally.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/wda-tab.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/wda-tab.test.ts
  */
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { disconnectChrome } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { webguiSurface } from "../../src/webgui/index.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
-import { rejected } from "../helpers/shared-chrome.js";
-import { WDA_MIN } from "../helpers/webdynpro-fixtures.js";
+import { disconnectChrome } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { webguiSurface } from "../../../src/surfaces/webgui/index.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
+import { rejected } from "../../helpers/shared-chrome.js";
+import { WDA_MIN } from "../../helpers/webdynpro-fixtures.js";
 
 test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens a Web Dynpro application by its name in a new tab", async () => {
   const gui = ["SYSTEM:ABC", "CLIENT:100", "USER:TEST"].map((entry) => {

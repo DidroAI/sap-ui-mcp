@@ -2,12 +2,12 @@
  * A screen that changed between the guard's judgement and the act (batch.ts `sinceJudged`), for callers with no agent
  * to look again: the SDK (sdk/session.ts) and a replay (record/replay.ts).
  */
-import { asJudged, decide, type Policy, policyOn } from "../core/guard.js";
-import type { NormalizedAction } from "../core/action.js";
+import { asJudged, decide, type Policy, policyOn } from "../guard/guard.js";
+import type { NormalizedAction } from "../guard/action.js";
 import type { Assessment, Driver, SessionInfo } from "../core/types.js";
-import { stillWorking } from "../screen/screen.js";
+import { stillWorking } from "../view/screen.js";
 
-/** A launchpad view with a Web GUI or Web Dynpro app in its frame (fiori/frames.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
+/** A launchpad view with a Web GUI or Web Dynpro app in its frame (surfaces/fiori/frames.ts WEBGUI_MARK, WEBDYNPRO_MARK). */
 const IN_FRAME = /^WEB(?:GUI|DYNPRO) FRAME\b/m;
 
 /**

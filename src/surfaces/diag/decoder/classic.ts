@@ -19,7 +19,7 @@
  */
 import { Budget, OVER } from "./budget.js";
 import type { DiagArea, DiagContainer, DiagElement, DiagElementScroll, DiagKey, DiagList, DiagListRow, DiagMenuEntry, DiagScroll, DiagSession, DiagStatus, DiagTab, DiagTable, DiagTableCell, DiagTableRow, DiagTabstrip } from "./screen.js";
-import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "./text.js";
+import { bagTooltip, clean, cstringAt, cstrings, decode, iconText, keep, keyName } from "../../../core/diag-text.js";
 import { type DiagItem, hasId, ID, ITEM, itemKey, UNREAD_IDS } from "./wire.js";
 
 /**
@@ -971,7 +971,7 @@ export class ClassicState {
    * logon screen: the labels "Client", "User", "Password", "Logon Language"
    * come at rows 0, 2, 3, 5 of their area, column 1.
    *
-   * Example (synthetic, test/diag/build.ts `elem.label(2, 1, "Order Type")`):
+   * Example (synthetic, test/surfaces/diag/decoder/build.ts `elem.label(2, 1, "Order Type")`):
    *
    *   00 20 00 00 84 00 01 00 00 02 00 01 01 | 00 00 0d 0d 00 0d "Order Type   "
    *

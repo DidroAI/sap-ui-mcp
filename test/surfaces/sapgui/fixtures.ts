@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
-import type { Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
+import type { Screen, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
 
 const file = (path: string) => readFileSync(new URL(`./fixtures/${path}`, import.meta.url), "utf8");
 

@@ -3,17 +3,17 @@
  * written nearly right (SAP-56), and ids whose names hold a "/" (below). Synthetic ids.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { sameControl } from "../../src/core/diff.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { compact } from "../../src/view/compact.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { sameControl } from "../../src/view/diff.js";
 import { closestIds, closestText, endsWithId, idSegments, isTableCell, lastSegment, names, nearMiss, parentId, resolveId, severalText, shortIds, stripTabs, writtenLast } from "../../src/core/ids.js";
 import type { Action } from "../../src/core/types.js";
-import { stripTab } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { type AssessContext, assessAction, findControl, parseView } from "../../src/webgui/assess.js";
-import { resolveIn, tabOfStrip } from "../../src/webgui/screen.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { stripTab } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { type AssessContext, assessAction, findControl, parseView } from "../../src/surfaces/webgui/assess.js";
+import { resolveIn, tabOfStrip } from "../../src/surfaces/webgui/screen.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 // Synthetic ids, in the shape SAP GUI scripting gives them.
 const TREE = "wnd[0]/usr/tabsZ_TABSTRIP*/tabpT\\08/ssubBODY:ZPROG:4152/subTEXT:ZLIB:2100/cntlSPLITTER/shellcont/shellcont/shell/shellcont[0]/shell";

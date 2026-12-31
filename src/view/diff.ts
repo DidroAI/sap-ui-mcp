@@ -19,13 +19,13 @@
  * whole: `~` its line, then all its rows as they are now. Four or more fields
  * that only closed for input (or opened again) share one line.
  */
-import { writtenLast } from "./ids.js";
+import { writtenLast } from "../core/ids.js";
 
 /** The id of a control line: everything before the first two spaces. */
 const keyOf = (line: string): string => line.split("  ", 1)[0] ?? line;
 
 /**
- * A Fiori view (src/fiori): a `FIORI` header, a `PAGE title (hash)` line, then one line per control, nested
+ * A Fiori view (src/surfaces/fiori): a `FIORI` header, a `PAGE title (hash)` line, then one line per control, nested
  * by indentation, each with its `#id`; popups are `POPUP` lines. Its lines are keyed by that id (a line
  * without one by its first word; the disabled buttons of a parent, one `DISABLED #a "A", #b "B"` line, by its first id), each line on its own: the indentation is nesting, not the rows of a grid.
  */
@@ -80,7 +80,7 @@ function rowKey(row: string): string {
  */
 function contextHead(head: string, o: DiffOptions = {}): string {
   if (/ {2}(grid|tree) {2}/.test(head)) return head.replace(/; columns: .*$/, "; columns as before");
-  // DIAG (src/diag/view.ts): a table's or grid's columns inline after its counts, a tree's after its nodes.
+  // DIAG (src/surfaces/diag/decoder/view.ts): a table's or grid's columns inline after its counts, a tree's after its nodes.
   if (o.wholeHeads) return head;
   const diag = diagColumns(head);
   if (diag) return `${diag.head.slice(0, -2)} as before`;
@@ -172,10 +172,10 @@ export function sameControl(line: string, acted: string): boolean {
   const part = (x: string, y: string) => x.startsWith(`${y}-`) && x.slice(y.length) !== "-HIGH";
   if (a === b || part(a, b) || part(b, a)) return true;
   if (["/", "--", "::"].some((sep) => a.endsWith(`${sep}${b}`) || b.endsWith(`${sep}${a}`))) return true;
-  // A Fiori handle cut at "-", ":" or "." (src/fiori/page/look.ts idsOf), against the whole id the act ran with.
+  // A Fiori handle cut at "-", ":" or "." (src/surfaces/fiori/page/look.ts idsOf), against the whole id the act ran with.
   const tail = (x: string, y: string) => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
   if (tail(a, b) || tail(b, a)) return true;
-  // A SAP GUI field as the resolver takes it (src/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
+  // A SAP GUI field as the resolver takes it (src/surfaces/sapgui/resolve.ts): by its SAP name (VBKD-BSTKD for txtVBKD-BSTKD),
   // with another type before it (ctxtRF05L-BELNR for txtRF05L-BELNR), a criterion by its name (MS_MATNR, its -LOW
   // field) or its field without the report's prefix (WERKS-LOW for MS_WERKS-LOW).
   const x = sapName(a);
@@ -194,7 +194,7 @@ function sapName(id: string): string | undefined {
 export const LISTED = "as listed before";
 
 /**
- * A DIAG table control's or grid's line (src/diag/view.ts), its columns
+ * A DIAG table control's or grid's line (src/surfaces/diag/decoder/view.ts), its columns
  * inline after the counts: `r16  table NAME "All items"  2 rows (2 with data
  * on show), 109 columns: Item VBAP-POSNR | ...`, `r3  grid X (shell 7)  52
  * rows, 12 columns: ...`. `head` ends with "columns: "; `control` is the
@@ -351,7 +351,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   // Neither answer sends the agent to look again (bench 2026-12-04: "sap_look shows it" drew a look after most acts).
   if (prev === next) return { text: `NO CHANGE${on}${back} (${total} lines, exactly as ${names ? "you saw them before it" : "in your last view"}).`, changed: 0 };
   const before = new Map(blocks(prev).map((b) => [b.key, b]));
-  // A Fiori line marked off screen (a row the agent holds, kept in the view after it left the viewport: fiori/page/look.ts
+  // A Fiori line marked off screen (a row the agent holds, kept in the view after it left the viewport: surfaces/fiori/page/look.ts
   // Ui5LookOptions.held) is the same line: a page scroll changes no row.
   const fiori = isFioriView(next);
   const sameHead = (a: string, b: string): boolean => a === b || (fiori && a.replace(MARKED_OFF, "") === b.replace(MARKED_OFF, ""));
@@ -421,7 +421,7 @@ export function diffViews(prev: string, next: string, since = "", popupsClosed: 
   return { text: [`CHANGED ${changed} of ${total} lines${gone ? ` (${gone} gone)` : ""}${on}${back} (${from}${o.route ? "same app, the page changed" : "same screen"}; every other line is unchanged):`, ...lines].join("\n"), changed, gone, total };
 }
 
-/** The mark of a Fiori line drawn outside the viewport (core/query.ts OFF_SCREEN). */
+/** The mark of a Fiori line drawn outside the viewport (view/query.ts OFF_SCREEN). */
 const MARKED_OFF = / \(off screen: (?:above|below|aside)\)$/;
 
 /** From this many lines on, the lines of a Fiori view that are gone share one line of the diff. */

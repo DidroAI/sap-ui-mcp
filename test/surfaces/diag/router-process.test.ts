@@ -11,12 +11,12 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { alive } from "../../src/core/local.js";
-import { diagRouterCommand } from "../../src/cli/diag-router.js";
-import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { askRouter, routerAddress, type RouterStatus } from "../../src/sapgui-diag/shared.js";
-import { END, message, screenHead } from "../diag/build.js";
+import { alive } from "../../../src/core/local.js";
+import { diagRouterCommand } from "../../../src/cli/diag-router.js";
+import { sapguiDiagSurface } from "../../../src/surfaces/diag/index.js";
+import { buildRoute, niFrame } from "../../../src/surfaces/diag/router.js";
+import { askRouter, routerAddress, type RouterStatus } from "../../../src/surfaces/diag/shared.js";
+import { END, message, screenHead } from "./decoder/build.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (ok: () => boolean | Promise<boolean>, ms = 10_000) => {

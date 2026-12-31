@@ -3,10 +3,10 @@
  * controls, the status bar in the form the server reads, and what SAP greys out. The compact view: view-compact.test.ts.
  */
 import { describe, expect, test } from "bun:test";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen, DiagTable } from "../../src/diag/screen.js";
-import { diagView, menuView, statusLine } from "../../src/diag/view.js";
-import { statusTop, withStatus } from "../../src/mcp/server.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen, DiagTable } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView, menuView, statusLine } from "../../../../src/surfaces/diag/decoder/view.js";
+import { statusTop, withStatus } from "../../../../src/mcp/server.js";
 import { elem, elementList, areaLevel, areaName, END, keys, listCell, listHead, menus, message, Queue, sessionInfo, RESET, rfcItem, screenHead, windowStart, areaSize, tabList, tableControl, tabstripHeader, title } from "./build.js";
 
 function view(frames: Buffer[], options = {}): string[] {

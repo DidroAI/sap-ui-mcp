@@ -1,6 +1,6 @@
 /**
  * Does a safe word make a label safe? The rule every surface shares: a label
- * with a safe word (core/words.ts SAFE_WORDS: Display, Close, Details...) is
+ * with a safe word (guard/words.ts SAFE_WORDS: Display, Close, Details...) is
  * safe only when nothing else in it says it does more.
  * - A word for a function that acts outweighs it (actWord): "Print Overview",
  *   "Copy Details", "Execute Check", "Close Period". A preview shows what
@@ -86,7 +86,7 @@ const withoutShownRecords = (text: string): string => {
 };
 
 /**
- * F8 and F2 are counted safe (core/words.ts SAFE_VKEYS): on a selection screen F8 is Execute, and a report reads;
+ * F8 and F2 are counted safe (guard/words.ts SAFE_VKEYS): on a selection screen F8 is Execute, and a report reads;
  * F2 is Choose, which opens what the cursor is on. But both are the program's own keys: a program may bind any
  * function to them ("Settle (F8)", "Process (F8)" in SM35, "Process (F2)"). So the key decides for the button or
  * key bound to it only where the words say no more than the key's own name (ownKeyDecides):
@@ -250,7 +250,7 @@ export function ownKeyDecides(vkey: number, selectionScreen: boolean, ...texts: 
 /**
  * Does the text name a function that acts (actWord), a preview's own words aside? The word, or undefined. An act
  * word that only names the record a display verb shows ("Display Job Log": withoutShownRecords) is not one, except
- * with `shownRecords` false: Web GUI's own rule (webgui/assess.ts safeText), which weighs every act word and so
+ * with `shownRecords` false: Web GUI's own rule (surfaces/webgui/assess.ts safeText), which weighs every act word and so
  * holds back more; it has not been given the shown-records rule, and giving it would let more run there.
  */
 export const actsIn = (text: string | undefined, shownRecords = true): string | undefined => {
@@ -269,7 +269,7 @@ export const withoutExits = (text: string): string => text.replace(EXIT_RE, " ")
  * Does every word of a label besides its exit words name a part of the screen (`parts`, or the safe words of the
  * rows `safeMeans` names, or a German compound that names a view)? "Close", "Close Dialog", "Fenster schließen" do;
  * "Close Order", "Close Previous Period" do not. Each surface names what a screen of its own has: core's list
- * (SAP GUI, Web GUI's core rule, DIAG) and Fiori's (Fiori, Web Dynpro: fiori/risk.ts closesView). `keyAtEnd`: a
+ * (SAP GUI, Web GUI's core rule, DIAG) and Fiori's (Fiori, Web Dynpro: surfaces/fiori/risk.ts closesView). `keyAtEnd`: a
  * key the label names at its end, taken off first ("Close (Esc)"), for a surface whose texts still hold it.
  */
 export function viewCloser(parts: readonly string[], safeMeans: readonly string[], keyAtEnd?: RegExp): (text: string) => boolean {
@@ -454,7 +454,7 @@ const ALV_NAMES: [codes: RegExp, names: RegExp][] = [
   [/^&(?:PRINT_BACK_PREVIEW|RNT_PREV|MB_VIEW)$/, /^(?:list output|listausgabe|(?:édition|sortie)\s+(?:de\s+|de la\s+)?liste|salida\s+de\s+(?:la\s+)?lista|vista\s+(?:preliminar\s+|previa\s+)?de\s+(?:la\s+)?impresión)$/iu],
 ];
 /**
- * Does the function code of a grid's or a tree's toolbar button decide that it only moves or shows (core/words.ts
+ * Does the function code of a grid's or a tree's toolbar button decide that it only moves or shows (guard/words.ts
  * SAFE_CODES), given its texts (its text and tooltip)? Never against a text that writes or acts.
  * - A code with "&" or "%" is SAP's own and decides beside any other text, in any language.
  * - A plain code (BACK, ENTR, E, PICK) an application may give a function of its own: where it has words of a language the

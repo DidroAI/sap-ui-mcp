@@ -14,12 +14,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
 import { type Daemon, daemonAddress, type Env, startDaemon } from "../../src/cli/daemon.js";
 import type { Action, Assessment, Driver, SessionInfo, Surface } from "../../src/core/types.js";
-import type { Transport } from "../../src/sapgui/facts.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Transport } from "../../src/surfaces/sapgui/facts.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import { fakeHost } from "../sapgui/fixtures.js";
+import { fakeHost } from "../surfaces/sapgui/fixtures.js";
 import { AGENT_META } from "../../src/mcp/options.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

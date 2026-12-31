@@ -3,9 +3,9 @@
  * nothing to SAP says. Pure: no page, so the guard (assess.ts) and the
  * reader share it without importing each other.
  */
-import { ActionError, type Action } from "../core/types.js";
-import { vkeyName } from "../core/vkeys.js";
-import { lastSegment } from "../core/ids.js";
+import { ActionError, type Action } from "../../core/types.js";
+import { vkeyName } from "../../core/vkeys.js";
+import { lastSegment } from "../../core/ids.js";
 
 /**
  * The keys beyond Enter and the function keys that Web GUI sends (core/vkeys.ts NAMED_VKEYS): Ctrl+E, Ctrl+F and

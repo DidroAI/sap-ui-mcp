@@ -6,8 +6,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import { sharedChrome } from "../helpers/shared-chrome.js";
-import { logonState } from "../../src/fiori/session.js";
+import { sharedChrome } from "../../helpers/shared-chrome.js";
+import { logonState } from "../../../src/surfaces/fiori/session.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

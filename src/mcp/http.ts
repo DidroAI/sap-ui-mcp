@@ -16,7 +16,7 @@ import { dirname, join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { policyFromEnv } from "../core/guard.js";
+import { policyFromEnv } from "../guard/guard.js";
 import { stateHome } from "../act/ledger.js";
 
 type Env = Record<string, string | undefined>;

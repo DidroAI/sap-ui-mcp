@@ -1,6 +1,6 @@
 /**
  * Enter presses the push button SAP put the cursor on (a popup's default answer). The DIAG method judges Enter
- * as pressing that button when that writes, as the scripting surface does (sapgui/assess.ts assessFocus); the
+ * as pressing that button when that writes, as the scripting surface does (surfaces/sapgui/assess.ts assessFocus); the
  * cursor never makes Enter safer than it was. Before, the cursor was ignored: on a popup "Confirmation" / "How
  * do you want to proceed?" with SAP's cursor on "Post", Enter was a navigation and ran with SAP_WRITE=off
  * (review of v0.6.1, S6(b)). Not judged by the cursor: an okcode (typed in the command field, whose Enter presses
@@ -8,12 +8,12 @@
  * popup that only asks whether to drop unsaved input (as on the scripting surface: nothing is written).
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { DiagDecoder, type DiagElement, type DiagScreen, type DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, DiagDriver, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { Traffic } from "../../src/sapgui-diag/traffic.js";
-import { areaSize, elem, elementList, END, idItem, message, RESET, screenHead, sessionInfo, title, windowStart } from "../diag/build.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { DiagDecoder, type DiagElement, type DiagScreen, type DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, DiagDriver, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { Traffic } from "../../../src/surfaces/diag/traffic.js";
+import { areaSize, elem, elementList, END, idItem, message, RESET, screenHead, sessionInfo, title, windowStart } from "./decoder/build.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 
@@ -124,7 +124,7 @@ describe("Enter with SAP's cursor on a push button (S6(b))", () => {
   });
 });
 
-/** FB50's "Exit Editing" popup (test/sapgui-diag/flows.ts), SAP's cursor on Yes as POPUP_TO_CONFIRM sets it. */
+/** FB50's "Exit Editing" popup (test/surfaces/diag/flows.ts), SAP's cursor on Yes as POPUP_TO_CONFIRM sets it. */
 const EXIT_EDITING = (focus: DiagWindow["focus"] = { row: 5, col: 6, name: "SPOP-OPTION1" }) =>
   win({
     index: 1,

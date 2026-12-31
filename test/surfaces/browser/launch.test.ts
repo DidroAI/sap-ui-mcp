@@ -12,7 +12,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { chromeDoctor, chromeTabs, disconnectChrome, noSessionHint, openSapWindow, wantInspect } from "../../src/browser/chrome.js";
+import { chromeDoctor, chromeTabs, disconnectChrome, noSessionHint, openSapWindow, wantInspect } from "../../../src/surfaces/browser/chrome.js";
 import {
   browserMode,
   chromeArgs,
@@ -30,10 +30,10 @@ import {
   stateFile,
   trimEndOf,
   whyBrowserEnded,
-} from "../../src/browser/launch.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
-import { NotOpenYet, type SessionInfo, type Surface } from "../../src/core/types.js";
+} from "../../../src/surfaces/browser/launch.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { Registry } from "../../../src/session/registry.js";
+import { NotOpenYet, type SessionInfo, type Surface } from "../../../src/core/types.js";
 
 const cleanups: (() => Promise<unknown> | unknown)[] = [];
 afterEach(async () => {
@@ -356,7 +356,7 @@ describe("the window that runs is used again; else Chrome is started", () => {
 
   test("startDetached keeps what a real program wrote to stderr", async () => {
     if (process.platform === "win32") return;
-    const { startDetached } = await import("../../src/browser/launch.js");
+    const { startDetached } = await import("../../../src/surfaces/browser/launch.js");
     const profile = await tempDir();
     const s = startDetached(process.execPath, ["-e", "process.stderr.write('No usable sandbox! test\\n'); process.exit(3)", `--user-data-dir=${profile}`]);
     expect(await s.exited).toBe(3);

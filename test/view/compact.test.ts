@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { buttonName, compact, controlBlock, trimBehindPopups } from "../../src/core/compact.js";
+import { buttonName, compact, controlBlock, trimBehindPopups } from "../../src/view/compact.js";
 
 // Synthetic screen: no SAP data.
 const FULL = [
@@ -141,7 +141,7 @@ describe("compact", () => {
       // Rows above the screen are not "none": said, with the read (SAP-137).
       '  (rows 60 to 62 of 171 shown; 0 to 59 above (sap_look {"id":"tblT","rows":"0-59"}))',
     ]);
-    // For core/rows.ts: the screen rows alone, as before.
+    // For view/rows.ts: the screen rows alone, as before.
     expect(compact(t, { screenRows: true }).split("\n")[0]).toBe("tblT  table  rows 171 (visible 13, first 60)  (cell id: <id>[col,row], e.g. txtZX-A[0,0]; row 0 here is row 60 of the table)");
   });
 

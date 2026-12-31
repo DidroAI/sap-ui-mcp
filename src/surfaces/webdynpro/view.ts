@@ -16,7 +16,7 @@
  *       row 0: [-] Vehicle 1 | 2
  *     MESSAGES  E: Enter a carrier
  *
- * Ids are handles of Web Dynpro's stable ids (ids.ts); the full view
+ * Ids are handles of Web Dynpro's stable ids (core/webdynpro-ids.ts); the full view
  * (`compact` false) shows the stable ids whole. A control without a stable
  * id is named by its place in its window (`popup1/btn[0]`). A table's rows are
  * numbered in the whole table, from 0; columns empty in every row drawn are
@@ -26,13 +26,13 @@
  * shows (fields with a value, checked boxes, the tab on show, messages):
  * the rest cannot be used until the popup is closed.
  */
-import { closestIds, closestText } from "../core/ids.js";
-import { DROPDOWN_OPTIONS, leftOutLine } from "../core/compact.js";
-import { STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
-import { ActionError } from "../core/types.js";
-import { LOGON_REFUSAL } from "../core/words.js";
+import { closestIds, closestText } from "../../core/ids.js";
+import { DROPDOWN_OPTIONS, leftOutLine } from "../../view/compact.js";
+import { STUB_ROWS, VIEW_BUDGET } from "../../core/reads.js";
+import { ActionError } from "../../core/types.js";
+import { LOGON_REFUSAL } from "../../guard/words.js";
 import type { WdaFacts } from "./facts.js";
-import { resolveWda, wdaHandles } from "./ids.js";
+import { resolveWda, wdaHandles } from "../../core/webdynpro-ids.js";
 import type { WdaControl, WdaPage, WdaRow, WdaWindow } from "./page.js";
 
 export interface WdaViewOptions {
@@ -48,7 +48,7 @@ export interface WdaViewOptions {
 
 /**
  * The last line of a view read while Web Dynpro is still working on a step: the screen will change. The guard reads
- * it (screen/screen.ts `stillWorking`): nothing is judged or run on such a screen.
+ * it (view/screen.ts `stillWorking`): nothing is judged or run on such a screen.
  */
 export const WDA_BUSY = "NOTE SAP is still working on a step: this screen is from before it and will change. Look again in a moment, and act when the step has ended.";
 

@@ -5,13 +5,13 @@
  * as an agent's: opening the menu changes nothing, its entry is judged by its text.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { normalizeAction } from "../../src/core/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
 import type { Action, ObservedStep } from "../../src/core/types.js";
 import { exportTest } from "../../src/record/export/index.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
-import { assessAction } from "../../src/webgui/assess.js";
-import { gridColumns, parseBatch, PersonWatch, type Post } from "../../src/webgui/observe.js";
+import { FORMAT, type SapTest } from "../../src/view/format.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
+import { gridColumns, parseBatch, PersonWatch, type Post } from "../../src/surfaces/webgui/observe.js";
 
 const GRID = "wnd[0]/usr/cntlRESULT/shellcont/shell";
 const screen: Post = { get: "state/ur" };

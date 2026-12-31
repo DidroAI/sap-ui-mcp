@@ -35,8 +35,8 @@
  * (action/61, action/710: a replay scrolls to the row it acts on). Anything else
  * becomes an unmapped step: a replay stops there and says so.
  */
-import type { Action, Assessment, ObservedStep } from "../core/types.js";
-import { endsWithId, lastSegment } from "../core/ids.js";
+import type { Action, Assessment, ObservedStep } from "../../core/types.js";
+import { endsWithId, lastSegment } from "../../core/ids.js";
 
 /** One entry of a Web GUI request. */
 export interface Post {

@@ -5,21 +5,21 @@
  * Dynpro tab it opens as the application's name. Fake launchpad tabs (test/helpers/fiori-tabs.ts), a fake Web Dynpro
  * tab, and a synthetic launchpad in Chromium.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/wda-address.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/wda-address.test.ts
  */
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction, wdaOfAddress } from "../../src/core/action.js";
-import { asJudged, decide, listRefusal, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
-import type { Action, SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import { WebDynproDriver } from "../../src/webdynpro/driver.js";
-import { removePage } from "../helpers/fiori-fixtures.js";
-import { launchpadWorld as world } from "../helpers/fiori-tabs.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { WDA_MIN } from "../helpers/webdynpro-fixtures.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction, wdaOfAddress } from "../../../src/guard/action.js";
+import { asJudged, decide, listRefusal, policyFromEnv, tcodeOf } from "../../../src/guard/guard.js";
+import type { Action, SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { assessWda } from "../../../src/surfaces/webdynpro/assess.js";
+import { WebDynproDriver } from "../../../src/surfaces/webdynpro/driver.js";
+import { removePage } from "../../helpers/fiori-fixtures.js";
+import { launchpadWorld as world } from "../../helpers/fiori-tabs.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { WDA_MIN } from "../../helpers/webdynpro-fixtures.js";
 
 afterEach(() => removePage());
 

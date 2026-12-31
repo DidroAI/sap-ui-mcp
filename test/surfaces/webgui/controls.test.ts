@@ -18,11 +18,11 @@
  * entry, toggles a row selector. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { describe, expect } from "bun:test";
-import type { Driver } from "../../src/core/types.js";
-import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { view } from "../../src/webgui/reader.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import type { Driver } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:0,SID:'${id}',Type:'${type}'${modal ? "" : ""}}`;

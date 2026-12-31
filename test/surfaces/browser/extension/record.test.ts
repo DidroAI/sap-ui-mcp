@@ -15,18 +15,18 @@ import { pathToFileURL } from "node:url";
 import { type BrowserContext, chromium, type Worker } from "playwright-core";
 import { Client as McpClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { recordThrough } from "../../../src/browser/extension/index.js";
-import { ExtensionRelay, type ExtensionTab, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "../../../src/browser/extension/relay.js";
-import { policyFromEnv } from "../../../src/core/guard.js";
-import type { Action, Driver, ObservedStep, Surface } from "../../../src/core/types.js";
-import { parseTest } from "../../../src/screen/format.js";
-import { recorderOptionsFromEnv } from "../../../src/record/recorder.js";
-import { createServer } from "../../../src/mcp/server.js";
-import { PersonWatch, type Post } from "../../../src/webgui/observe.js";
-import { CODE, FakeExtension, type Msg } from "../../helpers/extension-fake.js";
-import { FakeSap } from "../../helpers/record-fakes.js";
+import { recordThrough } from "../../../../src/surfaces/browser/extension/index.js";
+import { ExtensionRelay, type ExtensionTab, type PanelRecordRequest, type PanelRecordResult, type RecordingState } from "../../../../src/surfaces/browser/extension/relay.js";
+import { policyFromEnv } from "../../../../src/guard/guard.js";
+import type { Action, Driver, ObservedStep, Surface } from "../../../../src/core/types.js";
+import { parseTest } from "../../../../src/view/format.js";
+import { recorderOptionsFromEnv } from "../../../../src/record/recorder.js";
+import { createServer } from "../../../../src/mcp/server.js";
+import { PersonWatch, type Post } from "../../../../src/surfaces/webgui/observe.js";
+import { CODE, FakeExtension, type Msg } from "../../../helpers/extension-fake.js";
+import { FakeSap } from "../../../helpers/record-fakes.js";
 
-const ext = resolve(import.meta.dir, "../../../extension");
+const ext = resolve(import.meta.dir, "../../../../extension");
 const record = (await import(resolve(ext, "record.js"))) as {
   RECORDING_OFF: string;
   SERVER_TOO_OLD: string;
@@ -650,7 +650,7 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
     };
 
     const ext = join(dir, "ext");
-    cpSync(resolve(import.meta.dir, "../../../extension"), ext, { recursive: true });
+    cpSync(resolve(import.meta.dir, "../../../../extension"), ext, { recursive: true });
     const bg = readFileSync(join(ext, "background.js"), "utf8");
     const read = "return (await chrome.storage.managed.get(null)) || {};";
     if (!bg.includes(read)) throw new Error("getManaged() changed: update this test's stand-in policy");

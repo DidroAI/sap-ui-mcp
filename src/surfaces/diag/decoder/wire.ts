@@ -10,7 +10,7 @@
  *                 type, or id 1, sub-id 1, length (2 or 4 bytes, big-endian)
  *                 and the value, or (type 11 only) length 4 and the value
  *
- * Example (synthetic, from test/diag/build.ts): the window title
+ * Example (synthetic, from test/surfaces/diag/decoder/build.ts): the window title
  * "Synthetic" is the item
  *
  *   10 0c 09 00 09 53 79 6e 74 68 65 74 69 63

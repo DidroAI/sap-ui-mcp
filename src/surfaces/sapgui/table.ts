@@ -8,10 +8,10 @@
  * column title or column number): `tableCell` finds its id, or says the row must
  * be scrolled into view first.
  */
-import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal } from "../core/action.js";
-import { type Action, ActionError } from "../core/types.js";
+import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal } from "../../guard/action.js";
+import { type Action, ActionError } from "../../core/types.js";
 import type { Control, Screen } from "./facts.js";
-import { lastSeparator, writtenLast } from "../core/ids.js";
+import { lastSeparator, writtenLast } from "../../core/ids.js";
 
 /** Parses a table-control cell id `"<table>/<prefix><field>[<col>,<vrow>]"` in linear time. */
 function parseCellId(id: string): { table: string; prefix: string; field: string; col: number; vrow: number } | undefined {
@@ -167,7 +167,7 @@ export function tableOfColumn(screen: Screen, ident: string): { table: Control; 
   return found.length === 1 ? { table: found[0] as Control, col: field } : undefined;
 }
 
-/** The kind of a table cell's control as the answers name it (core/action.ts CELL_ROW_KINDS). */
+/** The kind of a table cell's control as the answers name it (guard/action.ts CELL_ROW_KINDS). */
 const CELL_KIND: Record<string, string> = { GuiTextField: "field", GuiCTextField: "field", GuiCheckBox: "checkbox", GuiRadioButton: "radio", GuiComboBox: "dropdown", GuiLabel: "label", GuiButton: "button" };
 
 /** A cell named by its own id with a "row": acted on as it is ("same"), or the cell of that row in its column. */

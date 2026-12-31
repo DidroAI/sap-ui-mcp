@@ -1,8 +1,8 @@
 /** The surfaces this machine can serve, from SAP_SURFACES (default: all that apply here). */
-import type { Surface, SurfaceName } from "./core/types.js";
+import type { Surface, SurfaceName } from "../core/types.js";
 import { fioriSurface } from "./fiori/index.js";
 import { sapguiSurface } from "./sapgui/index.js";
-import { sapguiDiagSurface } from "./sapgui-diag/index.js";
+import { sapguiDiagSurface } from "./diag/index.js";
 import { webdynproSurface } from "./webdynpro/index.js";
 import { webguiSurface } from "./webgui/index.js";
 
@@ -13,7 +13,7 @@ import { webguiSurface } from "./webgui/index.js";
  */
 export const GUI_METHODS = ["auto", "scripting", "diag"] as const;
 
-export { diagNotStarted } from "./sapgui-diag/remote-session.js";
+export { diagNotStarted } from "./diag/remote-session.js";
 
 /**
  * The surfaces to serve.

@@ -1,24 +1,24 @@
 /**
- * The OData read inside a tab (src/browser/odata.ts, SAP-49), in a real Chrome against a local made-up SAP: the request
+ * The OData read inside a tab (src/surfaces/browser/odata.ts, SAP-49), in a real Chrome against a local made-up SAP: the request
  * is a GET with the tab's cookie and Accept as its only own header; no redirect is followed; a URL of another origin,
  * or a tab that moved to another origin, sends nothing; a request that takes too long is said. And the whole way, from
  * `connect` through the guard and the real Web GUI driver: a read reaches SAP as GETs, a refused request not at all.
  * Synthetic hosts only.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/browser/odata-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/browser/odata-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
-import { disconnectChrome } from "../../src/browser/chrome.js";
-import { odataGetInTab } from "../../src/browser/odata.js";
-import { connect, Refused } from "../../src/sdk/index.js";
-import { webguiSurface } from "../../src/webgui/index.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
-import { V2_METADATA } from "../helpers/odata-fixtures.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import { disconnectChrome } from "../../../src/surfaces/browser/chrome.js";
+import { odataGetInTab } from "../../../src/surfaces/browser/odata.js";
+import { connect, Refused } from "../../../src/sdk/index.js";
+import { webguiSurface } from "../../../src/surfaces/webgui/index.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
+import { V2_METADATA } from "../../helpers/odata-fixtures.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

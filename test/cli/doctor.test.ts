@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { chromeDoctor, noBrowser } from "../../src/browser/chrome.js";
+import { chromeDoctor, noBrowser } from "../../src/surfaces/browser/chrome.js";
 import { doctorAndClose, doctorReport, nodeCheck } from "../../src/cli/doctor.js";
 import { type DoctorCheck, NotOpenYet, type Surface } from "../../src/core/types.js";
 import { FakeSurface } from "../helpers/fakes.js";
@@ -231,7 +231,7 @@ describe("SAP-96: doctor --extension with no browser says so at once", () => {
     const t0 = Date.now();
     const checks = await chromeDoctor(env);
     // The answer is noBrowser's own, given before the extension is asked; the extension would be waited for 35 s
-    // (EXTENSION_DOCTOR_WAIT_MS, browser/chrome.ts), so a bound well under that holds on a busy machine too.
+    // (EXTENSION_DOCTOR_WAIT_MS, surfaces/browser/chrome.ts), so a bound well under that holds on a busy machine too.
     expect(checks).toEqual([noBrowser(env)!]);
     expect(Date.now() - t0).toBeLessThan(20_000);
     expect(checks).toHaveLength(1);

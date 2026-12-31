@@ -1,5 +1,5 @@
 /**
- * What the tools answer with for an ALV grid: its titles under its line, in the rows' shape (core/row-titles.ts),
+ * What the tools answer with for an ALV grid: its titles under its line, in the rows' shape (view/row-titles.ts),
  * after the masker, which reads a grid's rows right under its line.
  *
  * The screen is synthetic, in the shape of the benchmark's VA05 list (REP-01 on S/4): the first column holds the
@@ -8,8 +8,8 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { MASKED, maskerFromEnv } from "../../src/core/mask.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { MASKED, maskerFromEnv } from "../../src/mask/mask.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 

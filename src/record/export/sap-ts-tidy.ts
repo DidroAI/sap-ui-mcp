@@ -11,16 +11,16 @@
  *   - the checks tidy added from what the recording saw, and its TODO list
  *     as a comment at the top.
  */
-import { type NormalizedAction } from "../../core/action.js";
+import { type NormalizedAction } from "../../guard/action.js";
 import { lastSegment, numberedSegment } from "../../core/ids.js";
 import { functionKeyName } from "../../core/vkeys.js";
-import { vkeyNumber } from "../../sapgui/keys.js";
-import { codeOf, draftTest, literal } from "../../screen/code.js";
-import { type Capture, inputsOf, type SapTest, type Step } from "../../screen/format.js";
+import { vkeyNumber } from "../../core/sapgui-keys.js";
+import { codeOf, draftTest, literal } from "../../view/code.js";
+import { type Capture, inputsOf, type SapTest, type Step } from "../../view/format.js";
 import { acknowledgesWarning, confirmsInfo, isSave, optionalScreen, tidy, type TidyResult, isOpen } from "../tidy.js";
 import { checkLine, comment, groups, HOME, reading, type Refs, regex, rowLine, secretChecks, startLine, str, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { oneLine, recordedLine, refuseUnmapped } from "./words.js";
-import { bareLabel } from "../../screen/buttons.js";
+import { bareLabel } from "../../view/buttons.js";
 
 const q = literal;
 

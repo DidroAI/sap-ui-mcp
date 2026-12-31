@@ -16,14 +16,14 @@
  * the PREPARED step is not sent again, its screen and checks are judged.
  */
 import { readFile, stat } from "node:fs/promises";
-import { masker } from "../core/mask.js";
+import { masker } from "../mask/mask.js";
 import { basename } from "node:path";
-import { type Policy, writesOn } from "../core/guard.js";
-import { Registry } from "../core/registry.js";
+import { type Policy, writesOn } from "../guard/guard.js";
+import { Registry } from "../session/registry.js";
 import type { Surface } from "../core/types.js";
 import { exportTest, TARGET_NAMES, TARGETS } from "../record/export/index.js";
 import { atomicWrite, exists, MAX_RECORDING, readRegularBytes, writeNew } from "../core/files.js";
-import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "../screen/format.js";
+import { FILE_SUFFIX, parseTest, serializeTest, type SapTest } from "../view/format.js";
 import { importVbs, scriptText } from "../record/import-vbs.js";
 import { acceptProposals, acceptWhich, proposalList } from "../record/propose.js";
 import type { Ledger } from "../act/ledger.js";
@@ -156,7 +156,7 @@ export async function replayCommand(argv: string[], surfaces: Surface[] | (() =>
           if (written) contexts.push(written);
         }
       }
-    // SAP_MASK_FIELDS: what is printed and the JUnit file hide the listed values (core/mask.ts).
+    // SAP_MASK_FIELDS: what is printed and the JUnit file hide the listed values (mask/mask.ts).
     if (json) out(JSON.stringify(masker().json(results), null, 2));
     else out([masker().text(results.map(resultText).join("\n\n")), ...contexts.map((c) => `error context: ${c}`)].join("\n\n"));
     const notRun = tests.length - results.length;

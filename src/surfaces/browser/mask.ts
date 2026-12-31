@@ -6,9 +6,9 @@
  * screen that moves under the picture) there is no picture, and the answer says why.
  */
 import type { Frame, Page } from "playwright-core";
-import { type Masker, masker } from "../core/mask.js";
-import { boxPng, type Box, PngError } from "../core/png-box.js";
-import { ActionError } from "../core/types.js";
+import { type Masker, masker } from "../../mask/mask.js";
+import { boxPng, type Box, PngError } from "../../core/png-box.js";
+import { ActionError } from "../../core/types.js";
 import { within } from "./tab.js";
 import { screenshotTab } from "./window.js";
 

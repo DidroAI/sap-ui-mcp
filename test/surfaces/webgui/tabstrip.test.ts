@@ -6,12 +6,12 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { view } from "../../src/webgui/reader.js";
-import { tabOfStrip } from "../../src/webgui/screen.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { tabOfStrip } from "../../../src/surfaces/webgui/screen.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

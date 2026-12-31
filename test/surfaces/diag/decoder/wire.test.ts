@@ -4,11 +4,11 @@
  */
 import { describe, expect, test } from "bun:test";
 import { deflateRawSync } from "node:zlib";
-import { Budget, MAX_OBJECTS } from "../../src/diag/budget.js";
-import { isLzh, LzhError, lzhCompress, lzhDecompress } from "../../src/diag/lzh.js";
-import { parseRfc } from "../../src/diag/rfc.js";
-import { NiFramer, parseItems, parseMessage } from "../../src/diag/wire.js";
-import { cpuMs } from "../helpers/cpu.js";
+import { Budget, MAX_OBJECTS } from "../../../../src/surfaces/diag/decoder/budget.js";
+import { isLzh, LzhError, lzhCompress, lzhDecompress } from "../../../../src/surfaces/diag/decoder/lzh.js";
+import { parseRfc } from "../../../../src/surfaces/diag/decoder/rfc.js";
+import { NiFramer, parseItems, parseMessage } from "../../../../src/surfaces/diag/decoder/wire.js";
+import { cpuMs } from "../../../helpers/cpu.js";
 import { idItem, END, message, rfcCall, windowStart, title, u32 } from "./build.js";
 
 describe("NI frames", () => {
@@ -165,7 +165,7 @@ describe("NI frames after a loss: time stays linear", () => {
   });
 });
 
-/** SAP LZH, the compression of DIAG messages and of RFC tables (src/diag/lzh.ts). */
+/** SAP LZH, the compression of DIAG messages and of RFC tables (src/surfaces/diag/decoder/lzh.ts). */
 const TEXT = Buffer.from("Synthetic order ZT01, item 10, widget WIDGET-1. ".repeat(40));
 
 describe("SAP LZH", () => {

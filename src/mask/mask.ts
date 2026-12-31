@@ -21,12 +21,12 @@
  * currency or a unit (units.ts): of "71.00 USD" the amount is learned, not "USD".
  *
  * MASKED is never a value either: `normalizeAction` refuses an action that holds it, and so does every driver's `act`
- * (`watch`), whether a list is set or not. A recording keeps a variable in its place (screen/format.ts `maskTest`).
+ * (`watch`), whether a list is set or not. A recording keeps a variable in its place (view/format.ts `maskTest`).
  */
 import { createHash } from "node:crypto";
-import { idSegments, names } from "./ids.js";
-import { legendColumns } from "./reads.js";
-import { type Action, ActionError, type Driver } from "./types.js";
+import { idSegments, names } from "../core/ids.js";
+import { legendColumns } from "../core/reads.js";
+import { type Action, ActionError, type Driver } from "../core/types.js";
 import { amountOf, isUnit } from "./units.js";
 
 /** What a hidden value reads as: the same whatever the value, so its length and its changes say nothing. */
@@ -426,7 +426,7 @@ export class Masker {
   }
 
   /**
-   * Does a text drawn on the screen hold a learned value? For a screenshot's boxes (browser/mask.ts, sapgui/mask.ts):
+   * Does a text drawn on the screen hold a learned value? For a screenshot's boxes (surfaces/browser/mask.ts, surfaces/sapgui/mask.ts):
    * nobody acts by a picture, so ids and row numbers are not spared.
    */
   holds(text: string | undefined, caption = false): boolean {
@@ -1540,7 +1540,7 @@ export function asSource<C extends object>(content: C, lang: CodeLang = "ts", ge
   return content;
 }
 
-/** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (browser/mask.ts, sapgui/mask.ts). */
+/** A tool's answer with its texts and its data masked; images as they are: the driver boxed a screenshot (surfaces/browser/mask.ts, surfaces/sapgui/mask.ts). */
 export function maskResult<R extends { content?: unknown; structuredContent?: unknown }>(m: Masker, r: R): R {
   if (!m.on || !r || typeof r !== "object") return r;
   const one = (c: { type?: string; text?: unknown }) => {

@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { Action } from "../../src/core/types.js";
-import type { Control } from "../../src/sapgui/facts.js";
+import type { Control } from "../../src/surfaces/sapgui/facts.js";
 import { com, mainScreen, REFUSED, RUNS, tipButton, web } from "../helpers/guard-screens.js";
 
 const LIST = "wnd[0]/usr/tblSAPLSE16NSELFIELDS_TC";

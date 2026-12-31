@@ -6,14 +6,14 @@
  * label, SAP-201). Synthetic controls (test/helpers/fiori-fixtures.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv, stepOf } from "../../src/core/guard.js";
-import { assessAction, closestFioriIds, draftChange, noControl, viewHandles } from "../../src/fiori/risk.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5RowOf } from "../../src/fiori/page/rows.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv, stepOf } from "../../../src/guard/guard.js";
+import { assessAction, closestFioriIds, draftChange, noControl, viewHandles } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5RowOf } from "../../../src/surfaces/fiori/page/rows.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 afterEach(removePage);
@@ -128,8 +128,8 @@ describe("the closest ids in a refusal", () => {
 
 describe("the driver's refusal of an id no frame has", () => {
   test("names the closest ids of the screen, for an action and for a look", async () => {
-    const { openFiori } = await import("../contract/methods/fiori.js");
-    const { ORDER_EN } = await import("../contract/scenario.js");
+    const { openFiori } = await import("../../contract/methods/fiori.js");
+    const { ORDER_EN } = await import("../../contract/scenario.js");
     const o = await openFiori(ORDER_EN, "display");
     try {
       const view = await o.driver.look({ compact: true });

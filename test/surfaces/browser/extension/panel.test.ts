@@ -9,7 +9,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const dir = resolve(import.meta.dir, "../../../extension");
+const dir = resolve(import.meta.dir, "../../../../extension");
 const js = readFileSync(resolve(dir, "panel.js"), "utf8");
 const css = readFileSync(resolve(dir, "panel.css"), "utf8");
 const bg = readFileSync(resolve(dir, "background.js"), "utf8");

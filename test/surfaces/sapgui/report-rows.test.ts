@@ -6,11 +6,11 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
 const AREA = "wnd[0]/usr";

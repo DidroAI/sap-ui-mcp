@@ -4,23 +4,23 @@
  * shared full format. Each listed value must be gone from the view, and nothing else may change.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { diffViews } from "../../src/core/diff.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { compact } from "../../src/view/compact.js";
+import { diffViews } from "../../src/view/diff.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { asSource, MASKED, Masker, idNames, masker, maskResult, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/core/mask.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
-import { diagView } from "../../src/diag/view.js";
+import { asSource, MASKED, Masker, idNames, masker, maskResult, parseMaskFields, resetMasker, setMasker, useMasker } from "../../src/mask/mask.js";
+import { DiagDecoder } from "../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen } from "../../src/surfaces/diag/decoder/screen.js";
+import { diagView } from "../../src/surfaces/diag/decoder/view.js";
 import { exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
-import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/screen/format.js";
-import { forAgent, fullView } from "../../src/sapgui/format.js";
-import { orderItems, purchaseOrder } from "../diag/scenarios.js";
+import { FORMAT, inputsOf, maskTest, parseTest, type SapTest } from "../../src/view/format.js";
+import { forAgent, fullView } from "../../src/surfaces/sapgui/format.js";
+import { orderItems, purchaseOrder } from "../surfaces/diag/decoder/scenarios.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { poGeneral, soList } from "../fixtures/fiori-views.js";
-import { screen } from "../sapgui/fixtures.js";
-import { editorLines } from "../../src/webgui/reader.js";
+import { screen } from "../surfaces/sapgui/fixtures.js";
+import { editorLines } from "../../src/surfaces/webgui/reader.js";
 import { WDA_OVP_VIEW } from "../helpers/webdynpro-fixtures.js";
 
 afterEach(() => resetMasker());

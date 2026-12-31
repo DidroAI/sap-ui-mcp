@@ -5,7 +5,7 @@
  * which writes were left for you (the refusals).
  *
  * Every action reaches SAP through a driver's `act`, so the registry hands
- * each driver to `watch` (core/registry.ts), which wraps `act`: the server's
+ * each driver to `watch` (session/registry.ts), which wraps `act`: the server's
  * tools, replays, workflows and SDK scripts are covered alike, and so is an
  * action the server sends itself (the /n that leaves a refused transaction).
  * Refusals never reach a driver: the guard's three places say them here
@@ -29,13 +29,13 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { masker } from "../core/mask.js";
+import { masker } from "../mask/mask.js";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { NormalizedAction } from "../core/action.js";
-import { asJudged, isCommandField, originOf, type Policy, policyFromEnv, writesOn, type WriteMode } from "../core/guard.js";
+import type { NormalizedAction } from "../guard/action.js";
+import { asJudged, isCommandField, originOf, type Policy, policyFromEnv, writesOn, type WriteMode } from "../guard/guard.js";
 import { type Action, type Assessment, type AssessOptions, type Driver, messageOf, type SessionInfo } from "../core/types.js";
-import { parseScreen, savedMessage } from "../screen/screen.js";
+import { parseScreen, savedMessage } from "../view/screen.js";
 
 /** "person": a step a person did while a person recording ran (record/recorder.ts `watch`). */
 export type LedgerVia = "mcp" | "replay" | "sdk" | "person";
@@ -64,7 +64,7 @@ export interface LedgerEntry {
   risk?: string;
   /** It changed or deleted a draft on the server, which the guard ran as no write (Assessment `changesDraft`): it may write. */
   draft?: true;
-  /** Rated no write, and SAP answered it with a new message that says it saved (screen/screen.ts savedMessage): it may have written. */
+  /** Rated no write, and SAP answered it with a new message that says it saved (view/screen.ts savedMessage): it may have written. */
   saved?: true;
   /** What the driver said it did, why it failed, or why the guard refused. */
   note?: string;

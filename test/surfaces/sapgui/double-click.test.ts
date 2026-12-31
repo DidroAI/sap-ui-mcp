@@ -5,14 +5,14 @@
  * "open the item" posted under SAP_WRITE=off. Synthetic screens: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action, Assessment } from "../../src/core/types.js";
-import { parseTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen, SessionFacts, Transport } from "../../src/sapgui/facts.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action, Assessment } from "../../../src/core/types.js";
+import { parseTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen, SessionFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { resolve } from "../../../src/surfaces/sapgui/resolve.js";
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
 const TABLE = "wnd[0]/usr/tblZPOST01TC_ITEMS";

@@ -10,13 +10,13 @@
  * control, page by page, as a person would (`scroll` of the driver); the
  * control stays where the last rows were read.
  *
- * The answer is the method's own view (src/diag/view.ts) of a screen that
+ * The answer is the method's own view (src/surfaces/diag/decoder/view.ts) of a screen that
  * holds only that control.
  */
-import { pickColumns } from "../core/reads.js";
-import { type LookOptions, ActionError } from "../core/types.js";
-import { type DiagControl, type DiagList, type DiagScreen, type DiagTable, type DiagTableRow, type DiagWindow, diagView } from "../diag/index.js";
-import { containerOf } from "../core/reads.js";
+import { pickColumns } from "../../core/reads.js";
+import { type LookOptions, ActionError } from "../../core/types.js";
+import { type DiagControl, type DiagList, type DiagScreen, type DiagTable, type DiagTableRow, type DiagWindow, diagView } from "./decoder/index.js";
+import { containerOf } from "../../core/reads.js";
 import { activeWindow, type Named, namedControl, position, scrollables, shownNodes } from "./plan.js";
 
 export interface RowSource {

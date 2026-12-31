@@ -87,7 +87,7 @@ export function missingWindowsKeys(exists: (key: string) => boolean = regKeyExis
 
 /** The host script shipped with the package: <package>/native-host/host.mjs, from src or dist alike. */
 export function bundledHostScript(): string {
-  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "native-host", "host.mjs");
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "native-host", "host.mjs");
 }
 
 export interface InstallOptions {

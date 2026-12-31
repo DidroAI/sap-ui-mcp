@@ -6,9 +6,9 @@
  * One relay per process (relay.ts), started on first use. Its CDP endpoint is
  * handed to Playwright's `connectOverCDP` like any other Chrome endpoint.
  */
-import { SERVER_VERSION } from "../../core/version.js";
-import type { DoctorCheck } from "../../core/types.js";
-import type { Recorder } from "../../record/recorder.js";
+import { SERVER_VERSION } from "../../../core/version.js";
+import type { DoctorCheck } from "../../../core/types.js";
+import type { Recorder } from "../../../record/recorder.js";
 import { type Brand, brandOfPath, brandOfUserAgent, browserName } from "../brand.js";
 import type { ChromeEndpoint } from "../chrome.js";
 import { allowedOrigins, originAllowed } from "../classify.js";

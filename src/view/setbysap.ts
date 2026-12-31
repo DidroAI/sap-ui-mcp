@@ -14,7 +14,7 @@
  * leaving the object, another object's page may show the same ids).
  */
 import { fieldId, isFioriView, sameControl, SET_BY_SAP, SET_BY_SAP_MEANS, valuesOf } from "./diff.js";
-import { lastSegment } from "./ids.js";
+import { lastSegment } from "../core/ids.js";
 
 /** The actions that enter a value in the control of their id. */
 const ENTRY = new Set(["set", "check", "combo"]);

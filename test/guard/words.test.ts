@@ -1,24 +1,24 @@
 /**
- * The words of core/words.ts as each surface reads them (round 2 of the outside review of v0.6.1, CW1-CW2):
+ * The words of guard/words.ts as each surface reads them (round 2 of the outside review of v0.6.1, CW1-CW2):
  * a cancel word with an object reverses something, a "No" inside a text does not undo a commit word, SAP's
  * "&" mnemonic and decomposed Unicode do not hide a word, and the ways SAP says "log off" end the logon on
  * every surface. A bare Cancel still only leaves the screen. The commit words of SAP-97 (Finalize, Commit, Sign,
  * Transfer, Generate, Convert) on every surface, and in titles and messages.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, merelyUnknown, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, merelyUnknown, policyFromEnv } from "../../src/guard/guard.js";
 import type { Assessment } from "../../src/core/types.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { safeTexts } from "../../src/core/safe-text.js";
-import { commitWord, displayTitle, draftEdit, safeWord } from "../../src/core/words.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control } from "../../src/sapgui/facts.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { screen } from "../sapgui/fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { safeTexts } from "../../src/guard/safe-text.js";
+import { commitWord, displayTitle, draftEdit, safeWord } from "../../src/guard/words.js";
+import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import { screen } from "../surfaces/sapgui/fixtures.js";
+import type { ControlFacts } from "../../src/surfaces/fiori/page/types.js";
 
 const WEB = ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Change Order"', "wnd[0]/tbar[0]/okcd  command-field"];
 const diag = (text: string): DiagScreen =>

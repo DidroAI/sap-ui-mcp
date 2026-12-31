@@ -63,7 +63,7 @@ export class Budget {
  * of its slots, a Map or Set one and one more per 2 entries, a string a quarter and one per 64 characters
  * (an empty one nothing), a buffer one per 64 bytes. What is referred to from several places counts once.
  * Functions count nothing, weak collections one: what they hold is bounded where it is put. Strings are
- * counted by their length, so a string kept must hold no more than its own characters (text.ts keep).
+ * counted by their length, so a string kept must hold no more than its own characters (core/diag-text.ts keep).
  */
 export function heft(root: unknown): number {
   const seen = new Set<object>();

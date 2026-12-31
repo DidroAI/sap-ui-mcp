@@ -3,24 +3,24 @@
  * Access". Lab, SAP GUI and Web GUI, ECC and S/4: in a transaction "/nSMEN" leaves it and answers "Cannot start
  * transaction SMEN" in a popup, while "/n" goes to SAP Easy Access; on Easy Access "/n" goes to SAP's start screen
  * (SAPMSYST 0040), where "/n" does nothing and "/nSMEN" opens Easy Access. So "/n" is sent only in a transaction.
- * The real SAP GUI surface on the fake host (test/sapgui/fixtures.ts) and synthetic answers; no data of any system.
+ * The real SAP GUI surface on the fake host (test/surfaces/sapgui/fixtures.ts) and synthetic answers; no data of any system.
  */
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { asksHome, homeOkcode, normalizeAction, setAsOkcode } from "../../src/core/action.js";
-import { decide, listRefusal, policyFromEnv } from "../../src/core/guard.js";
-import { startScreenNote } from "../../src/core/reads.js";
-import type { LookOptions, Surface, SurfaceName } from "../../src/core/types.js";
-import type { Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { connect } from "../../src/sdk/index.js";
-import { FakeSurface } from "../helpers/fakes.js";
+import { asksHome, homeOkcode, normalizeAction, setAsOkcode } from "../../../src/guard/action.js";
+import { decide, listRefusal, policyFromEnv } from "../../../src/guard/guard.js";
+import { startScreenNote } from "../../../src/core/reads.js";
+import type { LookOptions, Surface, SurfaceName } from "../../../src/core/types.js";
+import type { Screen, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { FORMAT, type SapTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { connect } from "../../../src/sdk/index.js";
+import { FakeSurface } from "../../helpers/fakes.js";
 import { fakeHost, screen, sessions } from "./fixtures.js";
-import { fioriIntentOfOkcode } from "../../src/fiori/open.js";
+import { fioriIntentOfOkcode } from "../../../src/surfaces/fiori/open.js";
 
 async function serve(surfaces: Surface[], env: Record<string, string> = { SAP_WRITE: "off" }) {
   const { server } = createServer({ policy: policyFromEnv(env), surfaces, pollMs: 5 });
@@ -300,8 +300,8 @@ describe("a key SAP GUI does not have (Ctrl+A, INV-06): no write handed to the u
     });
 
   test("the DIAG method says the same, before anything is typed", async () => {
-    const { assessDiag } = await import("../../src/sapgui-diag/index.js");
-    const { screen: diagScreen, win } = await import("../sapgui-diag/fake-driver.js");
+    const { assessDiag } = await import("../../../src/surfaces/diag/index.js");
+    const { screen: diagScreen, win } = await import("../diag/fake-driver.js");
     const s = diagScreen([win({ program: "SAPMM07R", title: "Material Documents", dynpro: "0100", keys: [], elements: [] })]);
     expect(() => assessDiag(s, { do: "key", key: "Control+a" })).toThrow("Control+a is not a key of SAP GUI, so nothing was sent.");
   });
@@ -333,10 +333,10 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI (synthetic pages in Chrom
 </script></body></html>`;
 
   async function open(at: "VA03" | "SMEN" | "S000") {
-    const { webguiView } = await import("../../src/webgui/index.js");
-    const { act, assess } = await import("../../src/webgui/reader.js");
-    const { WebGuiSession } = await import("../../src/webgui/session.js");
-    const { fastWebGuiSession, sharedChrome } = await import("../helpers/shared-chrome.js");
+    const { webguiView } = await import("../../../src/surfaces/webgui/index.js");
+    const { act, assess } = await import("../../../src/surfaces/webgui/reader.js");
+    const { WebGuiSession } = await import("../../../src/surfaces/webgui/session.js");
+    const { fastWebGuiSession, sharedChrome } = await import("../../helpers/shared-chrome.js");
     const context = await (await sharedChrome()).newContext();
     const tab = await context.newPage();
     let place: string = at;

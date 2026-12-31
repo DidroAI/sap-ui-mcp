@@ -1,5 +1,5 @@
 /**
- * The relay between the server and the extension (src/browser/extension/relay.ts, wired up in index.ts):
+ * The relay between the server and the extension (src/surfaces/browser/extension/relay.ts, wired up in index.ts):
  * waiting for the extension, the handshake and its encrypted channel, the side panel's notes, closing,
  * and the CDP it serves Playwright on the extension's tabs. The extension is played by
  * test/helpers/extension-fake.ts; the pairing code itself is in pairing.test.ts.
@@ -13,14 +13,14 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { noSessionHint } from "../../../src/browser/chrome.js";
-import { elsewhereHint, elsewhereStep, extensionDoctor, heldElsewhere, extensionEndpoint, extensionRelay, otherCopies, panelRecording, stopExtensionRelay, versionAtLeast } from "../../../src/browser/extension/index.js";
-import { installNativeHost } from "../../../src/browser/extension/native.js";
-import { FrameCipher, hmac, sessionKey } from "../../../src/browser/extension/pairing.js";
-import { ExtensionRelay, type ExtensionTab } from "../../../src/browser/extension/relay.js";
-import { WebSocket } from "../../../src/browser/extension/ws.js";
-import { Client, CODE, EXT_ORIGIN, FakeExtension, type Msg, realTab, UA } from "../../helpers/extension-fake.js";
-import { SERVER_VERSION } from "../../../src/core/version.js";
+import { noSessionHint } from "../../../../src/surfaces/browser/chrome.js";
+import { elsewhereHint, elsewhereStep, extensionDoctor, heldElsewhere, extensionEndpoint, extensionRelay, otherCopies, panelRecording, stopExtensionRelay, versionAtLeast } from "../../../../src/surfaces/browser/extension/index.js";
+import { installNativeHost } from "../../../../src/surfaces/browser/extension/native.js";
+import { FrameCipher, hmac, sessionKey } from "../../../../src/surfaces/browser/extension/pairing.js";
+import { ExtensionRelay, type ExtensionTab } from "../../../../src/surfaces/browser/extension/relay.js";
+import { WebSocket } from "../../../../src/surfaces/browser/extension/ws.js";
+import { Client, CODE, EXT_ORIGIN, FakeExtension, type Msg, realTab, UA } from "../../../helpers/extension-fake.js";
+import { SERVER_VERSION } from "../../../../src/core/version.js";
 
 /** A CDP client, as Playwright would be. */
 class Cdp {

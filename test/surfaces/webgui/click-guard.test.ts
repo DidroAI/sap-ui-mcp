@@ -3,9 +3,9 @@
  * refuses one exactly where it refuses that action. Synthetic screens in the reader's full format: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { assessAction } from "../../../src/surfaces/webgui/assess.js";
 
 const EN = { language: "EN" };
 const off = policyFromEnv({ SAP_WRITE: "off" });

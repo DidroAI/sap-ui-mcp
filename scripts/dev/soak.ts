@@ -160,8 +160,8 @@ const env: Record<string, string> = {
 if (!env.SAP_CHROME_CDP) throw new Error("SAP_CHROME_CDP is not set: point it at a Chrome with a Web GUI tab that is logged on");
 
 const { createServer } = (await import(existsSync(`${SRC}/src/mcp/server.ts`) ? `${SRC}/src/mcp/server.ts` : `${SRC}/src/server.ts`)) as typeof import("../../src/mcp/server.js");
-const { policyFromEnv } = (await import(`${SRC}/src/core/guard.ts`)) as typeof import("../../src/core/guard.js");
-const { webguiSurface } = (await import(`${SRC}/src/webgui/index.ts`)) as typeof import("../../src/webgui/index.js");
+const { policyFromEnv } = (await import(`${SRC}/src/guard/guard.ts`)) as typeof import("../../src/guard/guard.js");
+const { webguiSurface } = (await import(`${SRC}/src/surfaces/webgui/index.ts`)) as typeof import("../../src/surfaces/webgui/index.js");
 
 // An older server has no "view" option and ignores it.
 const { server } = createServer({ policy: policyFromEnv(env), surfaces: [webguiSurface(env)], ...(view ? { view: view as "diff" | "full" } : {}) });

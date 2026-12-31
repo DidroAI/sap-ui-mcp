@@ -35,8 +35,8 @@ import { chmodSync, closeSync, openSync, readFileSync, renameSync, rmSync, write
 import { connect, createServer as createNetServer, type Socket } from "node:net";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock } from "../core/local.js";
-import type { DoctorCheck } from "../core/types.js";
+import { answers, DaemonUnreachable, type Env, readTokenFile, sendLine, stateDir, underLock } from "../../core/local.js";
+import type { DoctorCheck } from "../../core/types.js";
 import { type ConnectionStatus, type DecodeHealth, HISTORY_LIMIT, type HubOpen, type HubSubscriber, RouterHub } from "./hub.js";
 import { diagPort, listenFix } from "./port.js";
 import type { RouterOptions } from "./router.js";
@@ -49,7 +49,7 @@ export const TRANSPORT = "SAP GUI's DIAG protocol over SAP NI, unencrypted, thro
 
 function packageVersion(): string {
   try {
-    return (JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as { version?: string }).version ?? "unknown";
+    return (JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version?: string }).version ?? "unknown";
   } catch {
     return "unknown";
   }
@@ -454,7 +454,7 @@ export async function runRouter(env: Env, startedBy: string | undefined, err: (l
 /** Starts the router process, detached, for this address. */
 export type SpawnRouter = (address: RouterAddress, env: Env, startedBy: string) => void;
 
-/** The router process's entry (built: dist/sapgui-diag/router-main.js). */
+/** The router process's entry (built: dist/surfaces/diag/router-main.js). */
 export const ROUTER_MAIN = fileURLToPath(new URL(import.meta.url.endsWith(".ts") ? "./router-main.ts" : "./router-main.js", import.meta.url));
 
 /**

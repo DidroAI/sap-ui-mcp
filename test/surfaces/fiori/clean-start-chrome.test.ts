@@ -3,18 +3,18 @@
  * keeps input the launchpad knows of, sends a first open once, and says when SAP Companion's tour covers the page (B9).
  * The structured screen on real OpenUI5 controls: scripts/dev/fiori-structured-screen-ui5.test.ts.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/clean-start-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/clean-start-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { asFresh, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import type { SapTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { parseScreen } from "../../src/screen/screen.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asFresh, policyFromEnv } from "../../../src/guard/guard.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import type { SapTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { parseScreen } from "../../../src/view/screen.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 // window.typed: what an app would hold in its filters, gone only with the page. window.unsaved: the launchpad's dirty
 // flag. window.ask: the page asks before it goes and the launchpad's flag does not say so.

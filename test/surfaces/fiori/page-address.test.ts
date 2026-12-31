@@ -10,15 +10,15 @@
  * Synthetic launchpad, app and pages, modelled on the transcript; no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { ActionError, ObjectNotShown } from "../../src/core/types.js";
-import { addressObject, ui5DeepLink, ui5Landed } from "../../src/fiori/deeplink.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError, ObjectNotShown } from "../../../src/core/types.js";
+import { addressObject, ui5DeepLink, ui5Landed } from "../../../src/surfaces/fiori/deeplink.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const ZERO = "00000000-0000-0000-0000-000000000000";
 const SET = "C_BusinessPartnerCustomer";
@@ -102,8 +102,8 @@ describe("open refuses an address with … (part of it was left out)", () => {
   test("two-way: the marked address sends nothing with writes on or off; the whole address opens with writes off", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/mcp/server.js");
-    const { FakeSurface } = await import("../helpers/fakes.js");
+    const { createServer } = await import("../../../src/mcp/server.js");
+    const { FakeSurface } = await import("../../helpers/fakes.js");
     for (const write of ["off", "on"]) {
       const fiori = new FakeSurface("fiori");
       fiori.add({ id: "chrome:1", system: "XYZ", transaction: "Customer-manage" }, { view: "FIORI  Customer-manage  system XYZ/100\nPAGE List (#Customer-manage&/)" });
@@ -535,8 +535,8 @@ describe("an open that showed SAP's message page in place of its object: no erro
   const server = async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/mcp/server.js");
-    const { FakeSurface } = await import("../helpers/fakes.js");
+    const { createServer } = await import("../../../src/mcp/server.js");
+    const { FakeSurface } = await import("../../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add(
       { id: "chrome:1", system: "XYZ", transaction: "Customer-manage" },
@@ -590,14 +590,14 @@ describe("an open that showed SAP's message page in place of its object: no erro
 describe("otherObject: the object page shows another object than the address asked for", () => {
   const asked = (app: string) => addressObject(app) as NonNullable<ReturnType<typeof addressObject>>;
   test("the same object, its keys written another way: none", async () => {
-    const { otherObject } = await import("../../src/fiori/deeplink.js");
+    const { otherObject } = await import("../../../src/surfaces/fiori/deeplink.js");
     expect(otherObject(asked(short("17100013")), `/${full("17100013")}`)).toBeUndefined();
     expect(otherObject(asked("#SalesOrder-manageV2&/SalesOrderManage('5636')"), "/SalesOrderManage(SalesOrder='5636',IsActiveEntity=true)")).toBeUndefined();
     expect(otherObject(asked("#X-manage&/A(ID=guid'0A1B2C3D-0000-0000-0000-000000000001')"), "/A(ID=guid'0a1b2c3d-0000-0000-0000-000000000001')")).toBeUndefined();
     expect(otherObject(asked("#X-manage&/A(N=5L)"), "/A(N=5)")).toBeUndefined();
   });
   test("another key, or a draft where the saved object was asked for: both named", async () => {
-    const { otherObject } = await import("../../src/fiori/deeplink.js");
+    const { otherObject } = await import("../../../src/surfaces/fiori/deeplink.js");
     expect(otherObject(asked(short("17100013")), `/${full("17100012")}`)).toEqual({ shown: `${SET} BusinessPartner=17100012`, asked: "BusinessPartner=17100013" });
     expect(otherObject(asked(`#Customer-manage&/${full("1")}`), `/${SET}(BusinessPartner='1',DraftUUID=guid'0a1b2c3d-0000-0000-0000-000000000001',IsActiveEntity=false)`)).toEqual({
       shown: `${SET} BusinessPartner=1 (a draft)`,
@@ -605,7 +605,7 @@ describe("otherObject: the object page shows another object than the address ask
     });
   });
   test("an object of another entity set (an item's page): not compared", async () => {
-    const { otherObject } = await import("../../src/fiori/deeplink.js");
+    const { otherObject } = await import("../../../src/surfaces/fiori/deeplink.js");
     expect(otherObject(asked("#X-manage&/A(K='1')/to_B(K='1',P='2')"), "/C_B(K='1',P='3')")).toBeUndefined();
   });
 });

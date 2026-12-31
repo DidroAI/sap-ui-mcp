@@ -11,17 +11,17 @@
  * one whose title lacks "(Exclusive)") may commit the program's database work at each step: with writes off the
  * agent only reads it.
  */
-import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { CLASSIC_DEBUGGER_PROGRAM, isDebuggerScreen } from "../core/words.js";
+import { ActionError, type Action, type Assessment } from "../../core/types.js";
+import { CLASSIC_DEBUGGER_PROGRAM, isDebuggerScreen } from "../../guard/words.js";
 import type { Control, DebuggerFacts, Screen } from "./facts.js";
-import { vkeyNumber } from "./keys.js";
+import { vkeyNumber } from "../../core/sapgui-keys.js";
 import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./table.js";
 
 /** How long a stop stays the agent's without the server seeing it (index.ts OWN_MS), in seconds. */
 export const OWN_SECONDS = 60;
 
-// The debugger's programs, new (RSTPDAMAIN) and classic (SAPMSSY3), are shared with Web GUI (core/words.ts).
-export { DEBUGGER_PROGRAM } from "../core/words.js";
+// The debugger's programs, new (RSTPDAMAIN) and classic (SAPMSSY3), are shared with Web GUI (guard/words.ts).
+export { DEBUGGER_PROGRAM } from "../../guard/words.js";
 
 export const isClassicDebugger = (screen: Pick<Screen, "program">): boolean => screen.program.trim().toUpperCase() === CLASSIC_DEBUGGER_PROGRAM;
 export const isDebugger = (screen: Pick<Screen, "program">): boolean => isDebuggerScreen(screen.program);

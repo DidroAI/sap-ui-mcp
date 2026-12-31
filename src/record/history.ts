@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { NormalizedAction } from "../core/action.js";
+import type { NormalizedAction } from "../guard/action.js";
 import type { screenOf } from "../mcp/structured.js";
 
 export interface HistoryEntry {

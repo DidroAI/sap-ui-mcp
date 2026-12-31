@@ -9,12 +9,12 @@
  * synthetic (test/helpers/fiori-fixtures.ts), no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FakeControl, type FakeEl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
-import { launchpadWorld as world } from "../helpers/fiori-tabs.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { FakeControl, type FakeEl, installPage, marked, removePage } from "../../helpers/fiori-fixtures.js";
+import { launchpadWorld as world } from "../../helpers/fiori-tabs.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(() => removePage());
 

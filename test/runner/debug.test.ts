@@ -9,7 +9,7 @@ import { dirname, join, resolve } from "node:path";
 import { testCommand, type TestCommandOptions } from "../../src/runner/cli.js";
 import { agentCommand, type AgentContext } from "../../src/cli/agent.js";
 import { type Daemon, startDaemon } from "../../src/cli/daemon.js";
-import { resetMasker } from "../../src/core/mask.js";
+import { resetMasker } from "../../src/mask/mask.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 

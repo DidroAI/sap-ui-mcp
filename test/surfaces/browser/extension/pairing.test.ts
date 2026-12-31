@@ -1,5 +1,5 @@
 /**
- * The pairing code (src/browser/extension/pairing.ts): its form, its MAC, the file it is kept in.
+ * The pairing code (src/surfaces/browser/extension/pairing.ts): its form, its MAC, the file it is kept in.
  *
  * It is read in three places that cannot share code: the server, the extension (extension/code.js)
  * and its helper (native-host/host.mjs, copied alone next to the pairing file). They must agree on
@@ -9,10 +9,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, resolve } from "node:path";
-import { extensionPairCommand } from "../../../src/browser/extension/index.js";
-import * as server from "../../../src/browser/extension/pairing.js";
-import { CODE_LENGTH, formatCode, generateCode, hmac, normalizeCode, pairingFile, readOrCreateCode, sameSecret } from "../../../src/browser/extension/pairing.js";
-import { CODE } from "../../helpers/extension-fake.js";
+import { extensionPairCommand } from "../../../../src/surfaces/browser/extension/index.js";
+import * as server from "../../../../src/surfaces/browser/extension/pairing.js";
+import { CODE_LENGTH, formatCode, generateCode, hmac, normalizeCode, pairingFile, readOrCreateCode, sameSecret } from "../../../../src/surfaces/browser/extension/pairing.js";
+import { CODE } from "../../../helpers/extension-fake.js";
 
 const cleanup: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -91,7 +91,7 @@ interface Pairing {
   CODE_LENGTH: number;
 }
 // A path in a variable: tsc does not look for the types of these plain .js files.
-const load = (rel: string) => import(resolve(import.meta.dir, "../..", rel)) /* rel: from test/ */ as Promise<Pairing>;
+const load = (rel: string) => import(resolve(import.meta.dir, "../../..", rel)) /* rel: from test/ */ as Promise<Pairing>;
 
 const VECTORS: [input: string, normalized: string, formatted: string][] = [
   ["", "", ""],

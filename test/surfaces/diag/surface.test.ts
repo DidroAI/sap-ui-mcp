@@ -5,12 +5,12 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import type { Transport } from "../../src/sapgui/facts.js";
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, cellPoint, findTarget, greyedRefusal, noTargetText, resolveTarget, sapguiDiagSurface, typedMisses, withTyped } from "../../src/sapgui-diag/index.js";
-import { diagView } from "../../src/diag/index.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { elem, elementList, END, idItem, keys, message, RESET, screenHead, sessionInfo, windowStart } from "../diag/build.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, cellPoint, findTarget, greyedRefusal, noTargetText, resolveTarget, sapguiDiagSurface, typedMisses, withTyped } from "../../../src/surfaces/diag/index.js";
+import { diagView } from "../../../src/surfaces/diag/decoder/index.js";
+import { buildRoute, niFrame } from "../../../src/surfaces/diag/router.js";
+import { elem, elementList, END, idItem, keys, message, RESET, screenHead, sessionInfo, windowStart } from "./decoder/build.js";
 
 function el(e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement {
   return { kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e } as DiagElement;

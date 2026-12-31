@@ -36,7 +36,7 @@ import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, posix, win32 } from "node:path";
-import { NotOpenYet } from "../core/types.js";
+import { NotOpenYet } from "../../core/types.js";
 import { type Brand, BRAND_NAMES, brandOfPath } from "./brand.js";
 import { originOf } from "./classify.js";
 
@@ -44,7 +44,7 @@ type Env = Record<string, string | undefined>;
 
 export type BrowserMode = "launch" | "attach" | "extension";
 
-/** `SAP_BROWSER`: launch (default), attach, or extension (src/browser/extension/). */
+/** `SAP_BROWSER`: launch (default), attach, or extension (src/surfaces/browser/extension/). */
 export function browserMode(env: Env): BrowserMode {
   const raw = (env.SAP_BROWSER ?? "").trim().toLowerCase();
   if (!raw || raw === "launch") return "launch";

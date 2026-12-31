@@ -27,20 +27,20 @@ export const STUCK_MIN_MS = 15_000;
 
 /**
  * The lines of a view that say so: a NOTE or FRAME line the surface wrote, at the start of a line, as the guard's
- * own check reads it (screen/screen.ts stillWorking). A control's line starts with its id, so no text of the SAP
+ * own check reads it (view/screen.ts stillWorking). A control's line starts with its id, so no text of the SAP
  * screen (a field's value, a list cell) is taken for the server's words.
  */
 const VIEW_SAYS: [Dead, RegExp][] = [
-  // Web GUI's lock (webgui/index.ts STILL_WORKING), Web Dynpro's and DIAG's pending step.
+  // Web GUI's lock (surfaces/webgui/index.ts STILL_WORKING), Web Dynpro's and DIAG's pending step.
   ["busy", /^NOTE SAP is still working on a step/m],
-  // fiori/open.ts blankPageNote and FRAME_NOT_LOADED; webdynpro/view.ts.
+  // surfaces/fiori/open.ts blankPageNote and FRAME_NOT_LOADED; surfaces/webdynpro/view.ts.
   ["blank", /^NOTE the page shows nothing yet/m],
   ["blank", /^NOTE the screen could not be read \(still loading\?\)/m],
   ["blank", /^FRAME Web Dynpro app[^\n]*: its frame has not loaded yet/m],
 ];
 
 /**
- * Where an answer's own words start: after the line of a call that waited for another (queue.ts waitedLine), after
+ * Where an answer's own words start: after the line of a call that waited for another (core/queue.ts waitedLine), after
  * "Not run: ", or after a batch's "Ran 2 of 3 actions. Stopped: action 3 ({...}) failed: " (the action is the
  * agent's own JSON, up to the first ") failed: " or ") did not run: "). Nothing of the SAP screen comes before it.
  * Or in the reason of an action that ran and whose screen could not be read (answers.ts unreadAfter): after the
@@ -53,13 +53,13 @@ const starts = (words: string): RegExp => new RegExp(HEAD + words);
 
 /** The errors of a call that say so, where the answer starts. */
 const ANSWER_SAYS: [Dead, RegExp][] = [
-  // An action refused while SAP works (act-engine.ts unsettledText, webgui/running.ts and session.ts, sapgui-diag), SAP GUI's busy session.
+  // An action refused while SAP works (act-engine.ts unsettledText, surfaces/webgui/running.ts and session.ts, surfaces/diag), SAP GUI's busy session.
   ["busy", starts(String.raw`SAP is still working on (?:a step sent before|the step sent \d+ s ago|the step before this one|the last step)\b`)],
   ["busy", starts("SAP GUI is still busy with the last step")],
-  // browser/frozen.ts: TabFrozen, and frozenText for an action that was not sent or whose fate is not known.
+  // surfaces/browser/frozen.ts: TabFrozen, and frozenText for an action that was not sent or whose fate is not known.
   ["frozen", starts(String.raw`The tab does not answer \(no answer for \d+ s\)`)],
   ["frozen", starts("The tab stopped answering while ")],
-  // webdynpro/driver.ts.
+  // surfaces/webdynpro/driver.ts.
   ["blank", starts(String.raw`The Web Dynpro screen could not be read \(still loading\?\)`)],
 ];
 

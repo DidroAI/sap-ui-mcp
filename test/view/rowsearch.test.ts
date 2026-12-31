@@ -6,12 +6,12 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { compact } from "../../src/core/compact.js";
-import { searchView } from "../../src/core/query.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { readRows, type RowSource } from "../../src/core/rows.js";
+import { compact } from "../../src/view/compact.js";
+import { searchView } from "../../src/view/query.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { readRows, type RowSource } from "../../src/view/rows.js";
 import { VIEW_BUDGET } from "../../src/core/reads.js";
-import { hasRows, SHOWN_ROWS, searchRows, termsOf } from "../../src/core/rowsearch.js";
+import { hasRows, SHOWN_ROWS, searchRows, termsOf } from "../../src/view/rowsearch.js";
 import type { LookOptions } from "../../src/core/types.js";
 import { connect } from "../../src/sdk/session.js";
 import { createServer } from "../../src/mcp/server.js";
@@ -208,7 +208,7 @@ describe("sap_look with id and query reads past the rows in view, and acts on no
   test("a table control: the rows that match, among all its rows", async () => {
     const src = table();
     const gui = new FakeSurface("sapgui");
-    // The fake reads rows from the synthetic table as SAP GUI's driver does (core/rows.ts readRows): a promise in its place.
+    // The fake reads rows from the synthetic table as SAP GUI's driver does (view/rows.ts readRows): a promise in its place.
     const lookId = (o: LookOptions) => (o.rows ? src.block().then((before) => readRows(src, T, o.rows?.from ?? 0, o.rows?.to ?? 0, undefined, before)) : compact(src.screen()));
     gui.add({ id: "sapgui:/app/con[0]/ses[0]", system: "XYZ", transaction: "ZTOL" }, { view: compact(src.screen()), lookId: lookId as unknown as (o: LookOptions) => string });
     const { server } = createServer({ policy: policyFromEnv({ SAP_WRITE: "off" }), surfaces: [gui], pollMs: 5 });
@@ -380,7 +380,7 @@ describe("the SDK's look with id, query and rows searches those rows, as sap_loo
 /**
  * A Web GUI table control of 75 columns that draws 13 at a time (0 and 1 fixed, then 11 from `start`), as MIGO's
  * item table does: Web GUI draws only the columns in view, and no cell in a blank line. `items` are the rows that hold
- * something; the others are blank. A read with "cols" scrolls sideways to them first (webgui/lists.ts columnsIntoView),
+ * something; the others are blank. A read with "cols" scrolls sideways to them first (surfaces/webgui/lists.ts columnsIntoView),
  * unless `fixed` (a Web GUI that does not let the server scroll).
  */
 const MIGO = "wnd[0]/usr/subITEMS/tblSAPLMIGOTV_GOITEM";

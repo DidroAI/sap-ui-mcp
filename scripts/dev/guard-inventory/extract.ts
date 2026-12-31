@@ -19,9 +19,9 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { actWord, commitWord } from "../../../src/core/words.js";
+import { actWord, commitWord } from "../../../src/guard/words.js";
 import { type Capture, diagFcodeBoxes, diagItems, diagKeys, fioriItems, type Item, menusFromSapgui, type Method, plain, sapguiItems, screenKeys, urlLanguage, wdaItems, webguiItems } from "./judge.js";
-import type { MenuEntry } from "../../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 const METHODS: Method[] = ["webgui", "sapgui", "diag", "fiori", "webdynpro"];
 

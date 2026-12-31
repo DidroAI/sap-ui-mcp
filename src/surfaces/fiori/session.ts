@@ -1,8 +1,8 @@
 /** Which session a launchpad tab is: its system, client and user, and whether it is logged on. */
 import type { Page } from "playwright-core";
 import { within } from "../browser/tab.js";
-import { type InnerApp, type SessionInfo } from "../core/types.js";
-import { decodeIntent, startGuiTcodes } from "../core/guard.js";
+import { type InnerApp, type SessionInfo } from "../../core/types.js";
+import { decodeIntent, startGuiTcodes } from "../../guard/guard.js";
 import { ui5Info, type Ui5Info } from "./page/shell.js";
 
 /** What the top frame knows about itself; never throws, never waits long. */

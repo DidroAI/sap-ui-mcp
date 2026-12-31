@@ -6,19 +6,19 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { Registry } from "../../src/session/registry.js";
 import { Ledger } from "../../src/act/ledger.js";
 import { staticFacts } from "../../src/record/code-checks.js";
 
 import { checkCode, codePath, commitCalls, registerCodeTools } from "../../src/mcp/code-tools.js";
 import { exportSapTs } from "../../src/record/export/sap-ts.js";
-import { serializeTest } from "../../src/screen/format.js";
+import { serializeTest } from "../../src/view/format.js";
 import { Recorder, recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { resolveConfig } from "../../src/runner/config.js";
 import { runIsolatedWorkflow, workflowEnv } from "../../src/runner/isolated-workflow.js";
 import { workflowRevisionPath } from "../../src/runner/workflow.js";
-import { callOf } from "../../src/screen/code.js";
+import { callOf } from "../../src/view/code.js";
 import { LOCK_FORMAT } from "../../src/sdk/lock.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -323,7 +323,7 @@ describe("commit parity", () => {
   });
 
   test("a key or a press named by a button's text is that button's press: a write when the text says one", async () => {
-    // SAP GUI and Web GUI press the one button with that text (core/action.ts buttonText, sapgui buttonOfKey, webgui meantAction).
+    // SAP GUI and Web GUI press the one button with that text (guard/action.ts buttonText, sapgui buttonOfKey, webgui meantAction).
     const one = async (line: string) => commitCalls(wrap(`  await sap.okcode("/nVL02N");\n${line}`));
     expect(await one('  await sap.key("Post Goods Issue");')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);
     expect(await one('  await sap.act({ do: "key", key: "Post Goods Issue" });')).toEqual(['line 5: key "Post Goods Issue" (the button: post)']);

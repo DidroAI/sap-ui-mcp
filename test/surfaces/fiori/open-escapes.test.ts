@@ -6,12 +6,12 @@
  * Not checked on a live launchpad.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, decodeIntent, leavesTransaction, listRefusal, policyFromEnv, startGuiTcodes, startWdaApps } from "../../src/core/guard.js";
-import type { Action, Driver, SessionInfo } from "../../src/core/types.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { parseTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, decodeIntent, leavesTransaction, listRefusal, policyFromEnv, startGuiTcodes, startWdaApps } from "../../../src/guard/guard.js";
+import type { Action, Driver, SessionInfo } from "../../../src/core/types.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { parseTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
 
 /** `s` with every character %-escaped, `n` times over ("E" twice: "%2545"). */
 function escaped(s: string, n: number): string {

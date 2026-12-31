@@ -5,8 +5,8 @@
  * until a key sends it (pending input).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { cellMetrics, cellPoint } from "../../src/surfaces/diag/geometry.js";
 import { contract } from "./contract.js";
 import { AREA, diag, FILTER, openDiag, SIZE } from "./methods/diag.js";
 import { ORDER_EN } from "./scenario.js";

@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const lib = readFileSync(join(import.meta.dir, "../../src/sapgui-diag/ps/input-lib.ps1"), "utf8");
+const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/diag/ps/input-lib.ps1"), "utf8");
 
 describe("keyboard host", () => {
   test("navigation keys go as extended keys: Shift+End must select, or set types after the old value", () => {
@@ -84,7 +84,7 @@ describe("keyboard host: the wheel and the dropdown", () => {
 describe("input host", () => {
   test("buttons reads the frame of a session window it checked (Session-Windows), as every other op", async () => {
     const { readFileSync } = await import("node:fs");
-    const lib = readFileSync(new URL("../../src/sapgui-diag/ps/input-lib.ps1", import.meta.url), "utf8");
+    const lib = readFileSync(new URL("../../../src/surfaces/diag/ps/input-lib.ps1", import.meta.url), "utf8");
     const op = lib.split("\n").find((l) => l.includes("$op -eq 'buttons'")) ?? "";
     expect(op).toContain("Session-Windows ([long]$req['session'])");
     expect(op).not.toContain("[IntPtr][long]$req['session']");

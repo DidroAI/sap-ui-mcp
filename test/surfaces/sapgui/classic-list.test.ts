@@ -10,19 +10,19 @@
  * the action on the cell, and that is the action sent. Synthetic screens: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { scrollAddition } from "../../src/core/reads.js";
-import { readRows } from "../../src/core/rows.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import { listHint } from "../../src/core/views.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { fullView } from "../../src/sapgui/format.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { listSource, listView, ME2L } from "../fixtures/lists.js";
-import { on, one } from "../helpers/sapgui-one-screen.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { compact } from "../../../src/view/compact.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { scrollAddition } from "../../../src/core/reads.js";
+import { readRows } from "../../../src/view/rows.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import { listHint } from "../../../src/view/views.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { fullView } from "../../../src/surfaces/sapgui/format.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { listSource, listView, ME2L } from "../../fixtures/lists.js";
+import { on, one } from "../../helpers/sapgui-one-screen.js";
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
 
@@ -410,7 +410,7 @@ describe("SAP-143: one row numbering for a classic list in SAP GUI's view and in
     expect(head).toContain("47 lines below its title rows (visible 16, first 20;");
     expect(head).toContain('rows here are screen rows, as cell ids count them: usr/lbl[col,row]');
     expect(head).toContain('The list is scrolled 20 lines down: "rows" numbers its rows as with the list at its top, where a row here below the title rows is 20 more');
-    // Said once per screen, then short (core/views.ts).
+    // Said once per screen, then short (view/views.ts).
     expect(listHint(head)?.parts[0]).toBe("screen rows");
     expect(listHint(compact(listView(ME2L, 0)).split("\n").find((l) => l.startsWith("usr  list  ")) ?? "")?.parts[0]).toBe("rows numbered as the screen shows them with the list at its top");
   });

@@ -2,15 +2,15 @@
  * A new server process connects to a Chrome one of whose tabs does not answer (SAP-235): Playwright attaches to every
  * tab and waits for each, so the connection times out. The answer names the tab that holds, and says what to do.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/browser/frozen-connect-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/browser/frozen-connect-chrome.test.ts
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BrowserContext, chromium } from "playwright-core";
-import { chromeTabs, connectWait, disconnectChrome, frozenTabs } from "../../src/browser/chrome.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
+import { chromeTabs, connectWait, disconnectChrome, frozenTabs } from "../../../src/surfaces/browser/chrome.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const cleanups: (() => Promise<unknown> | unknown)[] = [];

@@ -3,12 +3,12 @@
  * SAP_WRITE=off. Pure: screens are built here as the page reader gives them (page.ts), no Chrome.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv, unknownEffect } from "../../src/core/guard.js";
-import { ActionError, type Assessment } from "../../src/core/types.js";
-import { assessWda, dropdownAsCombo, hotkeyPress, type WdaJudgeContext } from "../../src/webdynpro/assess.js";
-import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
-import { RULES, sidTail } from "../../src/webdynpro/risk.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv, unknownEffect } from "../../../src/guard/guard.js";
+import { ActionError, type Assessment } from "../../../src/core/types.js";
+import { assessWda, dropdownAsCombo, hotkeyPress, type WdaJudgeContext } from "../../../src/surfaces/webdynpro/assess.js";
+import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../../src/surfaces/webdynpro/page.js";
+import { RULES, sidTail } from "../../../src/surfaces/webdynpro/risk.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });

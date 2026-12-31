@@ -6,12 +6,12 @@
  *   expect(order.SoldToParty).toBe("17100001");
  *
  * GET only, with writes on or off; SDK only, never an MCP tool. Each request goes normalise → assess (by the service's
- * $metadata, read once per `odata()` object) → guard (core/guard.ts decideOData) → the tab's fetch (browser/odata.ts),
- * and is written to the ledger, refused or not. What comes back is masked (core/mask.ts `data`): with SAP_MASK_FIELDS,
+ * $metadata, read once per `odata()` object) → guard (guard/guard.ts decideOData) → the tab's fetch (surfaces/browser/odata.ts),
+ * and is written to the ledger, refused or not. What comes back is masked (mask/mask.ts `data`): with SAP_MASK_FIELDS,
  * a listed property reads "[masked]".
  */
-import { decideOData, type Policy } from "../core/guard.js";
-import { MASKED, masker } from "../core/mask.js";
+import { decideOData, type Policy } from "../guard/guard.js";
+import { MASKED, masker } from "../mask/mask.js";
 import { assessOData, metadataRequest, normalizeOData, type ODataAssessment, type ODataKind, type ODataMetadata, type ODataRequest, parseMetadata, segmentName } from "../core/odata.js";
 import type { Driver, ODataAnswer, SessionInfo } from "../core/types.js";
 import { ledgerOf } from "./ledger.js";
@@ -108,7 +108,7 @@ export class OData {
   }
 
   /**
-   * How a request shows in the ledger and in errors, masked (core/mask.ts): its address (`odataPath`), and a text about
+   * How a request shows in the ledger and in errors, masked (mask/mask.ts): its address (`odataPath`), and a text about
    * it. Where a key property may be listed (one of the service's is, or its $metadata is not read yet), every value of
    * the path below the root is hidden, a key written without its name too, also where a refusal or SAP repeats it.
    */

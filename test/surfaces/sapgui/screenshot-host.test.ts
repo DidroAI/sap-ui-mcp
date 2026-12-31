@@ -3,20 +3,20 @@
  * functions that call SAP GUI (G, T) read that window instead. The host says where the user area and the window's
  * other parts are, and whether the area scrolls; a field scrolled out of it, which keeps a place over the toolbar,
  * gets no box there (SAP-38 N). Without a scrollbar, or with a part SAP GUI gives no place, the box stays. Runs where
- * a PowerShell is on the path (the CI runners); the whole host against a fake SAP GUI is test/sapgui/e2e.mjs.
+ * a PowerShell is on the path (the CI runners); the whole host against a fake SAP GUI is test/surfaces/sapgui/e2e.mjs.
  * Made-up names.
  */
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { Masker, parseMaskFields } from "../../src/core/mask.js";
-import { decodePng, encodePng, type Pixels } from "../../src/core/png-box.js";
-import { boxSapGui, type SapGuiMask } from "../../src/sapgui/mask.js";
+import { Masker, parseMaskFields } from "../../../src/mask/mask.js";
+import { decodePng, encodePng, type Pixels } from "../../../src/core/png-box.js";
+import { boxSapGui, type SapGuiMask } from "../../../src/surfaces/sapgui/mask.js";
 
 const shell = process.platform === "win32" ? "powershell.exe" : Bun.which("pwsh");
 
 const SCRIPT = String.raw`
 $ErrorActionPreference = 'Stop'
-$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/sapgui/ps/host-lib.ps1'), [ref]$null, [ref]$null)
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1'), [ref]$null, [ref]$null)
 $want = 'New-List', 'Rel', 'Screen-Rect', 'Mask-Walk', 'Shot-Mask'
 foreach ($f in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) { if ($want -contains $f.Name) { Invoke-Expression $f.Extent.Text } }
 foreach ($s in $ast.FindAll({ param($x) $x -is [System.Management.Automation.Language.AssignmentStatementAst] -and $x.Left.Extent.Text -eq '$MASK_TYPES' }, $false)) { Invoke-Expression $s.Extent.Text }

@@ -1,6 +1,6 @@
 /**
  * The real extension in a real Chromium of its own, against made-up SAP systems: what the *-chrome.test.ts files of
- * test/browser/extension/ start from. Each ExtensionInChromium has its own relay and SAP sites on ports the system
+ * test/surfaces/browser/extension/ start from. Each ExtensionInChromium has its own relay and SAP sites on ports the system
  * gives, and in one temp folder its own browser profile, home folder (pairing code) and keychain: the files run at the
  * same time in different processes and share nothing.
  *
@@ -22,9 +22,9 @@ import { createServer as createTcpServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { EXTENSION_IDS, installNativeHost } from "../../src/browser/extension/native.js";
-import { readOrCreateCode } from "../../src/browser/extension/pairing.js";
-import { ExtensionRelay } from "../../src/browser/extension/relay.js";
+import { EXTENSION_IDS, installNativeHost } from "../../src/surfaces/browser/extension/native.js";
+import { readOrCreateCode } from "../../src/surfaces/browser/extension/pairing.js";
+import { ExtensionRelay } from "../../src/surfaces/browser/extension/relay.js";
 
 /** The extension pages' chrome.* API, as the tests call it from the panel page. */
 declare const chrome: {

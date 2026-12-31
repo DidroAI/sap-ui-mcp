@@ -7,14 +7,14 @@
  */
 import { describe, expect, spyOn, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { COVERED, MINIMISED, screenshotTab, WINDOW_HINT, type WindowAccess, windowAccess, windowCheck, windowNote } from "../../src/browser/window.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiActInFrame } from "../../src/webgui/index.js";
-import { RESTORED_LOOK } from "../../src/fiori/driver.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { fastWebGuiFrame } from "../helpers/shared-chrome.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import { COVERED, MINIMISED, screenshotTab, WINDOW_HINT, type WindowAccess, windowAccess, windowCheck, windowNote } from "../../../src/surfaces/browser/window.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiActInFrame } from "../../../src/surfaces/webgui/index.js";
+import { RESTORED_LOOK } from "../../../src/surfaces/fiori/driver.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { fastWebGuiFrame } from "../../helpers/shared-chrome.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 function fake(reach: ReturnType<WindowAccess["reach"]>, state: string | Error) {
   const sent: { method: string; params?: Record<string, unknown> }[] = [];

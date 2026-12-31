@@ -13,7 +13,7 @@ import type { DoctorCheck, Surface } from "../core/types.js";
 import { AGENTS, type Ctx, sharedSkills } from "./agents.js";
 import { orderRoutes, probeRoute, type RouteState, routeBlock, routesOf, surfacesOf, writeMode, writesBlock } from "./route.js";
 import type { SkillDrift } from "./skills.js";
-import { diagNotStarted } from "../sapgui-diag/remote-session.js";
+import { diagNotStarted } from "../surfaces/diag/remote-session.js";
 
 const AREAS: Record<string, string> = {
   webgui: "Browser: Web GUI, Fiori, Web Dynpro",

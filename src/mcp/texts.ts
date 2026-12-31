@@ -1,6 +1,6 @@
 /** What the server's instructions and answers say about writes, sessions and systems. */
-import { CONFIRM_REMOVED, type Policy, writesOn } from "../core/guard.js";
-import type { ExtensionSystem } from "../browser/extension/relay.js";
+import { CONFIRM_REMOVED, type Policy, writesOn } from "../guard/guard.js";
+import type { ExtensionSystem } from "../surfaces/browser/extension/relay.js";
 import { type SessionInfo, type Surface } from "../core/types.js";
 import { codeToolsOn } from "./code-tools.js";
 

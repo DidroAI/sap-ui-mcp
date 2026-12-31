@@ -6,9 +6,9 @@
  * refusal itself stays: the server cannot judge a cell it did not read. Synthetic view, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { assessAction } from "../../../src/surfaces/webgui/assess.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 

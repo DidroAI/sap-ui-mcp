@@ -1,6 +1,6 @@
 /**
  * A very small stand-in for SAPUI5 and the DOM, enough for the in-page
- * functions of src/fiori/page/look.ts to run under bun test. Synthetic: no SAP data.
+ * functions of src/surfaces/fiori/page/look.ts to run under bun test. Synthetic: no SAP data.
  */
 
 type Props = Record<string, unknown>;

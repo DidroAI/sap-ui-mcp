@@ -10,7 +10,7 @@
  * (its stable id, else its label) before it marks anything: the
  * control acted on is the one the view named.
  */
-import { carriesMatcher, matchNamed } from "../core/match.js";
+import { carriesMatcher, matchNamed } from "../../core/match.js";
 import type { WdaKind } from "./page.js";
 
 /** The attribute that marks the element to act on. */

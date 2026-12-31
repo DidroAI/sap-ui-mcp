@@ -7,11 +7,11 @@
  * rows: the agent read rows 6-9 again. Synthetic controls (test/helpers/fiori-fixtures.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { diffViews } from "../../src/core/diff.js";
-import { FakeControl, FakeEl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { diffViews } from "../../../src/view/diff.js";
+import { FakeControl, FakeEl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 

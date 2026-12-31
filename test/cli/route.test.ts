@@ -3,7 +3,7 @@
  * sign-in, attached, first screen read, and the one next action of each, for the SAP window
  * (launch), your Chrome over CDP (attach), the Chrome extension and SAP GUI scripting. The
  * browser routes run on FakeSurface (test/helpers/fakes.ts), SAP GUI scripting on the fake SAP GUI host
- * (test/sapgui/fixtures.ts). Then doctor and setup show it, with the write mode.
+ * (test/surfaces/sapgui/fixtures.ts). Then doctor and setup show it, with the write mode.
  *
  * The DIAG network reader is not covered: it is not a route yet (src/cli/route.ts).
  */
@@ -15,17 +15,17 @@ import { doctorReport } from "../../src/cli/doctor.js";
 import { ASK_AGENT, browserRoute, chosenRoute, PAIR_STEP, probeRoute, readOf, type RouteState, routeBlock, routesOf, routeText, writeMode, writesBlock } from "../../src/cli/route.js";
 import { setupCommand } from "../../src/cli/setup.js";
 import { NotOpenYet, type Surface } from "../../src/core/types.js";
-import type { Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { doctor, SCRIPTING_OFF, sapguiSurface } from "../../src/sapgui/index.js";
+import type { Screen, SessionsFacts, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { doctor, SCRIPTING_OFF, sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import { endedView } from "../../src/webgui/index.js";
-import { fakeHost, sessions as guiSessions } from "../sapgui/fixtures.js";
-import { FIORI_LOGGED_OFF } from "../../src/fiori/session.js";
+import { endedView } from "../../src/surfaces/webgui/index.js";
+import { fakeHost, sessions as guiSessions } from "../surfaces/sapgui/fixtures.js";
+import { FIORI_LOGGED_OFF } from "../../src/surfaces/fiori/session.js";
 
 const VA03 = 'TRANSACTION VA03  PROGRAM SAPMV45A  SCREEN 0102  SYSTEM ABA (800)\nWINDOW wnd[0]  "Display Sales Order: Initial Screen"\nwnd[0]/usr/ctxtVBAK-VBELN  field  Order = ""  (edit)';
 const LOGON = 'TRANSACTION   PROGRAM SAPMSYST  SCREEN \nWINDOW wnd[0]  "Logon"\nNOTE this is the SAP logon screen. This server never logs on; log on yourself, then ask again.';
-/** Web GUI's own view of a tab whose session ended, with the page text of test/webgui/waits.test.ts. */
+/** Web GUI's own view of a tab whose session ended, with the page text of test/surfaces/webgui/waits.test.ts. */
 const ENDED = endedView("Goodbye. You have been logged off.");
 const FIORI = "FIORI  SalesOrder-display  system S4H/100  user TESTER\nPAGE Sales Order 4711 (#SalesOrder-display)\nHeader";
 const FIORI_PASSWORD =
@@ -278,7 +278,7 @@ describe("SAP_ALLOW_SYSTEMS and settings the server refuses", () => {
   });
 });
 
-/** The fake SAP GUI host (test/sapgui/fixtures.ts), with doctor's answers and a few changes. */
+/** The fake SAP GUI host (test/surfaces/sapgui/fixtures.ts), with doctor's answers and a few changes. */
 function gui(o: { running?: boolean; scripting?: boolean; allowed?: boolean; sessions?: SessionsFacts; screen?: Screen | Error } = {}) {
   const base = fakeHost().host;
   const host: Transport = {

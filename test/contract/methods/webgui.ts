@@ -1,5 +1,5 @@
 /**
- * Web GUI: the real Web GUI reader and actions (src/webgui) in a headless
+ * Web GUI: the real Web GUI reader and actions (src/surfaces/webgui) in a headless
  * Chrome, on synthetic pages with Web GUI's markup (lsdata, ct=..., SAP GUI
  * scripting ids) for the scenario's screens. A key or a button posts to the
  * fake SAP behind the page (`page.route`), with the values of the page's
@@ -10,9 +10,9 @@
  */
 import type { Page } from "playwright-core";
 import type { Action, Driver, SessionInfo } from "../../../src/core/types.js";
-import { webguiView } from "../../../src/webgui/index.js";
-import { act, assess } from "../../../src/webgui/reader.js";
-import { WebGuiSession } from "../../../src/webgui/session.js";
+import { webguiView } from "../../../src/surfaces/webgui/index.js";
+import { act, assess } from "../../../src/surfaces/webgui/reader.js";
+import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "../../helpers/shared-chrome.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Field, Items, Place, Scenario } from "../scenario.js";
@@ -136,7 +136,7 @@ export class WebGuiWorld {
 
 export async function closeChrome(): Promise<void> {}
 
-/** A Web GUI driver as src/webgui/index.ts builds one, on a page of this test's browser. */
+/** A Web GUI driver as src/surfaces/webgui/index.ts builds one, on a page of this test's browser. */
 function driverOn(page: Page, info: SessionInfo): Driver {
   const session = fastWebGuiSession(new WebGuiSession(page.mainFrame()), { leaveMs: 60, lateMs: 30 });
   return {

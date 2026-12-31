@@ -6,13 +6,13 @@
  * and leaves the agent the choice: wait as long as the step may take and look once more, or stop and tell the user.
  */
 import { describe, expect, test } from "bun:test";
-import { TabFrozen, frozenText } from "../../src/browser/frozen.js";
-import { deadAnswer, deadView, Stuck, STUCK_AFTER, STUCK_MIN_MS } from "../../src/core/stuck.js";
-import { stillWorking } from "../../src/screen/screen.js";
-import { WDA_BUSY } from "../../src/webdynpro/view.js";
-import { STILL_WORKING } from "../../src/webgui/index.js";
-import { blankPageNote } from "../../src/fiori/open.js";
-import { FRAME_NOT_LOADED } from "../../src/fiori/frames.js";
+import { TabFrozen, frozenText } from "../../src/surfaces/browser/frozen.js";
+import { deadAnswer, deadView, Stuck, STUCK_AFTER, STUCK_MIN_MS } from "../../src/session/stuck.js";
+import { stillWorking } from "../../src/view/screen.js";
+import { WDA_BUSY } from "../../src/surfaces/webdynpro/view.js";
+import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
+import { blankPageNote } from "../../src/surfaces/fiori/open.js";
+import { FRAME_NOT_LOADED } from "../../src/surfaces/fiori/frames.js";
 
 const HEAD = "TRANSACTION SMEN  PROGRAM   SCREEN   SYSTEM S4H (300)  USER DEMO";
 const LOCKED = `${HEAD}\n${STILL_WORKING} The step (okcode /nVL06O) was sent 182 s ago. Web GUI cannot cancel a running step.`;

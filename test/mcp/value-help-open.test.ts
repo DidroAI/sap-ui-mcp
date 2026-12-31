@@ -14,21 +14,21 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { compact } from "../../src/view/compact.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import { valueHelpNote } from "../../src/core/reads.js";
 import type { SurfaceName } from "../../src/core/types.js";
-import { assess as sapguiAssess } from "../../src/sapgui/assess.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import { assess as sapguiAssess } from "../../src/surfaces/sapgui/assess.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
 import { createServer } from "../../src/mcp/server.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import type { WdaFacts } from "../../src/webdynpro/facts.js";
-import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
-import { wdaView } from "../../src/webdynpro/view.js";
-import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
+import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
+import type { WdaFacts } from "../../src/surfaces/webdynpro/facts.js";
+import type { WdaControl, WdaPage } from "../../src/surfaces/webdynpro/page.js";
+import { wdaView } from "../../src/surfaces/webdynpro/view.js";
+import { assessAction as webguiAssess } from "../../src/surfaces/webgui/assess.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import { screen as sapguiScreen } from "../sapgui/fixtures.js";
+import { screen as sapguiScreen } from "../surfaces/sapgui/fixtures.js";
 
 /** MM03, MRP 1 (SAP GUI): the screen, and the same with the hit list of ctxtMARC-DISPO in front. */
 const MM03 = [
@@ -106,7 +106,7 @@ const HINT = (close: string) => `its popup stays open: choose a row in it, or ${
 /** For a hit list that takes no row. */
 const SHOWS = (close: string) => `its popup stays open and only shows values (its OK is greyed out, SAP takes no row): ${CLOSE(close)}`;
 
-/** A Web Dynpro app whose popup's buttons have no stable id: the view names each by its place (webdynpro/view.ts wdaIds). */
+/** A Web Dynpro app whose popup's buttons have no stable id: the view names each by its place (surfaces/webdynpro/view.ts wdaIds). */
 const WDA_FACTS: WdaFacts = { wda: true, app: "/ZTEST/ORDER", config: "/ZTEST/ORDER", title: "Change Test Order 4711", language: "EN", client: "100", system: "", logon: false };
 const wdaButton = (label: string): WdaControl => ({ sid: "", dom: `WD${label}`, kind: "button", label, states: [] });
 const WDA_MAIN = { name: "main", title: "", controls: [{ sid: "f.v:form.inp_carrier", dom: "WD02", kind: "field", label: "Carrier", value: "", states: ["edit", "f4"] } as WdaControl] };
@@ -164,7 +164,7 @@ describe("valueHelpNote: what an f4 answer adds when its value help stays open",
     expect(valueHelpNote(f4, BD87, BD87_HELP.replace("shell  toolbar  Find {btnSEARCH}, Cancel {btnCLOSE}", "usr/xbtnCLOSE  button  Close Period"))).toBe("");
   });
   test("the SAP GUI reader's own view of a hit list (the f4 fixture), compact and full", () => {
-    const full = readFileSync(new URL("../sapgui/fixtures/expected/f4.txt", import.meta.url), "utf8").replace(/\n$/, "");
+    const full = readFileSync(new URL("../surfaces/sapgui/fixtures/expected/f4.txt", import.meta.url), "utf8").replace(/\n$/, "");
     const lines = full.split("\n");
     const screen = lines.slice(0, lines.findIndex((l) => l.startsWith("WINDOW wnd[1]"))).join("\n");
     expect(valueHelpNote(f4, compact(screen), compact(full))).toBe(HINT("btn[12]"));

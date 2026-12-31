@@ -6,7 +6,7 @@
  * debugger does show in a Web GUI tab (the new one, RSTPDAMAIN, or the classic one, SAPMSSY3, in the debugged
  * tab itself), it is read-only for the agent: every action there is refused, with writes on or off.
  */
-import { isDebuggerScreen } from "../core/words.js";
+import { isDebuggerScreen } from "../../guard/words.js";
 import { programOf } from "./assess.js";
 
 /** Is this view (the reader's full or compact text) the ABAP Debugger's screen? By its program, else its main window's title. */

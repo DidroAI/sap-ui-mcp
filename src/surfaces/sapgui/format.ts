@@ -12,12 +12,12 @@
  * its text; an ABAP editor its source, numbered from 1 as `line N:`; a
  * toolbar, or an ALV grid's own toolbar, its buttons, each with its function
  * code as {<code>}. A password field never shows its content. The Web GUI
- * reader writes the same format, and core/compact.ts shortens both.
+ * reader writes the same format, and view/compact.ts shortens both.
  */
-import { NO_SELECTOR_MARK } from "../core/compact.js";
-import { alike } from "../core/words.js";
+import { NO_SELECTOR_MARK } from "../../view/compact.js";
+import { alike } from "../../guard/words.js";
 import type { Control, Screen } from "./facts.js";
-import { lastSegment, parentId } from "../core/ids.js";
+import { lastSegment, parentId } from "../../core/ids.js";
 
 /** Containers and frames: they hold controls and show nothing themselves. */
 const SKIP = new Set([
@@ -34,7 +34,7 @@ const SKIP = new Set([
   "GuiMenu",
 ]);
 
-/** A button SAP shows greyed out: the Web GUI reader's words (webgui/page.ts), so that both views say it alike. */
+/** A button SAP shows greyed out: the Web GUI reader's words (surfaces/webgui/page), so that both views say it alike. */
 export const GREYED_BUTTON = "(greyed out: SAP does not offer it now)";
 /** A toolbar button SAP GUI put behind "More": the note says why it is not on screen. */
 export const MORE_BUTTON = '(behind "More")';
@@ -64,7 +64,7 @@ function toolbarText(buttons: NonNullable<Control["buttons"]>): string {
 
 /**
  * The buttons the view names by their tooltip because it starts with the text they show ("Hold Document
- * (F5)" for "Hold"): that text, by id, for the compact view (core/compact.ts `shown`).
+ * (F5)" for "Hold"): that text, by id, for the compact view (view/compact.ts `shown`).
  */
 export function shownTexts(s: Screen): Record<string, string> {
   const out: Record<string, string> = {};
@@ -108,7 +108,7 @@ function rowSet(s: string | undefined): Set<number> {
 }
 
 /**
- * What an ALV grid says of its columns besides their titles, in the Web GUI reader's words (webgui/page.ts): the
+ * What an ALV grid says of its columns besides their titles, in the Web GUI reader's words (surfaces/webgui/page): the
  * columns selected, then each column sorted, totalled or filtered, in the grid's order. Only the words SAP GUI's
  * answers are known by (Ascending, Descending, Total, Subtotal): anything else it says is left out.
  */
@@ -224,7 +224,7 @@ export function controlLines(c: Control, offScreen: number[] = []): string[] {
   // A classic list that scrolls: its cells (lbl[col,row]) follow as their own lines.
   if (t === "GuiUserArea" && c.scroll) {
     // Live (ME2L, S/4, 2026-11-25): agents scrolled page by page; one sap_look with rows reads the whole list.
-    // Scrolled down, its title rows as the driver has them ("~" a guess): core/compact.ts numbers its rows with them.
+    // Scrolled down, its title rows as the driver has them ("~" a guess): view/compact.ts numbers its rows with them.
     const titles = c.scroll.position && c.titleRows !== undefined ? `, title rows ${c.titlesGuessed ? "~" : ""}${c.titleRows}` : "";
     return [`${id}  list  ${c.scroll.maximum + c.scroll.pageSize} rows (visible ${c.scroll.pageSize}${c.scroll.position ? `, first ${c.scroll.position}` : ""}${titles}; scroll for the others, or read them in one call: sap_look with this id and "rows")`];
   }
@@ -495,7 +495,7 @@ const criterion = (name: string) => /^%_(.+)_%_APP_%-[A-Z_]+$/.exec(name)?.[1] ?
 
 /**
  * The window's controls with each field's LeftLabel kept only where it names that field, as the Web GUI reader
- * names it (webgui/page.ts rowName). SAP GUI gives a field with no label of its own the nearest label left of it
+ * names it (surfaces/webgui/page rowName). SAP GUI gives a field with no label of its own the nearest label left of it
  * on its row, whatever it belongs to:
  *
  * - a selection screen's text of another criterion: KSB1's second column (the unit right of "Value TranCurr

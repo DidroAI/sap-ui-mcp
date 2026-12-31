@@ -10,7 +10,7 @@ import { exportTest } from "../../src/record/export/index.js";
 import { exportSapTs } from "../../src/record/export/sap-ts.js";
 import { vbsString, vbsText } from "../../src/record/export/vbs.js";
 import { oneLine } from "../../src/record/export/words.js";
-import { FORMAT, parseTest, type SapTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest, type SapTest } from "../../src/view/format.js";
 import { ts } from "../../src/record/workflow-compiler.js";
 
 /** Every way out of a comment, a string or a template, and a call to find afterwards. */

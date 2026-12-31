@@ -7,8 +7,8 @@
  * the row, the fixed columns after a Tab (the last part of this file).
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget, tableCell } from "../../../src/surfaces/diag/index.js";
 import { cell as fakeCell, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const cell = (column: number, text: string, kind: DiagElement["kind"] = "field") => ({ column, text, kind, input: true, hidden: false });

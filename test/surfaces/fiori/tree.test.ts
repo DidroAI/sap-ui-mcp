@@ -5,15 +5,15 @@
  * toggleOpenState handler says it writes. Synthetic controls (test/helpers/fiori-fixtures.ts), no SAP data.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, installPage, marked, namedModelTreeTable, removePage } from "../helpers/fiori-fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { FakeControl, installPage, marked, namedModelTreeTable, removePage } from "../../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const EN = { language: "en" };
 const off = policyFromEnv({ SAP_WRITE: "off" });

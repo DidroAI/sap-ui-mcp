@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { decideOData, policyFromEnv } from "../../src/core/guard.js";
+import { decideOData, policyFromEnv } from "../../src/guard/guard.js";
 import { assessOData, metadataRequest, normalizeOData, type ODataAsk, type ODataMetadata, parseMetadata } from "../../src/core/odata.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { V2_METADATA, V4_METADATA } from "../helpers/odata-fixtures.js";
@@ -239,10 +239,10 @@ describe("no write verb in the code path, never an MCP tool (SAP-49)", () => {
   const read = (rel: string) => readFileSync(join(root, rel), "utf8");
   test("the OData modules and the guard's decision name no method but GET, and no method override", () => {
     // replay --verify's read of a Fiori save (SAP-245) and the page's binding it reads first, too.
-    const code = [read("src/core/odata.ts"), read("src/browser/odata.ts"), read("src/act/odata.ts"), read("src/record/odata-proof.ts"), read("src/fiori/binding.ts"), decideOData.toString()].join("\n");
+    const code = [read("src/core/odata.ts"), read("src/surfaces/browser/odata.ts"), read("src/act/odata.ts"), read("src/record/odata-proof.ts"), read("src/surfaces/fiori/binding.ts"), decideOData.toString()].join("\n");
     expect(code.match(/\b(?:POST|PUT|PATCH|MERGE|DELETE)\b|X-HTTP-Method/gi) ?? []).toEqual([]);
     // The tab's fetch: its method fixed, its only header Accept.
-    expect(read("src/browser/odata.ts")).toMatch(/fetch\(u\.href, \{ method: "GET", credentials: "same-origin", redirect: "manual", cache: "no-store", headers: \{ Accept: a\.accept \}, signal: stop\.signal \}\)/);
+    expect(read("src/surfaces/browser/odata.ts")).toMatch(/fetch\(u\.href, \{ method: "GET", credentials: "same-origin", redirect: "manual", cache: "no-store", headers: \{ Accept: a\.accept \}, signal: stop\.signal \}\)/);
   });
   test("the MCP server and the agent CLI do not reach it", () => {
     // sap_replay (mcp/record-tools.ts) never asks replay for the OData read of a save (SAP-245); the CLI's replay does.

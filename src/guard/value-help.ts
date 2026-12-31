@@ -8,7 +8,7 @@
  * same name elsewhere acts ("Copy Program" in SE38 copies), so it counts as plain Enter only on this popup, and only
  * where a value help opened it: an address maintenance popup has ADDR1_DATA fields too, and its Enter takes the address.
  */
-import type { Action } from "./types.js";
+import type { Action } from "../core/types.js";
 import { actWord, languageCovered } from "./words.js";
 
 /** The search fields of the address search popup, all of them as SAP shows them (VA21's sold-to and ship-to F4). */

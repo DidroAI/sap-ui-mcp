@@ -4,13 +4,13 @@
  * and dropdowns with function codes, as SAP sends them.
  */
 import { describe, expect, test } from "bun:test";
-import { ClassicState } from "../../src/diag/classic.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
-import { diagView } from "../../src/diag/view.js";
-import type { Geometry } from "../../src/sapgui-diag/plan.js";
-import { planTree } from "../../src/sapgui-diag/plan.js";
-import { findTarget } from "../../src/sapgui-diag/index.js";
+import { ClassicState } from "../../../../src/surfaces/diag/decoder/classic.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
+import type { Geometry } from "../../../../src/surfaces/diag/plan.js";
+import { planTree } from "../../../../src/surfaces/diag/plan.js";
+import { findTarget } from "../../../../src/surfaces/diag/index.js";
 import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "./scenarios.js";
 
 function replay(chunks: Chunk[]): DiagScreen[] {

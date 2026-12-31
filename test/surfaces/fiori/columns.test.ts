@@ -15,15 +15,15 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { createServer } from "../../src/mcp/server.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { chartPage, type Flavour, type TablePage, tablePage } from "../helpers/fiori-columns.js";
-import { pickColumns } from "../../src/fiori/columns.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { chartPage, type Flavour, type TablePage, tablePage } from "../../helpers/fiori-columns.js";
+import { pickColumns } from "../../../src/surfaces/fiori/columns.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 

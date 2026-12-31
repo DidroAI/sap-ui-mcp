@@ -1,7 +1,7 @@
 /** sap_look with "id", "rows" and "cols" on the DIAG method, on synthetic screens and a fake scroll. */
 import { describe, expect, test } from "bun:test";
-import type { DiagControl, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "../../src/diag/index.js";
-import { lookControl } from "../../src/sapgui-diag/rows.js";
+import type { DiagControl, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { lookControl } from "../../../src/surfaces/diag/rows.js";
 
 const grid = (sent: number[]): DiagControl => ({
   id: 9,

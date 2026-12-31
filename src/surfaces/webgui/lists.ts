@@ -3,12 +3,12 @@
  * selecting rows, and the entries of a dropdown.
  */
 import type { Locator } from "playwright-core";
-import { isTableCell, parentId } from "../core/ids.js";
-import { matchNamed } from "../core/match.js";
-import { lookCall, ROW_CAP } from "../core/reads.js";
-import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../core/action.js";
-import type { Sideways } from "../core/rows.js";
-import { type Action, ActionError } from "../core/types.js";
+import { isTableCell, parentId } from "../../core/ids.js";
+import { matchNamed } from "../../core/match.js";
+import { lookCall, ROW_CAP } from "../../core/reads.js";
+import { CELL_ROW_KINDS, CELL_ROW_VERBS, cellColRefusal, cellRowRefusal, NO_ROW_SELECTOR } from "../../guard/action.js";
+import type { Sideways } from "../../view/rows.js";
+import { type Action, ActionError } from "../../core/types.js";
 import { cssId, clean, entryFor, evalLs, locate } from "./controls.js";
 import { freshView, kindIn, look } from "./screen.js";
 import type { WebGuiSession } from "./session.js";
@@ -457,7 +457,7 @@ export type CellRowIn = { same: true } | { table: string; col: number; row: numb
 
 /**
  * A table control's cell named by its full id (its row counted on the screen) with a "row" (counted in the whole
- * table, as the view numbers rows), as SAP GUI's cellRow (sapgui/table.ts): "same" when "row" is the cell's own row;
+ * table, as the view numbers rows), as SAP GUI's cellRow (surfaces/sapgui/table.ts): "same" when "row" is the cell's own row;
  * else its column and the row to act on once scrolled to (#236). Refused when "col" names another column, or when
  * the cell is a button and "row" another row. Undefined when the id names no cell of a table control of the view, or
  * the verb acts on no cell (CELL_ROW_VERBS: a key or an okcode with a cell id and a row is not scrolled first).
@@ -603,7 +603,7 @@ export async function columnsIntoView(
 }
 
 /**
- * One sideways pass of a read with "cols" (core/rows.ts readRows, SAP-155): scrolls table control `sid` toward
+ * One sideways pass of a read with "cols" (view/rows.ts readRows, SAP-155): scrolls table control `sid` toward
  * the columns `cols` names that are out of view, one side at a time (right, then left), and stops at the first
  * page that shows one of them. A side the table does not scroll to is given up for the other. The field case
  * (VL03N, 2026-12-16, SAP-183 on the lab): a loop for both sides turned back at each page, right for Plnt, left for

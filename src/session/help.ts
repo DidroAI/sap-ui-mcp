@@ -9,7 +9,7 @@
  * a read. Nothing else is sent: a step that does not run stops the help, and the windows it opened are closed; one
  * that cannot be closed, or that may still open, is said, never left silently.
  *
- * Everything here reads the full view (the format screen/screen.ts describes), so the two surfaces share it.
+ * Everything here reads the full view (the format view/screen.ts describes), so the two surfaces share it.
  */
 
 /** The look target: `{ field }` for "help:<id>", `{}` for "help" (a report's documentation), undefined for any other id. */
@@ -202,7 +202,7 @@ export function techFields(w: HelpWindow): string {
   return [...seen].join("; ");
 }
 
-/** "Technical Information" in the languages the guard reads (core/words.ts SAFE_LANGUAGES). */
+/** "Technical Information" in the languages the guard reads (guard/words.ts SAFE_LANGUAGES). */
 const TECH = /^(?:technical info(?:rmation)?|technische info(?:rmation(?:en)?)?|informations? techniques?|info(?:rmation)? technique|informaci[oó]n t[eé]cnica|info t[eé]cnica)$/i;
 /** Buttons that only close a window, as record/replay.ts closingButton reads them: never one whose tooltip says more ("Close  (Period close)"). */
 const CLOSES = /^(?:cancel|close(?: window)?|abbrechen|(?:fenster )?schlie(?:ß|ss)en|annuler|fermer(?: la fenêtre)?|cancelar|cerrar(?: (?:la )?ventana)?)$/i;

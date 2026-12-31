@@ -5,19 +5,19 @@
  * field with a value help, a menu entry whose id holds an escape, and the
  * start transaction read from Web GUI's script. Needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/fidelity.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/fidelity.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { parseScreen } from "../../src/screen/screen.js";
-import { findControl, parseView } from "../../src/webgui/assess.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { view } from "../../src/webgui/reader.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
-import { extractFacts } from "../../src/webgui/page/control.js";
-import { extractMenus } from "../../src/webgui/page/menus.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { parseScreen } from "../../../src/view/screen.js";
+import { findControl, parseView } from "../../../src/surfaces/webgui/assess.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
+import { extractFacts } from "../../../src/surfaces/webgui/page/control.js";
+import { extractMenus } from "../../../src/surfaces/webgui/page/menus.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

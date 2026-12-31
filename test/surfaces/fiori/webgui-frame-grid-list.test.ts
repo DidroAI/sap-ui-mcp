@@ -5,11 +5,11 @@
  */
 import { describe, expect } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, sharedChrome } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, sharedChrome } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const off = policyFromEnv({ SAP_WRITE: "off" });

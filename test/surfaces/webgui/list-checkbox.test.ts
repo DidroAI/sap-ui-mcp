@@ -24,9 +24,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { verbFor } from "../../src/webgui/controls.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { verbFor } from "../../../src/surfaces/webgui/controls.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const rejected = (p: Promise<unknown>): Promise<string> =>

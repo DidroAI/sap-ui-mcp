@@ -3,7 +3,7 @@
  * reader: one control per line, addressed by its SAP GUI scripting id, with
  * state; and the same JSON actions, run with Playwright.
  *
- *   look(session)          the full view (core/compact.ts makes the compact one)
+ *   look(session)          the full view (view/compact.ts makes the compact one)
  *   act(session, action)   one action
  *
  * Actions, on an id from the view (full id, short id, or a field's SAP name):
@@ -22,17 +22,17 @@
  */
 import type { Locator } from "playwright-core";
 import { windowCheck, windowNote } from "../browser/window.js";
-import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } from "../core/action.js";
-import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../core/ids.js";
-import { dateFormatOf, notationNote } from "../core/notation.js";
-import { matchNamed } from "../core/match.js";
-import { lookCall, MAY_GO_ON, scrollAnswer } from "../core/reads.js";
-import { readRows } from "../core/rows.js";
-import { tickOf, wantsOn } from "../core/tick.js";
-import { ActionError, type Action, type Assessment, type LookOptions } from "../core/types.js";
-import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible, greyedOut } from "../core/words.js";
-import { codeOutcome } from "../core/code-outcome.js";
+import { buttonText, cellRowFailed, cellRowNote, CELL_ROW_VERBS, normalizeKey } from "../../guard/action.js";
+import { compact, controlBlock } from "../../view/compact.js";
+import { closestIds, closestText, isTableCell, lastSegment, menuSid, nearMiss, parentId, shortIds } from "../../core/ids.js";
+import { dateFormatOf, notationNote } from "../../core/notation.js";
+import { matchNamed } from "../../core/match.js";
+import { lookCall, MAY_GO_ON, scrollAnswer } from "../../core/reads.js";
+import { readRows } from "../../view/rows.js";
+import { tickOf, wantsOn } from "../../core/tick.js";
+import { ActionError, type Action, type Assessment, type LookOptions } from "../../core/types.js";
+import { debuggerCommand, isDebuggerScreen, isoDateAs, LOGON_REFUSAL, okcodeKind, screenFunctionCode, visible, greyedOut } from "../../guard/words.js";
+import { codeOutcome } from "../../guard/code-outcome.js";
 import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import { assessAction, lineCells, meantAction, noKeyOrButton, parseView, popupButton, questionRefusal, toolbarButtonIn, topPopupIn } from "./assess.js";
 import { cssId, checkedNow, clean, markExactly, clickForRoundtrip, closeList, entryFor, clickListLine, clickMenuRow, MenuGone, evalLs, FIELD_TYPES, isExactly, isListInput, locate, marked, noControlAct, noControlLook, openTextCell, pressOverflow, setCalendar, setRefusal, setTokenField, stillThere, SURE_START_MS, typeInto, aTypeName, verbFor, windowOf } from "./controls.js";
@@ -95,7 +95,7 @@ export async function assess(session: WebGuiSession, action: Action): Promise<As
     let resolved = tab ? { ...action, id: tab } : action.id ? { ...action, id: menuSid(String(action.id)) ?? resolveIn(view, String(action.id)) } : action;
     // A toolbar's button by its function code without "btn&" (DETAIL) or by its text: the button act presses (toolbarButton).
     resolved = asToolbarButton(view, resolved);
-    // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    // The top popup a value help (F4) opened: its address search takes Enter as a search (guard/value-help.ts, SAP-208).
     const fromF4 = session.valueHelp.look(topPopupIn(view));
     let verdict = assessAction(resolved, view, menus, { language: facts.language, focus, fromF4, mac: facts.mac });
     // A table cell the read leaves out because it is outside the page's view (a look showed it, read with the page moved),

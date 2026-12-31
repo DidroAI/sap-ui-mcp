@@ -9,13 +9,13 @@
  * it knows (sorted ascending or descending, totalled, filtered) and leaves out what it does not. Synthetic screens.
  */
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { Masker } from "../../src/core/mask.js";
-import { rowTitles } from "../../src/core/row-titles.js";
-import { Views } from "../../src/core/views.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { forAgent, fullView } from "../../src/sapgui/format.js";
-import { parseGrid } from "../../src/screen/grid.js";
+import { compact } from "../../../src/view/compact.js";
+import { Masker } from "../../../src/mask/mask.js";
+import { rowTitles } from "../../../src/view/row-titles.js";
+import { Views } from "../../../src/view/views.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { forAgent, fullView } from "../../../src/surfaces/sapgui/format.js";
+import { parseGrid } from "../../../src/view/grid.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 type Grid = NonNullable<Control["grid"]>;

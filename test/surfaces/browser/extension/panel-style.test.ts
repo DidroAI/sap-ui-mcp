@@ -12,7 +12,7 @@ import { createServer, type Server } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { type Browser, chromium } from "playwright-core";
 
-const dir = resolve(import.meta.dir, "../../../extension");
+const dir = resolve(import.meta.dir, "../../../../extension");
 const css = readFileSync(resolve(dir, "panel.css"), "utf8");
 const html = readFileSync(resolve(dir, "panel.html"), "utf8");
 const js = readFileSync(resolve(dir, "panel.js"), "utf8");
@@ -135,7 +135,7 @@ describe("the side panel's look", () => {
   test("the extension's home page is the Chrome guide of the docs", () => {
     const u = new URL(manifest.homepage_url);
     expect(u.origin + u.pathname.replace(/\/guides\/.*/, "/")).toBe("https://docs.didro.ai/sap-ui-automation/");
-    expect(existsSync(resolve(import.meta.dir, "../../../docs", `${u.pathname.replace(/^\/sap-ui-automation\//, "")}.md`))).toBe(true);
+    expect(existsSync(resolve(import.meta.dir, "../../../../docs", `${u.pathname.replace(/^\/sap-ui-automation\//, "")}.md`))).toBe(true);
   });
 
   test("the settings list every policy line the server sends, logging off included", () => {

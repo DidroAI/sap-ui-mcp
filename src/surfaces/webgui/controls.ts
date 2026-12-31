@@ -4,9 +4,9 @@
  * marked (`data-sap-act`) and Playwright clicks or types into the mark.
  */
 import type { Locator } from "playwright-core";
-import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { closestText, lastSegment } from "../core/ids.js";
-import { ActionError } from "../core/types.js";
+import { ONE_LINE_NOTE, oneLine } from "../../guard/action.js";
+import { closestText, lastSegment } from "../../core/ids.js";
+import { ActionError } from "../../core/types.js";
 import { vkey } from "./keys.js";
 import { unlessFrozen, type WebGuiSession } from "./session.js";
 import { focusListOwner, listOverMarked, menuRowOpen, openOverlay } from "./page/menus.js";

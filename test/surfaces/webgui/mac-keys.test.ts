@@ -11,20 +11,20 @@
  * The browser part (WebGuiSession.pressKey on synthetic pages, as Web GUI writes the platform for Chrome on a Mac;
  * seen on the lab's ECC and S/4 with Chrome emulating macOS) needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/mac-keys.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/mac-keys.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { normalizeAction, normalizeKey } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { webguiSessionOf } from "../../src/webgui/index.js";
-import { controlOfMac, macKey } from "../../src/webgui/keys.js";
-import { shortcutText } from "../../src/webgui/labels.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { extractFacts } from "../../src/webgui/page/control.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { normalizeAction, normalizeKey } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { assessAction as webAssess } from "../../../src/surfaces/webgui/assess.js";
+import { webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { controlOfMac, macKey } from "../../../src/surfaces/webgui/keys.js";
+import { shortcutText } from "../../../src/surfaces/webgui/labels.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { extractFacts } from "../../../src/surfaces/webgui/page/control.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const key = (k: string | number): Action => normalizeAction({ do: "key", key: k });

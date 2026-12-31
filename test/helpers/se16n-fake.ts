@@ -1,7 +1,7 @@
 /**
  * SE16N in memory, for readTable (GitHub #303): SAP Easy Access, SE16N's selection screen with its field list (a table
  * control of 8 rows on the screen, one row per field of the table), and its result (Number of hits and a grid with every
- * column). The views follow the Web GUI reader's format; the guard's rating is the real one of Web GUI (webgui/assess.ts)
+ * column). The views follow the Web GUI reader's format; the guard's rating is the real one of Web GUI (surfaces/webgui/assess.ts)
  * on the view, unless a test gives its own. Tables and values are synthetic.
  *
  * As SE16N does live (0.9.0 final check, 2026-12-24): a search with no hit stays on the selection screen with
@@ -9,11 +9,11 @@
  * pattern, no operator) and F8 answers anything else with E "Invalid date format; enter the date in the format ...".
  * After an E message every field of the screen is closed for input, until SE16N starts again (/nSE16N).
  */
-import { compact, controlBlock } from "../../src/core/compact.js";
-import { readRows } from "../../src/core/rows.js";
+import { compact, controlBlock } from "../../src/view/compact.js";
+import { readRows } from "../../src/view/rows.js";
 import type { Action, Assessment, Driver, LookOptions, SessionInfo, Surface, SurfaceName } from "../../src/core/types.js";
 import { ActionError } from "../../src/core/types.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 
 export const LIST = "wnd[0]/usr/tblSAPLSE16NSELFIELDS_TC";
 export const GRID = "wnd[0]/usr/cntlRESULT_LIST/shellcont/shell";

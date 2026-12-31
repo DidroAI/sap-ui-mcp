@@ -1,17 +1,17 @@
 // A session stopped in the ABAP Debugger (live, ECC, 2026-12-07): SAP GUI answers no scripting call about
 // it, so the host reads sessions with a time limit (ps/host-lib.ps1 Read-Places) and the agent is told why.
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { debuggerCommand, debuggerCommandRefusal } from "../../src/core/words.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { holdingDebugger, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { debuggerCommand, debuggerCommandRefusal } from "../../../src/guard/words.js";
+import type { DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag } from "../../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../../src/surfaces/webgui/assess.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import type { SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../../src/surfaces/sapgui/host.js";
+import { holdingDebugger, sapguiSurface, stoppedAt } from "../../../src/surfaces/sapgui/index.js";
 import { screen } from "./fixtures.js";
 
 /** VA03's initial screen as the Web GUI's view shows it. */

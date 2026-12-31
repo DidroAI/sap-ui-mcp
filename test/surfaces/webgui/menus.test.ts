@@ -10,13 +10,13 @@
  */
 import { describe, expect, test as serialTest } from "bun:test";
 import type { Page } from "playwright-core";
-import { menuSid, shortIds } from "../../src/core/ids.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { act as actRaw, assess as assessRaw } from "../../src/webgui/reader.js";
-import { WebGuiSession } from "../../src/webgui/session.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
+import { menuSid, shortIds } from "../../../src/core/ids.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { act as actRaw, assess as assessRaw } from "../../../src/surfaces/webgui/reader.js";
+import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiSession, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

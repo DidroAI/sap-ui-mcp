@@ -3,9 +3,9 @@
  * scrollbar counts the lines below the title rows, from 0 to the last page) and records every step sent.
  * F2 is "Post" or "Choose" in the main window's application toolbar: a double-click on a line is F2.
  */
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Control, Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import type { ListFixture } from "../fixtures/lists.js";
 
 const AREA = "wnd[0]/usr";

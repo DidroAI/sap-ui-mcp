@@ -18,24 +18,24 @@
  * steps after it run as recorded. The result then holds what the repair did
  * and a proposed test. No model is called here.
  */
-import { holdsPlaceholder, MASKED } from "../core/mask.js";
-import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
-import { namedTree } from "../core/trees.js";
-import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, policyOn, preparedStep, sessionRefusal, stayRefusal, systemRefusal, writesOn } from "../core/guard.js";
+import { holdsPlaceholder, MASKED } from "../mask/mask.js";
+import { actionText, homeOkcode, normalizeAction, type NormalizedAction } from "../guard/action.js";
+import { namedToolbarButton, ratedAgain } from "../view/toolbars.js";
+import { namedTree } from "../view/trees.js";
+import { asFresh, asJudged, commandFieldRefusal, decide, type Policy, policyOn, preparedStep, sessionRefusal, stayRefusal, systemRefusal, writesOn } from "../guard/guard.js";
 import { refusedOn, SECRET_NAME } from "../act/ledger.js";
 import { ActionError, type Assessment, type Driver, type LookOptions, NotRun } from "../core/types.js";
-import { compact } from "../core/compact.js";
+import { compact } from "../view/compact.js";
 import { judgedAgain, type Judgement, runsToo } from "../act/late-change.js";
 import { lostAnswer, samePlace, sinceJudged, where as placeOf } from "../act/batch.js";
-import { vkeyNumber } from "../sapgui/keys.js";
-import { withoutShortcuts } from "../webgui/labels.js";
+import { vkeyNumber } from "../core/sapgui-keys.js";
+import { withoutShortcuts } from "../surfaces/webgui/labels.js";
 import { captureValue, evaluate, evaluateCell } from "./checks.js";
 import { placeRow, RowNotFound } from "./rows.js";
-import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "../screen/format.js";
+import { actionWith, duration, fill, inputsOf, type SapTest, type Step } from "../view/format.js";
 import { applyCapture, nothingWasSent, type Phase, type Proposal, propose, type Repair, type RepairRecord, RepairRefused, repairRefusal, runRepairActions, WriteAnswer, type WriteState } from "./repair.js";
-import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "../screen/screen.js";
-import { fioriControl } from "../screen/fiori-screen.js";
+import { dialogOf, type Control, isPopupId, isWindowId, locate, type ParsedScreen, parseScreen, readSettled, savedMessage, stillWorking } from "../view/screen.js";
+import { fioriControl } from "../view/fiori-screen.js";
 import { odataBefore, odataProof, type SaveBefore, type SaveProof } from "./odata-proof.js";
 
 /** @experimental */
@@ -467,7 +467,7 @@ const insideApp = (address: string): boolean => {
 /** Is this the intent of a launchpad app a replay can open at its start: not a transaction's, a Web Dynpro's or a launchpad page's, which need more than their intent. */
 export const openable = (intent: string | undefined): intent is string => !!intent && /^[A-Za-z0-9_]+-[A-Za-z0-9_]+$/.test(intent) && !/^(?:Shell-start|Launchpad-)/i.test(intent);
 
-/** Buttons that close a Fiori dialog and choose nothing, in the languages the Fiori rules know (fiori/risk.ts DECLINE_LABEL). */
+/** Buttons that close a Fiori dialog and choose nothing, in the languages the Fiori rules know (surfaces/fiori/risk.ts DECLINE_LABEL). */
 const CLOSES = /^(?:cancel|close|abbrechen|schließen|annuler|fermer|cancelar|cerrar)$/i;
 /** The same on SAP GUI and Web GUI, with Close window: the ALV "Details" popup's Enter, as F12 is off there. */
 const CLOSES_WINDOW = /^(?:cancel|close(?: window)?|abbrechen|(?:fenster )?schließen|annuler|fermer(?: la fenêtre)?|cancelar|cerrar(?: (?:la )?ventana)?)$/i;
@@ -1214,7 +1214,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   // PREPARED stays on the write screen: its input is what the person saves.
   if (failed && !stays && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "webdynpro") {
     // Fiori: the popup it stopped on is closed, and the app left for the launchpad's home page. Input the launchpad knows of
-    // keeps the app open (its question is answered Cancel, fiori/opener.ts open), and a draft stays on the server.
+    // keeps the app open (its question is answered Cancel, surfaces/fiori/opener.ts open), and a draft stays on the server.
     if (info.surface === "fiori")
       await readNow()
         .then((s) => closeFioriPopups(s, () => {}))

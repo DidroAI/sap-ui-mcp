@@ -5,14 +5,14 @@
  * language the words do not cover keeps the rule from holding.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Risk } from "../../src/core/types.js";
-import { displayScreen, displayTitle, showsOnly } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { displayScreen, displayTitle, showsOnly } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
 import * as guardScreens from "../helpers/guard-screens.js";
 
 // Guard false positives with SAP_WRITE=off on display transactions (bench smoke test of 2026-11-14:

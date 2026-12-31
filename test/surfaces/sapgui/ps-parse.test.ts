@@ -9,7 +9,7 @@ import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const dirs = ["src/sapgui/ps", "src/sapgui-diag/ps"];
+const dirs = ["src/surfaces/sapgui/ps", "src/surfaces/diag/ps"];
 const scripts = dirs.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".ps1")).map((f) => join(d, f)));
 const onWindows = process.platform === "win32";
 
@@ -23,7 +23,7 @@ describe("PowerShell scripts parse", () => {
   }, 60_000);
 
   test.skipIf(!onWindows)("native-host/host.mjs inline DPAPI commands", async () => {
-    const { DPAPI_SET_PS, DPAPI_GET_PS } = (await import(resolve(import.meta.dir, "../../native-host/host.mjs"))) as { DPAPI_SET_PS: string; DPAPI_GET_PS: string };
+    const { DPAPI_SET_PS, DPAPI_GET_PS } = (await import(resolve(import.meta.dir, "../../../native-host/host.mjs"))) as { DPAPI_SET_PS: string; DPAPI_GET_PS: string };
     const ps = "$s = [Console]::In.ReadToEnd(); $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($s, [ref]$null, [ref]$e); if ($e) { $e | ForEach-Object { $_.Message }; exit 1 }";
     for (const cmd of [DPAPI_SET_PS, DPAPI_GET_PS]) {
       const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { input: cmd, encoding: "utf8" });
@@ -35,7 +35,7 @@ describe("PowerShell scripts parse", () => {
   // The dialog boxes are read through C# compiled at run time (host-lib.ps1 Box-Api): a compile error would only
   // switch the reading off, with no word. No window of the test's process is a session's, so nothing is found.
   test.skipIf(!onWindows)("host-lib.ps1 compiles its reader of dialog boxes", () => {
-    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }; $n = @([SapUiBoxes]::List([long[]]@(0))).Count; $m = @([SapUiBoxes]::OfProcesses([int[]]@(0))).Count; "boxes=$n,$m"`;
+    const ps = `. (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1'); if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }; $n = @([SapUiBoxes]::List([long[]]@(0))).Count; $m = @([SapUiBoxes]::OfProcesses([int[]]@(0))).Count; "boxes=$n,$m"`;
     const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
     expect(r.stdout.trim()).toBe("boxes=0,0");
     expect(r.status).toBe(0);
@@ -44,7 +44,7 @@ describe("PowerShell scripts parse", () => {
   // SAP GUI's amodal windows (the Performance Assistant, outside the scripting session) are read and closed through C#
   // of their own (host-lib.ps1 Amodal-Api). No window of the test's process is a session's: none is found, none closed.
   test.skipIf(!onWindows)("host-lib.ps1 compiles its reader of SAP GUI's amodal windows", () => {
-    const ps = `. (Resolve-Path 'src/sapgui/ps/host-lib.ps1'); if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }; $n = @([SapUiAmodal]::List([long[]]@(0))).Count; $c = [SapUiAmodal]::Close([long]0, [long[]]@(0)); "amodal=$n closed=$c"`;
+    const ps = `. (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1'); if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }; $n = @([SapUiAmodal]::List([long[]]@(0))).Count; $c = [SapUiAmodal]::Close([long]0, [long[]]@(0)); "amodal=$n closed=$c"`;
     const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8", input: "" });
     expect(r.stdout.trim()).toBe("amodal=0 closed=False");
     expect(r.status).toBe(0);
@@ -54,7 +54,7 @@ describe("PowerShell scripts parse", () => {
   // an object put in it on this thread is taken on a thread of a pool, as the host does, and answers there.
   test.skipIf(!onWindows)("host-lib.ps1 shares a COM object with its read threads through the Global Interface Table", () => {
     const ps = [
-      ". (Resolve-Path 'src/sapgui/ps/host-lib.ps1')",
+      ". (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1')",
       "if (-not (Box-Api)) { \"no Box-Api: $script:boxError\"; exit 1 }",
       "$d = New-Object -ComObject Scripting.Dictionary; $d.Add('a', 1)",
       "$cookie = [SapUiNative]::Share($d)",
@@ -74,7 +74,7 @@ describe("PowerShell scripts parse", () => {
 
   // After a timeout, SAP GUI's dialog boxes are read by ps/boxes.ps1 alone: one line of JSON, here with no SAP GUI.
   test.skipIf(!onWindows)("boxes.ps1 answers one line of JSON", () => {
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "src/sapgui/ps/boxes.ps1", "-ProcessIds", String(process.pid)], { encoding: "utf8", input: "" });
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "src/surfaces/sapgui/ps/boxes.ps1", "-ProcessIds", String(process.pid)], { encoding: "utf8", input: "" });
     expect(JSON.parse(r.stdout.trim())).toMatchObject({ boxes: [] });
     expect(r.status).toBe(0);
   }, 60_000);
@@ -91,15 +91,15 @@ describe("PowerShell scripts parse", () => {
  * SC_CLOSE, which SAP GUI answers by hiding the window and showing it again at the next F1.
  */
 describe("host-lib.ps1: SAP GUI's amodal windows", () => {
-  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
   const from = lib.indexOf("public static class SapUiAmodal");
   const api = lib.slice(from, lib.indexOf("\n'@", from));
   const at = api.indexOf("public static bool Close(");
   const close = api.slice(at, api.indexOf("\n  }\n", at));
   const opAt = lib.indexOf("function Op-CloseOutside(");
   const op = lib.slice(opAt, lib.indexOf("\n}\n", opAt));
-  // The help's own test of the title (src/core/help.ts ASSISTANT), which the host repeats.
-  const assistant = /^const ASSISTANT = \/(.+)\/i;$/m.exec(readFileSync(join(import.meta.dir, "../../src/core/help.ts"), "utf8"))?.[1];
+  // The help's own test of the title (src/session/help.ts ASSISTANT), which the host repeats.
+  const assistant = /^const ASSISTANT = \/(.+)\/i;$/m.exec(readFileSync(join(import.meta.dir, "../../../src/session/help.ts"), "utf8"))?.[1];
 
   // The C# runs on Windows only: its text is read here, on every system.
   test("a window is closed as a person's x does: WM_SYSCOMMAND SC_CLOSE posted, never WM_CLOSE", () => {
@@ -151,7 +151,7 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
       "}",
     ].join(" ");
     const ps = [
-      ". (Resolve-Path 'src/sapgui/ps/host-lib.ps1')",
+      ". (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1')",
       'if (-not (Amodal-Api)) { "no Amodal-Api: $script:amodalError"; exit 1 }',
       `Add-Type -TypeDefinition '${cs}'`,
       "$pa = [SapUiTestWindows]::Make('DialogBox Container Class', 'Performance Assistant', $true)",

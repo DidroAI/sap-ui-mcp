@@ -1,7 +1,7 @@
 /**
  * Small things every surface does with a browser tab: wait for an answer no
  * longer than a set time, and keep the tab focused while the server drives it.
- * Its picture, and its window when minimised: browser/window.ts.
+ * Its picture, and its window when minimised: surfaces/browser/window.ts.
  */
 import type { Page } from "playwright-core";
 

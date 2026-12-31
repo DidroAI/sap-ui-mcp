@@ -10,15 +10,15 @@
  * (the popover opens instead). Synthetic controls (test/helpers/fiori-fixtures.ts); no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import type { Action, SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction, QUICK_VIEW_RULE, SMART_LINK_RULE } from "../../src/fiori/risk.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5HoldDirect } from "../../src/fiori/page/draft.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import type { Action, SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction, QUICK_VIEW_RULE, SMART_LINK_RULE } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5HoldDirect } from "../../../src/surfaces/fiori/page/draft.js";
 
 afterEach(removePage);
 const off = policyFromEnv({ SAP_WRITE: "off" });
@@ -358,7 +358,7 @@ describe("a refused smart link says what decided (SAP-219: the refusals of the 0
 });
 
 describe("a link of a smart link's popover, with what SAP Fiori elements (V2) and a freestyle app listen with", () => {
-  /** The popover of a smart link, its links made by UI5 (as in test/fiori/quickview-links.test.ts). */
+  /** The popover of a smart link, its links made by UI5 (as in test/surfaces/fiori/quickview-links.test.ts). */
   function popoverPage(base: ReturnType<typeof smartPage>) {
     const responsive = new FakeControl({ type: "sap.m.ResponsivePopover", id: "popover", parent: base.info });
     const popover = new FakeControl({ type: "sap.m.Popover", id: "popover-popover", isA: ["sap.m.Popover"], parent: responsive, props: { title: "00001" } });

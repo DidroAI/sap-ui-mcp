@@ -2,16 +2,16 @@
  * What the decoder holds in bytes, not only in parts, and how long it works on
  * one message: traffic that is small on the wire but would make the decoder
  * hold or redo a great deal (in the process that relays every SAP GUI
- * session). All streams are synthetic (test/diag/build.ts).
+ * session). All streams are synthetic (test/surfaces/diag/decoder/build.ts).
  */
 import { heapStats } from "bun:jsc";
 import { describe, expect, test } from "bun:test";
-import { MAX_OBJECTS, MAX_UNPACKED } from "../../src/diag/budget.js";
-import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
-import type { DiagScreen, DiagTreeNode } from "../../src/diag/screen.js";
-import { MAX_TEXT } from "../../src/diag/text.js";
-import { diagView } from "../../src/diag/view.js";
-import { cpuMs } from "../helpers/cpu.js";
+import { MAX_OBJECTS, MAX_UNPACKED } from "../../../../src/surfaces/diag/decoder/budget.js";
+import { DiagDecoder, MAX_HELD } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen, DiagTreeNode } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { MAX_TEXT } from "../../../../src/core/diag-text.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
+import { cpuMs } from "../../../helpers/cpu.js";
 import { END, elem, elementList, idItem, message, Queue, queueAnswer, RESET, rfcCall, rfcItem, screenHead, sizedItem, title, u32 } from "./build.js";
 
 type Rec = [0 | 1, Buffer];

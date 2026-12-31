@@ -1,6 +1,6 @@
 /**
- * SAP-234: recording a person in a Fiori app. The page's listeners (fiori/person.ts) note each click, pick and value;
- * here a fake page hands those notes over as the listeners would, and a fake launchpad app answers as fiori/page/look.ts
+ * SAP-234: recording a person in a Fiori app. The page's listeners (surfaces/fiori/person.ts) note each click, pick and value;
+ * here a fake page hands those notes over as the listeners would, and a fake launchpad app answers as surfaces/fiori/page/look.ts
  * writes the full view. The recording finds its controls again by the stable targets of SAP-51 (handle, class, label,
  * popup, a row by its cells), proposes checks at Stop (SAP-225), masks listed values (SAP-43), and replays through the
  * guard: PREPARED at a save with writes off. Synthetic, no SAP data.
@@ -9,22 +9,22 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { resetMasker, useMasker } from "../../src/core/mask.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { resetMasker, useMasker } from "../../src/mask/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type ODataBinding, type SessionInfo, type Surface } from "../../src/core/types.js";
-import { actionOf, FioriPersonWatch, launchpadOpen, type PageEvent } from "../../src/fiori/person.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { fioriHandle } from "../../src/screen/fiori-screen.js";
+import { actionOf, FioriPersonWatch, launchpadOpen, type PageEvent } from "../../src/surfaces/fiori/person.js";
+import { assessAction } from "../../src/surfaces/fiori/risk.js";
+import { fioriHandle } from "../../src/view/fiori-screen.js";
 import { Ledger, type LedgerEntry, ledgerLine, mayHaveWritten } from "../../src/act/ledger.js";
 import { replayCommand } from "../../src/cli/record.js";
 import type { SaveBefore } from "../../src/record/odata-proof.js";
 import { readReceipt } from "../../src/record/receipts.js";
-import { parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { fioriSuccess } from "../../src/record/propose.js";
 import { hints, Recorder, stepLine } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { fioriGrid } from "../../src/record/rows.js";
-import { locate, parseScreen } from "../../src/screen/screen.js";
+import { locate, parseScreen } from "../../src/view/screen.js";
 
 const APP = "Order-manage";
 const ORIGIN = "https://fiori.example.com";
@@ -189,7 +189,7 @@ class OrdersFiori implements Surface {
     return this.drafts ? `/Orders(OrderId='${this.opened}',IsActiveEntity=${this.inDraft ? "false" : "true"})` : `/Orders('${this.opened}')`;
   }
 
-  /** The page's binding of a control (fiori/binding.ts reads it from UI5): the note field or its text, the customer. */
+  /** The page's binding of a control (surfaces/fiori/binding.ts reads it from UI5): the note field or its text, the customer. */
   binding(id: string): ODataBinding | { why: string } {
     if (this.bindingOf) return this.bindingOf(id);
     if (this.page !== "object") return { why: "bound to no OData model" };
@@ -349,7 +349,7 @@ describe("what the page notes, as actions", () => {
 
   test("the page's function holds all it uses: compiled as the package is (tsc), Playwright sends its text alone, and its listeners run", async () => {
     const ts = (await import("typescript")).default;
-    const src = await readFile(new URL("../../src/fiori/person.ts", import.meta.url), "utf8");
+    const src = await readFile(new URL("../../src/surfaces/fiori/person.ts", import.meta.url), "utf8");
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
     // Its text alone, as evaluate sends it: nothing of the module around it (Bun would put a module's constants in).
     const file = ts.createSourceFile("person.js", js, ts.ScriptTarget.ES2022, true);
@@ -394,7 +394,7 @@ describe("what the page notes, as actions", () => {
     await w.start();
     notes.push({ kind: "press", id: "a::V--btnGo", ui5: "sap.m.Button", label: "Go" });
     view = "FIORI  A-b\nPAGE After (#A-b)";
-    // busy() is true: the server's call runs, and its action is about to begin (fiori/driver.ts personAround). The
+    // busy() is true: the server's call runs, and its action is about to begin (surfaces/fiori/driver.ts personAround). The
     // action was judged on the screen before the person's Go: it must not be sent.
     expect(await w.drain()).toBe(true);
     expect(seen.map((x) => [x.action, x.before?.includes("PAGE Before")])).toEqual([[{ do: "press", id: "a::V--btnGo" }, true]]);
@@ -662,7 +662,7 @@ describe("a person recording in Fiori", () => {
     const r = await recorder();
     let busy = false;
     await r.watch(s.driver(), s.info, "mixed", { busy: () => busy });
-    // The server opens the value help (the page notes none of its input: fiori/driver.ts tells it, person-chrome.test.ts),
+    // The server opens the value help (the page notes none of its input: surfaces/fiori/driver.ts tells it, person-chrome.test.ts),
     // and says when its action is done, as the driver does.
     busy = true;
     await s.watch?.drain();

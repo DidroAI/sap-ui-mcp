@@ -1,22 +1,22 @@
 /**
- * A log-off question the word table (core/words.ts LOG_OFF) does not name ("Voulez-vous vous déconnecter ?",
+ * A log-off question the word table (guard/words.ts LOG_OFF) does not name ("Voulez-vous vous déconnecter ?",
  * "Do you want to exit the system?") ends the logon on every surface, not only on SAP GUI: its Yes is `closes`,
- * so with SAP_WRITE=on and SAP_ALLOW_LOGOFF=off it is refused. Before, only sapgui/assess.ts read these
+ * so with SAP_WRITE=on and SAP_ALLOW_LOGOFF=off it is refused. Before, only surfaces/sapgui/assess.ts read these
  * questions; on Web GUI, Fiori, Web Dynpro and DIAG the Yes was a plain commit and ran with writes on.
  * Synthetic screens, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import { asksLogoff } from "../../src/core/words.js";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
-import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { asksLogoff } from "../../src/guard/words.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
+import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/surfaces/webdynpro/page.js";
+import { assessAction as webguiAssess } from "../../src/surfaces/webgui/assess.js";
+import type { ControlFacts } from "../../src/surfaces/fiori/page/types.js";
 
 const on = policyFromEnv({ SAP_WRITE: "on" });
 const allowed = policyFromEnv({ SAP_WRITE: "on", SAP_ALLOW_LOGOFF: "on" });

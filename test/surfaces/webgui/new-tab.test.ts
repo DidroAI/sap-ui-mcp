@@ -10,13 +10,13 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { chromium } from "playwright-core";
-import { disconnectChrome } from "../../src/browser/chrome.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import type { SessionInfo } from "../../src/core/types.js";
-import { createServer } from "../../src/mcp/server.js";
-import { notFromHere, webguiSurface } from "../../src/webgui/index.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
-import { FakeSurface, type FakeSession } from "../helpers/fakes.js";
+import { disconnectChrome } from "../../../src/surfaces/browser/chrome.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import type { SessionInfo } from "../../../src/core/types.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { notFromHere, webguiSurface } from "../../../src/surfaces/webgui/index.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
+import { FakeSurface, type FakeSession } from "../../helpers/fakes.js";
 
 test.skipIf(!process.env.SAP_TEST_CHROME)("Web GUI opens the clean entry URL and verifies the child without a visible command field", async () => {
   const html = ["SYSTEM:ABC", "CLIENT:100", "USER:TEST"].map(entry => {

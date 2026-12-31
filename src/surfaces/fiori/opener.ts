@@ -2,9 +2,9 @@
  * Opening an app or a page of the launchpad (`open`), also a transaction and a Web Dynpro app, and knowing when it did not open.
  */
 import type { Dialog } from "playwright-core";
-import { type WdaAddress, wdaOfAddress } from "../core/action.js";
-import { type Action, ActionError, type Risk } from "../core/types.js";
-import { isFresh, orAppOf, originOf, startGuiTcodes } from "../core/guard.js";
+import { type WdaAddress, wdaOfAddress } from "../../guard/action.js";
+import { type Action, ActionError, type Risk } from "../../core/types.js";
+import { isFresh, orAppOf, originOf, startGuiTcodes } from "../../guard/guard.js";
 import { notFrozen, unlessFrozen } from "../browser/frozen.js";
 import { webdynproPopupInFrame } from "../webdynpro/index.js";
 import { type AddressObject, addressObject, type DeepLink, ui5DeepLink, ui5FilterList, ui5Landed, ui5ObjectShown } from "./deeplink.js";

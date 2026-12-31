@@ -6,15 +6,15 @@
  * Synthetic pages: no SAP data.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { assessAction, assessControl, intentOf } from "../../src/fiori/risk.js";
-import { FakeControl, FakeEl, installPage, item, marked, removePage } from "../helpers/fiori-fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Back } from "../../src/fiori/page/shell.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { assessAction, assessControl, intentOf } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, FakeEl, installPage, item, marked, removePage } from "../../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5Back } from "../../../src/surfaces/fiori/page/shell.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterAll(removePage);
 

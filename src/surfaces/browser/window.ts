@@ -7,7 +7,7 @@
  * has no Browser domain: there the answer only names what may be wrong.
  */
 import type { Page } from "playwright-core";
-import { ActionError } from "../core/types.js";
+import { ActionError } from "../../core/types.js";
 import { browserReach } from "./chrome.js";
 import { within } from "./tab.js";
 

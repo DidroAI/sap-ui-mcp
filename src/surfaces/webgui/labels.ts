@@ -25,7 +25,7 @@ const HINTS = [/Press Enter to trigger an action and Arrow Down to open the menu
 
 /**
  * A shortcut as SAP writes it in a tooltip: "F3", "Shift+F5", "Ctrl+Shift+F1",
- * "Ctrl+S", "Escape", "Enter" (de "Eingabe", fr "Entrée", es "Intro", as core/safe-text.ts reads them), "Strg+S",
+ * "Ctrl+S", "Escape", "Enter" (de "Eingabe", fr "Entrée", es "Intro", as guard/safe-text.ts reads them), "Strg+S",
  * "Umsch+F8"; on macOS "Cmd S", "Cmd Shift F9", "Shift F3" (Cmd is SAP's Ctrl there). A letter or digit alone
  * is no shortcut ("Type (A)"): it needs a modifier.
  */

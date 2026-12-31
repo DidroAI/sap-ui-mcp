@@ -20,7 +20,7 @@
  * text, empty space, a field to type in, a disabled control) is no step. A press on a launchpad page that opens an
  * app is that app's `open`, which a replay starts clean with.
  */
-import type { Action, Assessment, ObservedStep, PersonWatcher } from "../core/types.js";
+import type { Action, Assessment, ObservedStep, PersonWatcher } from "../../core/types.js";
 import type { ControlFacts } from "./page/types.js";
 
 // biome-ignore lint/suspicious/noExplicitAny: page objects
@@ -147,7 +147,7 @@ export function ui5PersonEvents(o: { op: "take" | "stop" | "server"; ack?: { doc
       out.ui5 = String(c.getMetadata?.()?.getName?.() ?? "");
       const text = str(c.getText?.()) || str(c.getTitle?.()) || str(c.getHeader?.()) || str(c.getTooltip_AsString?.());
       if (text) out.text = text;
-      // As the view reader names them (screen/fiori-screen.ts): a button and a checkbox by their text, a tile by its header and subheader.
+      // As the view reader names them (view/fiori-screen.ts): a button and a checkbox by their text, a tile by its header and subheader.
       if (isA(c, "sap.m.Button") || isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) out.label = str(c.getText?.()) || str(c.getTooltip_AsString?.());
       else if (isA(c, "sap.m.GenericTile")) out.label = [str(c.getHeader?.()), str(c.getSubheader?.())].filter(Boolean).join(" - ");
       const bt = c.getType?.();
@@ -603,7 +603,7 @@ export class FioriPersonWatch implements PersonWatcher {
    * Before an action of the server's: what the person did until now (a field typed in and not left yet too) is handed
    * on, each on the screen it was done on, so it comes before the server's step, not after it on the screen it left.
    * True when there was any, or a take before was still handing steps on: the action was judged on a screen before
-   * them, and must not run (fiori/driver.ts personAround). With none, nothing is read or waited for.
+   * them, and must not run (surfaces/fiori/driver.ts personAround). With none, nothing is read or waited for.
    */
   drain(): Promise<boolean> {
     if (this.stopped) return Promise.resolve(false);

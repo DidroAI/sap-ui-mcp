@@ -10,20 +10,20 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction, pathSteps } from "../../src/core/action.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { onlyTree, treeIds } from "../../src/core/trees.js";
-import type { Action, Assessment } from "../../src/core/types.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { assess } from "../../src/sapgui/assess.js";
-import { controlLines } from "../../src/sapgui/format.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { connect } from "../../src/sdk/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { FakeSurface } from "../helpers/fakes.js";
+import { normalizeAction, pathSteps } from "../../../src/guard/action.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { onlyTree, treeIds } from "../../../src/view/trees.js";
+import type { Action, Assessment } from "../../../src/core/types.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import { controlLines } from "../../../src/surfaces/sapgui/format.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { FORMAT, type SapTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { connect } from "../../../src/sdk/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { FakeSurface } from "../../helpers/fakes.js";
 
 const scopeWas = process.env.SAP_TEST_OPEN_LOCK_SCOPE;
 beforeAll(() => {

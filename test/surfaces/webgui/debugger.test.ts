@@ -1,17 +1,17 @@
 /**
  * The ABAP Debugger in Web GUI (debugger.ts). Synthetic screens only. The browser part needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/debugger.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/debugger.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { isDebuggerScreen } from "../../src/core/words.js";
-import { assessAction } from "../../src/webgui/assess.js";
-import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "../../src/webgui/debugger.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { isDebuggerScreen } from "../../../src/guard/words.js";
+import { assessAction } from "../../../src/surfaces/webgui/assess.js";
+import { debuggerView, WEBGUI_DEBUG_NOTE, WEBGUI_IN_DEBUGGER } from "../../../src/surfaces/webgui/debugger.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const DEBUGGER_VIEW = [
   "TRANSACTION S000  PROGRAM RSTPDAMAIN  SCREEN 101  SYSTEM XYZ (100)  USER TESTER",

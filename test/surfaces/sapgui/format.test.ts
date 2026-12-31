@@ -1,14 +1,14 @@
 /**
- * The SAP GUI view (src/sapgui/format.ts): the full view of each fixture screen, held to fixtures/expected; what Web
+ * The SAP GUI view (src/surfaces/sapgui/format.ts): the full view of each fixture screen, held to fixtures/expected; what Web
  * GUI's view says too; the header under a popup; and the agent's view, which leaves out what SAP GUI adds around the
  * transaction.
  */
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
-import { compact } from "../../src/core/compact.js";
-import { controlLines, esc, forAgent, fullView, shownTexts } from "../../src/sapgui/format.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { mainOf, mainScreen, sapguiIdentity } from "../../src/sapgui/index.js";
+import { compact } from "../../../src/view/compact.js";
+import { controlLines, esc, forAgent, fullView, shownTexts } from "../../../src/surfaces/sapgui/format.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { mainOf, mainScreen, sapguiIdentity } from "../../../src/surfaces/sapgui/index.js";
 import { expected, NAMES, screen } from "./fixtures.js";
 
 describe("sapgui full view", () => {

@@ -19,16 +19,16 @@
  * promise blocks for 1,000 ms, TIMEOUT_WAITER_IGNORE, the debug log's format), and the launchpad's SessionHandler
  * code as UI5 1.96 to 1.120 ship it, or as a minifier writes it.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/idle-activity-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/idle-activity-chrome.test.ts
  */
 import { describe, expect } from "bun:test";
 import type { BrowserContext } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { ui5Idle } from "../../src/fiori/page/idle.js";
-import { ui5Info } from "../../src/fiori/page/shell.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { ui5Idle } from "../../../src/surfaces/fiori/page/idle.js";
+import { ui5Info } from "../../../src/surfaces/fiori/page/shell.js";
 
 /** UI5's autowaiter, its rules kept: timeoutWaiter, promiseWaiter and xhrWaiter, RecordReplay, sap/base/Log. */
 const AUTOWAITER = `
@@ -389,7 +389,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori idle: the launchpad's activ
   });
 
   // A choice made through a control's API (combo, a row's navigation, a token) sends no mouse or key: ui5Control marks
-  // it as the listeners mark a press (test/fiori/act-hold.test.ts), and the wait after it holds the same.
+  // it as the listeners mark a press (test/surfaces/fiori/act-hold.test.ts), and the wait after it holds the same.
   test("a choice made through a control's API (marked by ui5Control, no mouse, no key): held as a press; the page's request 1,100 ms later is waited for", async () => {
     await open();
     await S().p.evaluate((src) => {

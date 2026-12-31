@@ -10,7 +10,7 @@
  * The table fails closed: a button, a menu entry or anything else with a
  * press handler is a commit unless a row says it is safe. Safe by id are the
  * standard actions that do not write (Cancel, Discard, Go, value help, sort,
- * filter...). Safe by text are the words of core/words.ts (Back, Cancel,
+ * filter...). Safe by text are the words of guard/words.ts (Back, Cancel,
  * Display, Find, Refresh, Next, Sort, Filter, Go...), and only when the
  * page's language is one that table covers and no word names a function
  * that acts (Print, Copy, Execute: actWord); in any other language a button
@@ -43,14 +43,14 @@
  * Discard deletes it: with writes off both are refused with a hand-over
  * (draftChange here; the driver tells whose draft it is, SAP-164).
  */
-import { decodeRounds } from "../core/guard.js";
-import { closes, ending, VALUE_TEXT, yesText } from "../core/assess-helpers.js";
-import { actsIn, changesRecord, exitWord, safeTexts } from "../core/safe-text.js";
-import { closestText, distance } from "../core/ids.js";
-import { ActionError, type Action, type Assessment, type Risk } from "../core/types.js";
-import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../core/words.js";
-import { closesView } from "../core/closes-view.js";
-import { keyOf } from "../core/web-keys.js";
+import { decodeRounds } from "../../guard/guard.js";
+import { closes, ending, VALUE_TEXT, yesText } from "../../guard/assess-helpers.js";
+import { actsIn, changesRecord, exitWord, safeTexts } from "../../guard/safe-text.js";
+import { closestText, distance } from "../../core/ids.js";
+import { ActionError, type Action, type Assessment, type Risk } from "../../core/types.js";
+import { actWord, asksLogoff, commitBesides, commitWord, discardsInput, displayTransaction, dropsSave, endsLogon, logoffAnswerWrites, folded, languageCovered, removesViewCriterion, safeWord } from "../../guard/words.js";
+import { closesView } from "../../guard/closes-view.js";
+import { keyOf } from "../../core/web-keys.js";
 import type { ControlFacts } from "./page/types.js";
 
 /** What the rules know beyond the control: the page's language ("en-US"), for the safe words. */
@@ -60,7 +60,7 @@ export interface RuleContext {
   clicks?: boolean;
 }
 
-/** "Yes" to a dialog, also in Portuguese and Italian (core/assess-helpers.ts yesText): the dialog's own text says what that does. */
+/** "Yes" to a dialog, also in Portuguese and Italian (guard/assess-helpers.ts yesText): the dialog's own text says what that does. */
 const YES_TEXT = yesText(["sim", "sì"]);
 
 /** Icons of buttons that have no text, where the icon alone says the button only moves or shows. */
@@ -912,7 +912,7 @@ export function assessControl(f: ControlFacts, ctx: RuleContext = {}): Assessmen
 
 /**
  * {"do":"select","id":<table>,"col":"<titles>"}: columns of a smart table or a V4 table shown through the table's own
- * settings (fiori/driver.ts showColumns: its Settings button, a tick on each column's row, OK). `press`: the Settings
+ * settings (surfaces/fiori/driver.ts showColumns: its Settings button, a tick on each column's row, OK). `press`: the Settings
  * button as the rules judge it. A change of the view where the table keeps its settings in a view the user saves, or
  * on the page only; a write where it saves them for the user on the server as they change, or does not say where
  * (ColumnSettings.keeps): the dialog's OK is judged the same when it is pressed alone (SAVES_SETTINGS_RULE).
@@ -1001,7 +1001,7 @@ const endsSession = (f: ControlFacts, risk: Risk, ctx: RuleContext) => {
   if (to && logsOffTo(to)) return true;
   if (!f.dialog || !(isButton(f) || isPressable(f))) return false;
   if (risk !== "commit" && !agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !STRONG_TYPE.test(f.buttonType ?? "")) return false;
-  // The question in any words SAP asks it ("Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, every surface's rule.
+  // The question in any words SAP asks it ("Voulez-vous vous déconnecter ?"): guard/words.ts asksLogoff, every surface's rule.
   if (asksLogoff(f.dialog.title)) return true;
   return f.dialog.buttons ? sentences(bodyWithoutButtons(f.dialog)).some((x) => asksLogoff(x)) : sentences(bodyOf(f.dialog)).some((x) => ended(x) && asksLogoff(x));
 };
@@ -1014,7 +1014,7 @@ function logoffDialog(d: NonNullable<ControlFacts["dialog"]>): string | undefine
 }
 
 /**
- * A press of one control; ending the logon is refused on its own rule (core/guard.ts, SAP_ALLOW_LOGOFF). An answer to
+ * A press of one control; ending the logon is refused on its own rule (guard/guard.ts, SAP_ALLOW_LOGOFF). An answer to
  * a log-off question that would also save ("Save the changes before you log off?" / Yes, Save) is refused under every
  * policy (ending); No, "Don't Save" or "Discard" to it logs off without saving.
  */
@@ -1044,7 +1044,7 @@ function runsFunction(app: string): string | undefined {
 }
 
 /**
- * A transaction that only displays (core/words.ts DISPLAY_TCODES: ME23N, VA03...) started with "*", as the command
+ * A transaction that only displays (guard/words.ts DISPLAY_TCODES: ME23N, VA03...) started with "*", as the command
  * "/*ME23N" starts it: its first screen is skipped with Enter, which opens the object for display. The okcode surfaces
  * run "/*ME23N" with writes off; the launchpad's "Display Purchase Order Advanced" (#PurchaseOrder-display?uitype=advanced,
  * which the server proposes for ME23N) may start it so (field test 2026-12-15). Screen fields may follow, with no
@@ -1338,7 +1338,7 @@ export function fioriTreeHow(action: Action): "expand" | "collapse" | undefined 
  * the screen: the action fails here with "No control", before any risk is judged).
  */
 export function assessAction(action: Action, rawFacts: ControlFacts | undefined, rawCtx: KeyContext = {}): Assessment {
-  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (guard/words.ts visible).
   const facts = folded(rawFacts);
   const ctx = folded(rawCtx);
   const d = action.do === "fill" ? "set" : action.do === "double" ? "dblclick" : action.do;
@@ -1439,7 +1439,7 @@ export function assessAction(action: Action, rawFacts: ControlFacts | undefined,
     // handler runs then, as for check (SAP-193).
     const changes = isField(facts) && (TOGGLE.test(facts.type) || d === "select") ? fieldRuns(facts, false) : undefined;
     if (changes) return { risk: "commit", reason: `${d} on ${label(facts)} runs its handler ${changes}, which says it writes` };
-    // A double click on a link is its press, once (fiori/page/control.ts ui5Control: one click; SAP-219): a link opens with one.
+    // A double click on a link is its press, once (surfaces/fiori/page/control.ts ui5Control: one click; SAP-219): a link opens with one.
     return pressOf(facts, d === "press" || d === "click" || (d === "dblclick" && isLink(facts)) ? { ...ctx, clicks: true } : ctx);
   }
   return { risk: "commit", reason: `action "${d}" is not one the Fiori surface knows` };

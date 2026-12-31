@@ -7,11 +7,11 @@
  */
 import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
-import { ActionError } from "../../src/core/types.js";
-import { webguiActInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { plainTimeout, view } from "../../src/webgui/reader.js";
-import { connectionLine, connectionLost, connectionText } from "../../src/webgui/screen.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { plainTimeout, view } from "../../../src/surfaces/webgui/reader.js";
+import { connectionLine, connectionLost, connectionText } from "../../../src/surfaces/webgui/screen.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

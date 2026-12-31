@@ -1,5 +1,5 @@
 /**
- * The tools on a session that does not come back (core/stuck.ts): sap_look, sap_act and sap_use answer as before twice,
+ * The tools on a session that does not come back (session/stuck.ts): sap_look, sap_act and sap_use answer as before twice,
  * and from the third such answer in a row on one screen, 15 s after the first, they start with a line that says so and
  * leaves the agent the choice (wait as long as the step may take and look once more, or stop and tell the user). In
  * the open-ended set of the M5 check, runs went on for 16 to 26 calls on such a tab: looks, full looks, the same
@@ -8,11 +8,11 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { TabFrozen } from "../../src/browser/frozen.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { TabFrozen } from "../../src/surfaces/browser/frozen.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import { createServer } from "../../src/mcp/server.js";
-import { STILL_WORKING } from "../../src/webgui/index.js";
+import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 const HEAD = "TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 100  SYSTEM S4H (300)";

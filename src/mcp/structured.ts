@@ -13,7 +13,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { SessionInfo } from "../core/types.js";
 import type { ReplayResult } from "../record/replay.js";
-import { parseScreen } from "../screen/screen.js";
+import { parseScreen } from "../view/screen.js";
 
 /** SAP_STRUCTURED=on (or true, 1). */
 export function structuredFromEnv(value: string | undefined): boolean {

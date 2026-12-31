@@ -15,12 +15,12 @@ import { describe, expect } from "bun:test";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { Ledger, ledgerCommand, type LedgerEntry, mayHaveWritten } from "../../src/act/ledger.js";
-import { createServer } from "../../src/mcp/server.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { AMOUNT, DATE, fb50, posted, TEXT, WARNING } from "../helpers/fb50-sapgui.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { Ledger, ledgerCommand, type LedgerEntry, mayHaveWritten } from "../../../src/act/ledger.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { AMOUNT, DATE, fb50, posted, TEXT, WARNING } from "../../helpers/fb50-sapgui.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 const { test } = concurrentTests(

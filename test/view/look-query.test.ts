@@ -6,8 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { queryView, searchView } from "../../src/core/query.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { queryView, searchView } from "../../src/view/query.js";
 import { readArgsOf } from "../../src/core/reads.js";
 import { ActionError } from "../../src/core/types.js";
 import { createServer } from "../../src/mcp/server.js";

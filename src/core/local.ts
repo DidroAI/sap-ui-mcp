@@ -2,7 +2,7 @@
  * What the background processes of this package share: a private state
  * directory per user, lock files, and one JSON line each way over a local
  * socket (a Unix domain socket, a named pipe on Windows). The CLI daemon
- * (daemon.ts), a debug run (runner/debug.ts) and the shared DIAG router (sapgui-diag/shared.ts) use them, and the
+ * (daemon.ts), a debug run (runner/debug.ts) and the shared DIAG router (surfaces/diag/shared.ts) use them, and the
  * settings a background process runs under (`settingsOf`).
  * Light on purpose: the DIAG router's process loads this, not the server.
  */

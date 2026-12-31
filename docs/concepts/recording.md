@@ -533,7 +533,7 @@ Not run:
    its own (a tree's toggle in each row) is refused. Whether that covers
    enough apps is to be seen live.
 5. **Format of the view.** Replay reads facts from the text view
-   ([`src/screen/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/screen.ts)).
+   ([`src/view/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/view/screen.ts)).
    If the view changes, that file changes. A structured screen from the
    drivers would be firmer, and is a larger change to the `Driver`
    contract.
@@ -542,8 +542,8 @@ Not run:
 
 | | |
 | --- | --- |
-| [`src/screen/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/format.ts) | the file format, its schema, variables |
-| [`src/screen/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/screen.ts) | reads a screen's facts from its text view; finds a control again |
+| [`src/view/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/view/format.ts) | the file format, its schema, variables |
+| [`src/view/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/view/screen.ts) | reads a screen's facts from its text view; finds a control again |
 | [`src/record/checks.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/checks.ts) | evaluates checks and captures |
 | [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts) | the recorder |
 | [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts) | the replay, its text and JUnit output |

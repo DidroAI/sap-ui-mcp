@@ -21,12 +21,12 @@ import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { createServer, type Socket } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import type { NormalizedAction } from "../core/action.js";
-import { homeOkcode } from "../core/action.js";
-import { commandFieldRefusal, decide, policyOn, preparedStep, stayRefusal } from "../core/guard.js";
-import { masker } from "../core/mask.js";
+import type { NormalizedAction } from "../guard/action.js";
+import { homeOkcode } from "../guard/action.js";
+import { commandFieldRefusal, decide, policyOn, preparedStep, stayRefusal } from "../guard/guard.js";
+import { masker } from "../mask/mask.js";
 import type { Env } from "../core/local.js";
-import { codeOf } from "../screen/code.js";
+import { codeOf } from "../view/code.js";
 import type { DebugHook, Sap } from "../sdk/session.js";
 
 export type Choice = "next" | "skip" | "go" | "stop" | "retry";

@@ -12,8 +12,8 @@ Screens, recordings, DIAG captures and logs from a real system hold your
 company's data, and DIAG captures can hold a logon. Before you paste a
 view or attach a file, replace names, numbers, texts, host names and user
 names with made-up ones. Captures of any system are never committed: the
-DIAG tests run on synthetic traffic written with `test/diag/build.ts`
-(whole screens: `test/diag/scenarios.ts`).
+DIAG tests run on synthetic traffic written with `test/surfaces/diag/decoder/build.ts`
+(whole screens: `test/surfaces/diag/decoder/scenarios.ts`).
 
 ## Set up
 
@@ -48,15 +48,15 @@ MCP client (Claude Code, Codex, Cursor, Joule Work Desktop, ...)
 src/mcp/server.ts        the MCP tools: sap_sessions, sap_look, sap_act, sap_screenshot, ...
    │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act; logged to src/act/ledger.ts
    ▼
-src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
+src/session/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
    │
-   ▼  Surface / Driver (src/core/types.ts), built from SAP_SURFACES in src/surfaces.ts
-   ├── sapgui        src/sapgui/        ──▶ Windows PowerShell host (src/sapgui/ps) ──▶ SAP GUI scripting (COM)
-   ├── sapgui, diag  src/sapgui-diag/   ──▶ local SAProuter on 127.0.0.1 ──▶ DIAG decoder (src/diag)
+   ▼  Surface / Driver (src/core/types.ts), built from SAP_SURFACES in src/surfaces/index.ts
+   ├── sapgui        src/surfaces/sapgui/        ──▶ Windows PowerShell host (src/surfaces/sapgui/ps) ──▶ SAP GUI scripting (COM)
+   ├── sapgui, diag  src/surfaces/diag/   ──▶ local SAProuter on 127.0.0.1 ──▶ DIAG decoder (src/surfaces/diag/decoder)
    │                                        and keyboard/mouse input through PowerShell
-   ├── webgui        src/webgui/        ──▶ Chrome DevTools protocol (src/browser, playwright-core)
-   ├── webdynpro     src/webdynpro/     ──▶ Chrome DevTools protocol (src/browser, playwright-core)
-   └── fiori         src/fiori/         ──▶ Chrome DevTools protocol (src/browser, playwright-core)
+   ├── webgui        src/surfaces/webgui/        ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
+   ├── webdynpro     src/surfaces/webdynpro/     ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
+   └── fiori         src/surfaces/fiori/         ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
 ```
 
 - **The server** (`src/mcp/server.ts`) knows only the types in
@@ -64,19 +64,19 @@ src/core/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW
   is in a file of its own (`act-tools.ts`, `look-tools.ts`, ...); an action is
   judged and run in `act-engine.ts`, and what the tools share is in
   `server-state.ts`.
-- **The registry** (`src/core/registry.ts`) asks every surface for its
+- **The registry** (`src/session/registry.ts`) asks every surface for its
   sessions, filters them by `SAP_ALLOW_SYSTEMS`, keeps one driver per
   session, and checks the driver is still on its session each time it is
   used.
 - **A surface** finds sessions and opens drivers. **A driver** reads one
   session as text and runs actions on it.
-- **The guard** (`src/core/guard.ts`) decides on every action from the
+- **The guard** (`src/guard/guard.ts`) decides on every action from the
   surface's own classification (`assess`) and the settings: `SAP_WRITE`,
   the transaction lists, the command field rule, `SAP_ALLOW_LOGOFF`.
 - **The view.** Each reader produces the same full format (a header line,
-  `WINDOW` lines, then one control per line). `src/core/compact.ts` shortens
-  it, `src/core/ids.ts` gives the short handles, `src/core/diff.ts` and
-  `src/core/views.ts` decide whether an answer holds the whole screen or
+  `WINDOW` lines, then one control per line). `src/view/compact.ts` shortens
+  it, `src/core/ids.ts` gives the short handles, `src/view/diff.ts` and
+  `src/view/views.ts` decide whether an answer holds the whole screen or
   only what changed.
 - **Record and replay** (`src/record/`) sit around `perform` in the server
   and drive the same `Driver` through the same guard.
@@ -90,17 +90,17 @@ in `surfacesFromEnv`.
 | Folder | What |
 | --- | --- |
 | `src/core/` | what every surface shares: the `Surface` and `Driver` types, actions, the guard, the commit and safe words, the compact view, ids, diffs, the registry of sessions, the per-session queue |
-| `src/screen/` | a view read as facts: its controls, grids and buttons, on every surface; the recording's file format and an action as code |
+| `src/view/` | a view read as facts: its controls, grids and buttons, on every surface; the recording's file format and an action as code |
 | `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
-| `src/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
-| `src/sapgui-diag/`, `src/diag/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
-| `src/webgui/`, `src/webdynpro/`, `src/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself |
+| `src/surfaces/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
+| `src/surfaces/diag/`, `src/surfaces/diag/decoder/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
+| `src/surfaces/webgui/`, `src/surfaces/webdynpro/`, `src/surfaces/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself |
 | `src/record/` | record, replay, repair, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
 | `src/mcp/` | the MCP server: its tools, their answers, and the stdio and local Streamable HTTP transports |
-| `src/surfaces.ts` | which surfaces run on this machine |
+| `src/surfaces/index.ts` | which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
-| `src/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
+| `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `plugin/` | the Claude Code plugin, listed by `.claude-plugin/marketplace.json`: its manifest, `.mcp.json`, and the skills and test agents that setup and the npm package ship too. A plugin install copies only this folder, so keep a `package.json` out of it |
 | `plugin/skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
 | `plugin/agents/` | the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`: Claude Code subagents (the planner's with a tool list); setup makes each a skill for the other agents |
@@ -125,7 +125,7 @@ Development-only scripts are in `scripts/dev`, not in `test/`.
 
 - A new test goes into the file of the module and topic it tests, next to
   the tests of the same behaviour: a fix to how Web GUI reads a table goes
-  with the Web GUI table tests in `test/webgui/`. Never a file per ticket,
+  with the Web GUI table tests in `test/surfaces/webgui/`. Never a file per ticket,
   date, release or round of fixes: put the ticket or the date in the test's
   or the describe's name, as in `test("rows past the first page are read (SAP-172)", ...)`.
 - `test/repo/layout.test.ts` fails on a test file directly in `test/`, in a
@@ -147,9 +147,9 @@ Development-only scripts are in `scripts/dev`, not in `test/`.
 Run one folder, or only the tests in it whose name matches:
 
 ```sh
-bun test ./test/webgui
-bun test ./test/webgui -t "radio"
-SAP_TEST_CHROME=/path/to/chrome bun test ./test/webdynpro
+bun test ./test/surfaces/webgui
+bun test ./test/surfaces/webgui -t "radio"
+SAP_TEST_CHROME=/path/to/chrome bun test ./test/surfaces/webdynpro
 ```
 
 A new, moved or renamed file runs at once; `test/timings.json`, which
@@ -163,9 +163,9 @@ The Linux Node 24 check installs the Chromium version pinned by Playwright and r
 | What | How | Needs |
 | --- | --- | --- |
 | Unit tests: view, ids, diff, guard and the commit rule, registry, server, record and replay, DIAG decoder and router | `bun run test` | nothing |
-| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/webgui/`, `test/webdynpro/`, `test/fiori/`, `test/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test`; `SAP_TEST_EDGE=/path/to/msedge` also runs the extension's store build in Edge | a Chrome or Chromium binary; skipped without it |
+| Web GUI, Web Dynpro, Fiori and the extension in a browser, on synthetic pages (mostly `test/surfaces/webgui/`, `test/surfaces/webdynpro/`, `test/surfaces/fiori/`, `test/surfaces/browser/`) | `SAP_TEST_CHROME=/path/to/chrome bun run test`; `SAP_TEST_EDGE=/path/to/msedge` also runs the extension's store build in Edge | a Chrome or Chromium binary; skipped without it |
 | PowerShell scripts parse, and the SAP GUI host and window tests | part of `bun run test` | Windows; skipped elsewhere |
-| The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/sapgui/e2e.mjs` | Windows |
+| The built server, its PowerShell host and COM, against a fake SAP GUI | `bun run build && node test/surfaces/sapgui/e2e.mjs` | Windows |
 | The documentation site, and every link between its pages | `bun run docs:build` | nothing |
 | A fresh-machine install as the docs say: `--version`, doctor, setup, an MCP handshake, `serve --http`, the browser start; then an MCP handshake with the `.mcpb`, the Docker image (Linux) and the plugin's manifest (`install-smoke.yml` on Linux, macOS and Windows after each release, weekly, and by hand) | `node scripts/install-smoke.mjs --spec sap-ui-automation@latest --chrome /path/to/chrome`; a packed branch: `npm pack`, then `--spec ./sap-ui-automation-<version>.tgz`; `--runner bunx` or `pnpm`; `--mcpb <file.mcpb>`, `--docker <image>`, `--plugin .` (with `--steps none`, those alone) | Node 22 or later and the network; Docker for `--docker`, `claude` for `--plugin`; nothing of yours is used (each step gets a new home folder) |
 
@@ -189,16 +189,16 @@ The fakes:
 
 - `test/helpers/fakes.ts`: a surface and driver in memory, for the server and
   registry tests.
-- `test/sapgui/`: a fake SAP GUI scripting engine and its fixtures,
-  described in [test/sapgui/README.md](test/sapgui/README.md). The text
+- `test/surfaces/sapgui/`: a fake SAP GUI scripting engine and its fixtures,
+  described in [test/surfaces/sapgui/README.md](test/surfaces/sapgui/README.md). The text
   view of each fake screen is held to a golden file in
-  `test/sapgui/fixtures/expected/`; after a change to the format that is
+  `test/surfaces/sapgui/fixtures/expected/`; after a change to the format that is
   meant, write them again with
-  `UPDATE_EXPECTED=1 bun test test/sapgui/format.test.ts` and review the
+  `UPDATE_EXPECTED=1 bun test test/surfaces/sapgui/format.test.ts` and review the
   diff.
 - `test/helpers/fiori-fixtures.ts` and the synthetic pages of the Web GUI tests:
   hand-written HTML that looks to the reader like the real thing.
-- `test/diag/build.ts`: synthetic DIAG bytes, built item by item.
+- `test/surfaces/diag/decoder/build.ts`: synthetic DIAG bytes, built item by item.
 - `test/helpers/record-fakes.ts`, `test/helpers/diag-record-fakes.ts`: sessions that record
   and replay without SAP.
 
@@ -221,7 +221,7 @@ where you tell them to: keep that out of Git.
 - `scripts/dev/soak.ts`: walks a logged-on Web GUI session through about sixty
   read-only steps and reports failures, time and tokens per step.
 - `scripts/dev/measure.ts`: counts what each rule of the compact view saves.
-- `node test/sapgui/e2e.mjs --real`: reads (never acts on) the SAP GUI for
+- `node test/surfaces/sapgui/e2e.mjs --real`: reads (never acts on) the SAP GUI for
   Windows session that is open.
 - `scripts/diag-dev/replay.ts`: replays a DIAG capture
   (`SAP_DIAG_CAPTURE`) through the decoder.
@@ -236,8 +236,8 @@ npm package; the server itself makes no such call.
 ## Good first contributions
 
 - A screen the view reads wrong: a fixture with made-up data and the line
-  you expected (see `test/sapgui/` or the synthetic Web GUI pages).
-- Safe and commit words in another logon language (`src/core/words.ts`),
+  you expected (see `test/surfaces/sapgui/` or the synthetic Web GUI pages).
+- Safe and commit words in another logon language (`src/guard/words.ts`),
   with a test.
 - A docs page that was wrong or unclear for your setup. Docs-only changes
   need `bun run docs:build` and `bun run test` (which includes `test/repo/docs*.test.ts`) to pass.
@@ -284,14 +284,14 @@ Produce the full view format the other readers produce: the header line
 (`TRANSACTION ... PROGRAM ... SCREEN ... SYSTEM ...`), a `WINDOW` line per
 window, then one control per line, `<id>  <type>  <label and value>
 <state>`. Use SAP scripting ids where the front end has them. Then
-`look({ compact: true })` is `compact()` from `src/core/compact.ts` on
+`look({ compact: true })` is `compact()` from `src/view/compact.ts` on
 that, and handles, diffs and recordings work without more code. For long
-controls, give `src/core/rows.ts` a way to scroll and read, so `sap_look`
+controls, give `src/view/rows.ts` a way to scroll and read, so `sap_look`
 with `rows` works.
 
 ### 3. The action driver
 
-Take the normalised actions of `src/core/action.ts` (`set`, `press`, `click`,
+Take the normalised actions of `src/guard/action.ts` (`set`, `press`, `click`,
 `key`, `select`, `check`, `combo`, `okcode`, `f4`, `focus`, `dblclick`,
 `tree`, `grid`, `toolbar`, `scroll`, `open`). Resolve ids with `resolveId` from
 `src/core/ids.ts`: a handle that names several controls, or none, is an
@@ -302,17 +302,17 @@ Document the subset you support; refuse the rest with what to do instead.
 ### 4. Guard classification
 
 `assess` must fail closed: anything it does not know to be safe is a
-commit. Reuse the words in `src/core/words.ts` and the logon screen check
+commit. Reuse the words in `src/guard/words.ts` and the logon screen check
 there. Refuse password fields and logon screens. Rate an action that ends
 sessions or the logon with `closes: true`. The guard in
-`src/core/guard.ts` applies `SAP_WRITE`, the transaction lists and
+`src/guard/guard.ts` applies `SAP_WRITE`, the transaction lists and
 `SAP_ALLOW_LOGOFF` on top; a surface never decides those itself.
 
 ### 5. Registration
 
 1. Add its name to `SurfaceName` in `src/core/types.ts` and to
-   `SURFACE_NAMES` in `src/core/registry.ts`.
-2. Build it in `surfacesFromEnv` in `src/surfaces.ts`, and add it to the
+   `SURFACE_NAMES` in `src/session/registry.ts`.
+2. Build it in `surfacesFromEnv` in `src/surfaces/index.ts`, and add it to the
    default list for the platforms it runs on.
 3. Add it to the `SAP_SURFACES` help in `src/cli.ts`, and its checks to
    `doctor`.
@@ -320,7 +320,7 @@ sessions or the logon with `closes: true`. The guard in
 ### 6. Fakes and tests
 
 Test without the real front end: a fake of what the surface talks to (see
-`test/sapgui/` for SAP GUI, synthetic pages for Web GUI, `test/diag/build.ts`
+`test/surfaces/sapgui/` for SAP GUI, synthetic pages for Web GUI, `test/surfaces/diag/decoder/build.ts`
 for DIAG traffic, and `test/helpers/fakes.ts` for a surface in memory). Include:
 
 - golden views of a few typical screens (a form, a table, a popup, a tree);

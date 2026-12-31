@@ -4,7 +4,7 @@
  * It attaches to the SAP GUI the user already has open, through SAP GUI
  * scripting, and never logs on. Scripting is COM: a PowerShell host process
  * (host.ts, ps/host.ps1) reads raw facts, and the text view is formatted
- * here (format.ts) and shortened by core/compact.ts.
+ * here (format.ts) and shortened by view/compact.ts.
  *
  * Actions: set, press, key, select, check, combo (without a key: the
  * entries), okcode, f4, focus, dblclick, tree (double, select, expand,
@@ -18,22 +18,22 @@
  * and SAP field names work too (resolve.ts), and an id that names several
  * controls is refused with the list of them.
  */
-import { compact, controlBlock } from "../core/compact.js";
-import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../core/ids.js";
-import { scrollAim, scrollAnswer } from "../core/reads.js";
-import { listTitleRows, readRows, type RowSource } from "../core/rows.js";
-import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { wantsOn } from "../core/tick.js";
-import { type Action, ActionError, type AssessOptions, type Assessment, type DoctorCheck, type Driver, type LookOptions, NotAsRecalled, type ObservedStep, type PersonWatcher, type Recalled, type SessionInfo, type Surface } from "../core/types.js";
-import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../core/words.js";
-import { codeOutcome } from "../core/code-outcome.js";
-import { ValueHelpTrail } from "../core/value-help.js";
+import { compact, controlBlock } from "../../view/compact.js";
+import { closestIds, closestText, lastSegment, nearMiss, severalText } from "../../core/ids.js";
+import { scrollAim, scrollAnswer } from "../../core/reads.js";
+import { listTitleRows, readRows, type RowSource } from "../../view/rows.js";
+import { cellRowFailed, cellRowNote, NO_ROW_SELECTOR, ONE_LINE_NOTE, oneLine } from "../../guard/action.js";
+import { wantsOn } from "../../core/tick.js";
+import { type Action, ActionError, type AssessOptions, type Assessment, type DoctorCheck, type Driver, type LookOptions, NotAsRecalled, type ObservedStep, type PersonWatcher, type Recalled, type SessionInfo, type Surface } from "../../core/types.js";
+import { isLogonScreen, LOGON_REFUSAL, screenFunctionCode } from "../../guard/words.js";
+import { codeOutcome } from "../../guard/code-outcome.js";
+import { ValueHelpTrail } from "../../guard/value-help.js";
 import { assess, buttonOfKey, kindRefusal, pressMeant, refusedToolbarPress, SAPGUI_REFUSED, screenButtonOfToolbar, stripTab, toolbarButton, toolbarEntry } from "./assess.js";
-import type { Risk } from "../core/types.js";
+import type { Risk } from "../../core/types.js";
 import type { Control, DebuggerFacts, DoctorEngine, DoctorLocal, HostOp, Screen, SessionFacts, SessionsFacts, Transport } from "./facts.js";
 import { esc, forAgent, fullView, listsOnly, shownTexts } from "./format.js";
-import { vkeyNumber } from "./keys.js";
-import { vkeyName } from "../core/vkeys.js";
+import { vkeyNumber } from "../../core/sapgui-keys.js";
+import { vkeyName } from "../../core/vkeys.js";
 import { listAction, type ListPlace, ListTitles, type OffRow, titleGuess } from "./list.js";
 import { HostError, HostTimeout, MAX_TIMEOUT_MS, type PowershellPolicy, powershellPolicy, PsHost, READ_TIMEOUT_MS } from "./host.js";
 import { behindPopup, modalFront, popupName } from "./popup.js";
@@ -41,8 +41,8 @@ import { allControls, controlLabels, relativeId, resolve, resolveStrict } from "
 import { type CellRow, cellHint, cellParts, cellRow, focusedRow, gridColumn, localKey, nextField, tableCell, tableOfColumn } from "./table.js";
 import { type Blocking, blockedAfterText, blockedLine, blockedText, blockedTitle, blockingBox } from "./dropped.js";
 import { assessDebugger, classicStopText, debuggerMove, type DebuggerMove, debuggerPosition, EXIT_RUNNING, isClassicDebugger, isDebugger, moveName, NOT_EXCLUSIVE, OWN_SECONDS, sourceAround } from "./debugger.js";
-import { masker } from "../core/mask.js";
-import { policyFromEnv, unlistedWriteSystem } from "../core/guard.js";
+import { masker } from "../../mask/mask.js";
+import { policyFromEnv, unlistedWriteSystem } from "../../guard/guard.js";
 import { watchSapGui } from "./person.js";
 import { boxSapGui, maskAsk, maskedControls, type SapGuiMask, screenKey, SHOT_MOVING_REFUSAL } from "./mask.js";
 
@@ -217,7 +217,7 @@ export function mainOf(screen: Screen): MainScreen | undefined {
  * main window's. It is the one `last` saw with no popup open, when the transaction, the main window's title
  * and the controls of its screen area are all still the same: an action may have moved the main window to
  * another dynpro under the same title before it opened the popup, with no read in between. Else unknown, and
- * the header keeps the popup's. The header's PROGRAM and SCREEN key the screen for core/views.ts (hints,
+ * the header keeps the popup's. The header's PROGRAM and SCREEN key the screen for view/views.ts (hints,
  * diffs) and cli/route.ts (the logon screen): a key of the wrong screen is worse than the popup's own.
  */
 export function mainScreen(screen: Screen, last: MainScreen | undefined): { program: string; screen: string } | undefined {
@@ -512,7 +512,7 @@ class SapguiDriver implements Driver {
   /** Where the last scroll left its control, as SAP GUI answered it: a read of rows reuses a page it took there. */
   private scrolled: { id: string; first?: number } | undefined;
   /**
-   * The title rows of the classic lists this session measured (core/rows.ts: a read of "rows", a scroll, an action on
+   * The title rows of the classic lists this session measured (view/rows.ts: a read of "rows", a scroll, an action on
    * a row off the screen): a scrolled list's view and "row" in its actions number its rows with them (SAP-253).
    */
   private readonly listTitles = new ListTitles();
@@ -1126,7 +1126,7 @@ class SapguiDriver implements Driver {
   /**
    * An action on a list's row that needs the list moved or its title rows measured (SAP-253): the row is off the
    * screen, or the list is scrolled and the view numbered its rows with a guess. Measures the title rows where none
-   * are known for this list (a page one line on: core/rows.ts listTitleRows), scrolls to the row when it is not on
+   * are known for this list (a page one line on: view/rows.ts listTitleRows), scrolls to the row when it is not on
    * the screen, finds its cell there, judges that cell again and acts on it. The line acted on is the line the view
    * or a read showed under that number: where the guess the view numbered with puts the row on another line than
    * the measure, nothing is acted on and the list goes back where it stood.
@@ -1255,14 +1255,14 @@ class SapguiDriver implements Driver {
     return above.length ? { ...r.control, above } : r.control;
   }
 
-  /** Which popups a value help (F4) opened: judged in `assess`, told each act (core/value-help.ts). */
+  /** Which popups a value help (F4) opened: judged in `assess`, told each act (guard/value-help.ts). */
   private readonly valueHelp = new ValueHelpTrail();
 
   async assess(action: Action, options?: AssessOptions): Promise<Assessment> {
     // A read of the last moment serves (the server reads the screen after every action of a batch, then judges the next).
     // The read a judge took from before (recall) is judged as it is: the check before the act reads the screen.
     const read = options?.recalled ? this.recalledRead(options.recalled, true) : await this.screen(true);
-    // The active popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    // The active popup a value help (F4) opened: its address search takes Enter as a search (guard/value-help.ts, SAP-208).
     const active = read.activeWindow && read.activeWindow !== "wnd[0]" ? read.activeWindow : undefined;
     const top = active ? { window: Number(/\[(\d+)\]/.exec(active)?.[1] ?? 0), title: read.windows.find((w) => w.id === active)?.title ?? "" } : undefined;
     const screen: Screen = { ...read, valueHelpPopup: this.valueHelp.look(top) };
@@ -1708,7 +1708,7 @@ class SapguiDriver implements Driver {
   }
 
   async screenshot(): Promise<Buffer> {
-    // Password fields boxed always, listed fields with SAP_MASK_FIELDS (sapgui/mask.ts).
+    // Password fields boxed always, listed fields with SAP_MASK_FIELDS (surfaces/sapgui/mask.ts).
     const m = masker();
     const shot = () => this.ask<{ png: string; mask?: SapGuiMask }>("screenshot", { mask: maskAsk(m) });
     if (!m.on) {
@@ -1716,7 +1716,7 @@ class SapguiDriver implements Driver {
       return boxSapGui(Buffer.from(r.png, "base64"), r.mask, m);
     }
     // The screen, for the values it holds and what its grids and trees show: read on the side, so that the next look
-    // and action find it as it was. Read before and after the picture, as the browser's is (browser/mask.ts
+    // and action find it as it was. Read before and after the picture, as the browser's is (surfaces/browser/mask.ts
     // maskedShot): a person who scrolls a grid between the read and the picture shows rows the read does not have,
     // and a grid judged safe from the rows before would stay unboxed. A screen that changed is taken once more.
     const read = async () => {
@@ -1967,7 +1967,7 @@ export function sapguiSurface(env: Record<string, string | undefined>, options: 
   // Every session id discovery has seen: a host started after a session stopped cannot read that session's id.
   const seen = new Set<string>();
   const debug: DebugStops = { own: new Map(), idle: new Map(), numbers: new Map(), expired: new Set(), exited: new Map() };
-  // For the texts of a stop only: the guard decides (core/guard.ts). Off on a system SAP_WRITE_SYSTEMS does not name.
+  // For the texts of a stop only: the guard decides (guard/guard.ts). Off on a system SAP_WRITE_SYSTEMS does not name.
   const off = (env.SAP_WRITE?.trim() || "on").toLowerCase() !== "on";
   let writeSystems: string[] = [];
   try {

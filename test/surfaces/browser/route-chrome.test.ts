@@ -1,10 +1,10 @@
 /**
- * The browser routes through the real surfaces (src/webgui, src/fiori) and doctor: where no
+ * The browser routes through the real surfaces (src/surfaces/webgui, src/surfaces/fiori) and doctor: where no
  * browser is needed (a Chrome that does not answer, an extension that does not connect, a Chrome
  * that is not there), always; the rest in a real Chrome, against made-up Web GUI pages (the
  * extension's through its relay and a fake extension on a real tab, test/helpers/extension-fake.ts):
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/browser/route-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/browser/route-chrome.test.ts
  *
  * Without SAP_TEST_CHROME those are skipped.
  */
@@ -14,16 +14,16 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
-import { disconnectChrome, openSapWindow } from "../../src/browser/chrome.js";
-import { extensionDoctor, extensionRelay, stopExtensionRelay } from "../../src/browser/extension/index.js";
-import { runningSapWindow } from "../../src/browser/launch.js";
-import { doctorReport } from "../../src/cli/doctor.js";
-import { probeRoute, setupRoutes } from "../../src/cli/route.js";
-import type { Surface } from "../../src/core/types.js";
-import { fioriSurface } from "../../src/fiori/index.js";
-import { webguiSurface } from "../../src/webgui/index.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
-import { CODE, FakeExtension, realTab } from "../helpers/extension-fake.js";
+import { disconnectChrome, openSapWindow } from "../../../src/surfaces/browser/chrome.js";
+import { extensionDoctor, extensionRelay, stopExtensionRelay } from "../../../src/surfaces/browser/extension/index.js";
+import { runningSapWindow } from "../../../src/surfaces/browser/launch.js";
+import { doctorReport } from "../../../src/cli/doctor.js";
+import { probeRoute, setupRoutes } from "../../../src/cli/route.js";
+import type { Surface } from "../../../src/core/types.js";
+import { fioriSurface } from "../../../src/surfaces/fiori/index.js";
+import { webguiSurface } from "../../../src/surfaces/webgui/index.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
+import { CODE, FakeExtension, realTab } from "../../helpers/extension-fake.js";
 
 type Env = Record<string, string | undefined>;
 const cleanups: (() => Promise<unknown> | unknown)[] = [];

@@ -1,7 +1,7 @@
 /**
  * Development only: what the DIAG method (SAP_GUI_METHOD=diag) costs an agent
  * per task, in calls and tokens, without SAP: the flows of
- * test/sapgui-diag/flows.ts through the real decoder, driver and MCP server.
+ * test/surfaces/diag/flows.ts through the real decoder, driver and MCP server.
  *
  *   bun scripts/dev/diag-tokens.ts [--json FILE] [--show] [--flow NAME]
  *
@@ -32,7 +32,7 @@
  * says so.
  */
 import { writeFileSync } from "node:fs";
-import { FLOWS, type Flow, type Measured, runFlow } from "../../test/sapgui-diag/flows.js";
+import { FLOWS, type Flow, type Measured, runFlow } from "../../test/surfaces/diag/flows.js";
 import { countTokens, tokenModel } from "./tokens.js";
 
 const args = process.argv.slice(2);

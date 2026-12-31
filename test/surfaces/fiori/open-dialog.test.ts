@@ -4,19 +4,19 @@
  * and every read of it, and the call never answered (two field-test runs, 900 s each). The open now closes a dialog it
  * raised, says what SAP said, and its wait is bounded. A synthetic launchpad in Chromium: the shell's address, and a
  * Web GUI frame that raises the alert as SAP's did; the browser keeps dialogs open for the user as the server's own
- * connection does (browser/chrome.ts keepDialogs).
+ * connection does (surfaces/browser/chrome.ts keepDialogs).
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/open-dialog.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/open-dialog.test.ts
  */
 import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { ActionError } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { FIORI_LOGGED_OFF } from "../../src/fiori/session.js";
-import { openDialogText } from "../../src/fiori/open.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { ActionError } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { FIORI_LOGGED_OFF } from "../../../src/surfaces/fiori/session.js";
+import { openDialogText } from "../../../src/surfaces/fiori/open.js";
 
 const SHELL = `<!doctype html><title>Home</title><body><div id="home">Home</div><script>
   window.sap = { ushell: { Container: {} } };

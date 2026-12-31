@@ -1,7 +1,7 @@
 /** What an `open` names, and what its answer says when the app did not come up. */
-import { WDA_NAME } from "../core/action.js";
-import { type Action, ActionError, ObjectNotShown } from "../core/types.js";
-import { startGuiTcodes } from "../core/guard.js";
+import { WDA_NAME } from "../../guard/action.js";
+import { type Action, ActionError, ObjectNotShown } from "../../core/types.js";
+import { startGuiTcodes } from "../../guard/guard.js";
 import { type AddressObject, type DeepLink, otherObject, ui5Landed } from "./deeplink.js";
 import { intentOf, keyText } from "./risk.js";
 import { type CurrentApp } from "./page/shell.js";

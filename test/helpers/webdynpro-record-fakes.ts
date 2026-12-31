@@ -7,12 +7,12 @@
  *   display          Edit (Ctrl+E), Refresh; Order, Customer, Net Value; tabs General Data | Items; the items tree
  *   an unknown order stays on the initial screen with "E: Order <n> does not exist"
  */
-import { WDA_NAME } from "../../src/core/action.js";
+import { WDA_NAME } from "../../src/guard/action.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface, type SurfaceName } from "../../src/core/types.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import type { WdaFacts } from "../../src/webdynpro/facts.js";
-import type { WdaControl, WdaPage, WdaRow } from "../../src/webdynpro/page.js";
-import { wdaControlView, wdaFind, wdaView } from "../../src/webdynpro/view.js";
+import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
+import type { WdaFacts } from "../../src/surfaces/webdynpro/facts.js";
+import type { WdaControl, WdaPage, WdaRow } from "../../src/surfaces/webdynpro/page.js";
+import { wdaControlView, wdaFind, wdaView } from "../../src/surfaces/webdynpro/view.js";
 
 export const APP = "/ZTEST/ORDER";
 const INIT = "fpm_ovp_component./ztest/order:page_initial";

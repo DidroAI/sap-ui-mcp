@@ -28,7 +28,7 @@ import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import type { Server, Socket } from "node:net";
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { DiagDecoder } from "../diag/decoder.js";
+import { DiagDecoder } from "./decoder/decoder.js";
 import { type RouterOptions, startRouter, type Tap } from "./router.js";
 
 /** The most bytes kept per connection for a reader that comes later. */

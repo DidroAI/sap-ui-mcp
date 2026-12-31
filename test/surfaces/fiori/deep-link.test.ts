@@ -10,15 +10,15 @@
  * Synthetic launchpad, apps and services only.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction, openKey } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { ui5DeepLink, ui5FilterList, ui5ObjectShown } from "../../src/fiori/deeplink.js";
-import { callOf } from "../../src/screen/code.js";
-import { assessAction, intentOf, opensEditMode } from "../../src/fiori/risk.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { ui5Apps } from "../../src/fiori/page/apps.js";
+import { normalizeAction, openKey } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { ui5DeepLink, ui5FilterList, ui5ObjectShown } from "../../../src/surfaces/fiori/deeplink.js";
+import { callOf } from "../../../src/view/code.js";
+import { assessAction, intentOf, opensEditMode } from "../../../src/surfaces/fiori/risk.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { ui5Apps } from "../../../src/surfaces/fiori/page/apps.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const g = globalThis as Record<string, unknown>;
@@ -430,8 +430,8 @@ describe("sap_act: open's key at the top level (fake surface)", () => {
   const serve = async (transaction: string) => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/mcp/server.js");
-    const { FakeSurface } = await import("../helpers/fakes.js");
+    const { createServer } = await import("../../../src/mcp/server.js");
+    const { FakeSurface } = await import("../../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add({ id: "chrome:1", system: "XYZ", transaction }, { view: `FIORI  ${transaction}  system XYZ/100\nPAGE List` });
     const { server } = createServer({ policy: off, surfaces: [fiori], pollMs: 5 });
@@ -479,7 +479,7 @@ describe("an open by title leaves an app the lists refuse when its intent is all
   const allow = policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_TCODES: "CUSTOMER-MANAGE" });
   const info = { transaction: "Other-app", surface: "fiori" };
   test("stayRefusal: a title passes until assessed, then its intent is judged", async () => {
-    const { stayRefusal } = await import("../../src/core/guard.js");
+    const { stayRefusal } = await import("../../../src/guard/guard.js");
     const a = normalizeAction({ do: "open", app: "Customer" });
     expect(stayRefusal(allow, info, a)).toBeUndefined();
     expect(stayRefusal(allow, info, a, { risk: "navigate", reason: "open", app: "#Customer-manage" })).toBeUndefined();
@@ -491,8 +491,8 @@ describe("an open by title leaves an app the lists refuse when its intent is all
   test("sap_act: the title of an allowed app opens it; one that resolves to nothing allowed is refused, said for Fiori", async () => {
     const { Client } = await import("@modelcontextprotocol/sdk/client/index.js");
     const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
-    const { createServer } = await import("../../src/mcp/server.js");
-    const { FakeSurface } = await import("../helpers/fakes.js");
+    const { createServer } = await import("../../../src/mcp/server.js");
+    const { FakeSurface } = await import("../../helpers/fakes.js");
     const fiori = new FakeSurface("fiori");
     fiori.add(
       { id: "chrome:1", system: "XYZ", transaction: "Other-app" },

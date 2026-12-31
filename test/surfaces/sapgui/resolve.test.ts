@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { relativeId, resolve, resolveStrict } from "../../src/sapgui/resolve.js";
-import type { Screen } from "../../src/sapgui/facts.js";
+import { relativeId, resolve, resolveStrict } from "../../../src/surfaces/sapgui/resolve.js";
+import type { Screen } from "../../../src/surfaces/sapgui/facts.js";
 import { screen } from "./fixtures.js";
 
 const TAB = "wnd[0]/usr/tabsTAXI_TABSTRIP_OVERVIEW/tabpT\\01/ssubSUBSCREEN_BODY:SAPMV45A:4400";

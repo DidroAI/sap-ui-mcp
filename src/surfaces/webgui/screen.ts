@@ -4,11 +4,11 @@
  * the focused control, and the logon and logoff pages.
  */
 import type { Frame, Page } from "playwright-core";
-import { ROW_CAP } from "../core/compact.js";
-import { closestIds, idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds, stripTabs } from "../core/ids.js";
-import { dateFormatOf } from "../core/notation.js";
-import { ActionError } from "../core/types.js";
-import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../core/words.js";
+import { ROW_CAP } from "../../view/compact.js";
+import { closestIds, idSegments, lastSegment, names, parentId, resolveId, severalText, shortIds, stripTabs } from "../../core/ids.js";
+import { dateFormatOf } from "../../core/notation.js";
+import { ActionError } from "../../core/types.js";
+import { isDebuggerScreen, LOGON_PROGRAM, LOGON_REFUSAL } from "../../guard/words.js";
 import { WEBGUI_IN_DEBUGGER } from "./debugger.js";
 import type { FocusFacts } from "./assess.js";
 import { cssId, evalLs } from "./controls.js";
@@ -21,7 +21,7 @@ import { extractLook, type LookResult } from "./page/look.js";
 import { extractMenus, type MenuEntry } from "./page/menus.js";
 import { extractViewer, extractViewerIds, viewerFocus } from "./page/viewer.js";
 
-/** The rows of a grid a view reads (those drawn, at most): the classic views' cap, core/compact.ts ROW_CAP. */
+/** The rows of a grid a view reads (those drawn, at most): the classic views' cap, view/compact.ts ROW_CAP. */
 const MAX_GRID_ROWS = ROW_CAP;
 const MAX_TREE_NODES = 300;
 /** How long a screen read may serve the step that follows it (assess, then act). */

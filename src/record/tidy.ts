@@ -35,14 +35,14 @@
  * included when the test writes and the policy lets it: run it on a test
  * system or a fake.
  */
-import { actionText, type NormalizedAction, WDA_NAME } from "../core/action.js";
-import type { Policy } from "../core/guard.js";
+import { actionText, type NormalizedAction, WDA_NAME } from "../guard/action.js";
+import type { Policy } from "../guard/guard.js";
 import type { Driver } from "../core/types.js";
 import type { Sap } from "../sdk/session.js";
-import { vkeyNumber } from "../sapgui/keys.js";
-import { type Check, parametriseStep, type SapTest, type ScreenRefT, type Step } from "../screen/format.js";
+import { vkeyNumber } from "../core/sapgui-keys.js";
+import { type Check, parametriseStep, type SapTest, type ScreenRefT, type Step } from "../view/format.js";
 import { OPTIONAL_SCREENS, replay, type ReplayOptions, type ReplayResult } from "./replay.js";
-import type { ParsedScreen } from "../screen/screen.js";
+import type { ParsedScreen } from "../view/screen.js";
 import { endsWithId, lastSegment, parentId } from "../core/ids.js";
 
 export interface Removal {

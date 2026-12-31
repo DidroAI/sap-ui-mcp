@@ -14,13 +14,13 @@
  * Planning is pure: a screen, an action and the window's geometry in, the
  * steps out. The driver (index.ts) sends them and waits for SAP's answer.
  */
-import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { containerOf } from "../core/reads.js";
-import { wantsOn } from "../core/tick.js";
-import { ActionError, type Action } from "../core/types.js";
-import type { DiagControl, DiagElement, DiagElementKind, DiagElementScroll, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "../diag/index.js";
-import { keyName } from "../diag/text.js";
-import { TYPED_VKEYS, tabKey, vkeyNumber } from "../sapgui/keys.js";
+import { ONE_LINE_NOTE, oneLine } from "../../guard/action.js";
+import { containerOf } from "../../core/reads.js";
+import { wantsOn } from "../../core/tick.js";
+import { ActionError, type Action } from "../../core/types.js";
+import type { DiagControl, DiagElement, DiagElementKind, DiagElementScroll, DiagKey, DiagScreen, DiagTable, DiagTreeNode, DiagWindow } from "./decoder/index.js";
+import { keyName } from "../../core/diag-text.js";
+import { TYPED_VKEYS, tabKey, vkeyNumber } from "../../core/sapgui-keys.js";
 import { type Cells, gridPitch, type Rect, treePitch } from "./geometry.js";
 
 /** Windows virtual-key codes of the keys used here. */

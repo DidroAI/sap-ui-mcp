@@ -7,9 +7,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { FioriDriver } from "../../../src/fiori/driver.js";
-import { ExtensionInChromium, WEBGUI } from "../../helpers/extension-in-chromium.js";
-import { unreadFrameNote } from "../../../src/fiori/frames.js";
+import { FioriDriver } from "../../../../src/surfaces/fiori/driver.js";
+import { ExtensionInChromium, WEBGUI } from "../../../helpers/extension-in-chromium.js";
+import { unreadFrameNote } from "../../../../src/surfaces/fiori/frames.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

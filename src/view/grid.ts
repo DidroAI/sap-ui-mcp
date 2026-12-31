@@ -3,7 +3,7 @@
  * recorder, the replay and the SDK's locators (sdk/locators.ts) read a grid by the same rules.
  */
 import { MAX_READ_ROWS } from "../core/reads.js";
-import { SEARCH_ROWS } from "../core/rowsearch.js";
+import { SEARCH_ROWS } from "./rowsearch.js";
 
 /** What to do about data that has not come, from the view's mark: select the section it is in, or read again later. */
 export function notLoadedTodo(text: string): string {
@@ -32,7 +32,7 @@ export interface GridState {
   working?: true;
 }
 
-/** A Fiori table whose rows have not come (fiori/page/look.ts tableLoad): on its head, or as a read of its rows' note. */
+/** A Fiori table whose rows have not come (surfaces/fiori/page/look.ts tableLoad): on its head, or as a read of its rows' note. */
 const ROWS_NOT_LOADED = /\((?:loading: its rows are not read yet|rows not loaded yet)\b|^NOTE the table(?: is still loading|'s rows are not loaded yet)/m;
 
 /** A Fiori table's head: "Table #items columns: Item | Material (3 rows)"; a label and shown properties may come before "columns:". */
@@ -189,7 +189,7 @@ export function parseGrid(text: string, id: string): GridState {
     for (const c of cols) {
       columns.push(c.name);
       titles.push(c.title || c.name);
-      // As the view names a column's cells (src/diag/view.ts): by its text when no other column of the head shows it,
+      // As the view names a column's cells (src/surfaces/diag/decoder/view.ts): by its text when no other column of the head shows it,
       // else "text(NAME)", "(NAME)" without a text. "text(NAME)" is taken too (a longer handle wins where both fit),
       // and the head's whole text (a column without a SAP name).
       handles.push([...new Set([c.title && count.get(c.title) === 1 ? c.title : `${c.title}(${c.name})`, `${c.title}(${c.name})`, c.text])]);

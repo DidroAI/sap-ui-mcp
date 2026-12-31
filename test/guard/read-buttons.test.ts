@@ -7,19 +7,19 @@
  * program or another button stays refused. Synthetic screens, built like the ones in the runs' transcripts.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide } from "../../src/core/guard.js";
-import { safeText } from "../../src/core/safe-text.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { asJudged, decide } from "../../src/guard/guard.js";
+import { safeText } from "../../src/guard/safe-text.js";
 import type { Action, Assessment, Risk } from "../../src/core/types.js";
-import { actWord, commitWord, searchButton, selectButton } from "../../src/core/words.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assess, toolbarButton } from "../../src/sapgui/assess.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
+import { actWord, commitWord, searchButton, selectButton } from "../../src/guard/words.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assess, toolbarButton } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction, assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 import { btn, com, field, lines, off, press, REFUSED, RUNS, screen, web, webRated, webScreen, win } from "../helpers/guard-screens.js";
 
 // ---- SAP's own buttons and labels that open a list (F9 residue) ------------------------------------------------------

@@ -16,17 +16,17 @@
  * key, so it is not chosen on that method (unchanged).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { outputListEdit } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { outputListEdit } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const RUNS: [string, boolean] = ["navigate", true];

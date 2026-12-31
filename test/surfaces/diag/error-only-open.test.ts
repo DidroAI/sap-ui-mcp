@@ -6,7 +6,7 @@
  * wheel. Synthetic screens only.
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
 import { AREA, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const BILL = ["SUBTAB", "BILLING:ZPROG:7350"];

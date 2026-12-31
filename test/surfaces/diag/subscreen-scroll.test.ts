@@ -9,12 +9,12 @@
  * view where the subscreen's scroll area is not known, refused or reached with Tab as before the wheel.
  */
 import { describe, expect, test } from "bun:test";
-import type { Action } from "../../src/core/types.js";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
-import { resolveTarget } from "../../src/sapgui-diag/index.js";
-import { type Geometry, movedAreaRefusal, planCombo, planPlain, planScreenScroll, scrollerPlace, WHEEL_ROWS } from "../../src/sapgui-diag/plan.js";
-import { HostError } from "../../src/sapgui/host.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { cellMetrics, cellPoint } from "../../../src/surfaces/diag/geometry.js";
+import { resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { type Geometry, movedAreaRefusal, planCombo, planPlain, planScreenScroll, scrollerPlace, WHEEL_ROWS } from "../../../src/surfaces/diag/plan.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
 import { fakeDriver, sent } from "./fake-driver.js";
 
 const PATH = ["SUBTAB:SAPLATAB:0100", "TABSTRIP100", "SUBSC", "ADDRESS:SAPLSZA1:0300"];

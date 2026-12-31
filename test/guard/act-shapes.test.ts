@@ -6,8 +6,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { transactionOf } from "../../src/core/action.js";
-import { policyFromEnv, sameTransaction } from "../../src/core/guard.js";
+import { transactionOf } from "../../src/guard/action.js";
+import { policyFromEnv, sameTransaction } from "../../src/guard/guard.js";
 import { ActionError, type Action, type Assessment, type SurfaceName } from "../../src/core/types.js";
 import { createServer } from "../../src/mcp/server.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";

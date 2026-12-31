@@ -4,7 +4,7 @@
  * tell from the screen that it prepares and the user saves: the open-ended field test of 2026-12-15 had 22 of 64 runs say
  * so in their feedback, and some spent a call on it.
  *
- * The rule is the guard's for "open for change" (Assessment.editing, sapgui/assess.ts and webgui/assess.ts): Save is
+ * The rule is the guard's for "open for change" (Assessment.editing, surfaces/sapgui/assess.ts and surfaces/webgui/assess.ts): Save is
  * on offer in the main window's system toolbar (SAP greys it out where nothing can be saved), and the screen is no
  * selection screen and runs no report (Execute, F8), where Save keeps a variant; here also not a classic list, nor a
  * Save named for a variant (SE16N calls F8 "Online"). It reads the view, compact or full,
@@ -45,7 +45,7 @@ export function modeLine(view: string, writesOff: boolean): string | undefined {
   const runs = main.some((l) => {
     const m = /^(?:wnd\[0\]\/)?(?:tbar\[1\]\/)?btn\[8\] {2}button {2}(.*)$/.exec(l);
     if (m) return named((m[1] ?? "").split("  ")[0]);
-    // The compact view's lines of buttons behind the toolbar's "More" or ">>", and of greyed-out ones (core/compact.ts):
+    // The compact view's lines of buttons behind the toolbar's "More" or ">>", and of greyed-out ones (view/compact.ts):
     // "behind "More": Execute {btn[8]} (F8), ...", a name with its tooltip as "Execute: Execute (F8) {btn[8]}" too.
     if (!/^(?:behind "More"|behind ">>"|greyed out \(SAP does not offer these now\)): /.test(l)) return false;
     const f8 = /(?:: |, )([^{,]*?) \{(?:wnd\[0\]\/)?(?:tbar\[1\]\/)?btn\[8\]\}/.exec(l);

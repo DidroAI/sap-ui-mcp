@@ -7,12 +7,12 @@
  * Synthetic facts, a fake launchpad tab (test/helpers/fiori-tabs.ts) and a fake SAPUI5 in the page.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { scriptedDriver as driver } from "../helpers/fiori-tabs.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5CloseScanner } from "../../src/fiori/page/popups.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { scriptedDriver as driver } from "../../helpers/fiori-tabs.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5CloseScanner } from "../../../src/surfaces/fiori/page/popups.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 

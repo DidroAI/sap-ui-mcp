@@ -10,7 +10,7 @@
  *   Back, Exit, Cancel, F4, find, paging);
  * - its function key, from the tooltip ("Back (F3)");
  * - its function code (the standard functions of ALV grids: sort, filter...);
- * - its text, when the session's logon language is covered (core/words.ts)
+ * - its text, when the session's logon language is covered (guard/words.ts)
  *   and the text names no function that acts (safeText: print, run, copy...,
  *   "close" with another word);
  * - its place: the Goto menu, a value help, a message popup, a report's
@@ -21,20 +21,20 @@
  * A key is judged as what it triggers: on a popup the button the reader
  * presses for it (reader.ts, "key"), elsewhere the button or menu entry that
  * carries it. Closing the logon (/nex, Log Off) is flagged `closes`: the guard
- * treats it on its own (core/guard.ts).
+ * treats it on its own (guard/guard.ts).
  *
- * The words and codes are tables in core/words.ts, shared with the other
+ * The words and codes are tables in guard/words.ts, shared with the other
  * surfaces. To cover a new case, add a word or a code there.
  */
-import { buttonText, normalizeKey } from "../core/action.js";
-import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../core/ids.js";
-import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
-import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../core/safe-text.js";
-import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { wantsOn } from "../core/tick.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible, besidesLogoff } from "../core/words.js";
-import { codeRun, type Invoked } from "../core/code-runner.js";
-import { addressSearch, type Popup } from "../core/value-help.js";
+import { buttonText, normalizeKey } from "../../guard/action.js";
+import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../../core/ids.js";
+import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../../guard/assess-helpers.js";
+import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../../guard/safe-text.js";
+import { ActionError, type Action, type Assessment } from "../../core/types.js";
+import { wantsOn } from "../../core/tick.js";
+import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible, besidesLogoff } from "../../guard/words.js";
+import { codeRun, type Invoked } from "../../guard/code-runner.js";
+import { addressSearch, type Popup } from "../../guard/value-help.js";
 import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
 import type { MenuEntry } from "./page/menus.js";
@@ -85,7 +85,7 @@ export interface AssessContext {
   language?: string | undefined;
   /** The control that has the keyboard focus, when there is one. */
   focus?: FocusFacts | undefined;
-  /** The top popup was opened by a value help (F4): the session's trail says so (core/value-help.ts ValueHelpTrail). */
+  /** The top popup was opened by a value help (F4): the session's trail says so (guard/value-help.ts ValueHelpTrail). */
   fromF4?: boolean | undefined;
   /** Web GUI runs as on macOS (page/control.ts PageFacts.mac): Meta (Cmd) is SAP's Ctrl, and a Meta key is judged as that Ctrl key. */
   mac?: boolean | undefined;
@@ -299,7 +299,7 @@ const cellField = (segment: string): string => segment.replace(/\[\d+,\d+\]$/, "
 
 /**
  * The table control of the view whose column `ident` names by its field (`ctxtRV45A-MABNR`, `txtRV45A-KWMENG`): the
- * table's id and the field, when exactly one table of the view has such a column (sapgui/table.ts tableOfColumn).
+ * table's id and the field, when exactly one table of the view has such a column (surfaces/sapgui/table.ts tableOfColumn).
  */
 export function tableOfColumn(view: string, ident: string): { table: string; field: string } | undefined {
   const field = cellField(writtenLast(ident.trim()));
@@ -393,7 +393,7 @@ function listCell(windows: ViewWindow[], c: ViewControl): boolean {
  * by `usr/lbl[0,4]` and `usr/lbl[1,8]`, where the lines have cells in columns 2 and 35; both runs looked again, then
  * chose `usr/lbl[2,…]`). The cells of the topmost window's list, at most four; [] when the id names no list cell.
  * A cell's text goes whole or not at all (its id alone): SAP_MASK_FIELDS hides a learned value only where it stands
- * whole, so a cut one would let its start out (core/mask.ts).
+ * whole, so a cut one would let its start out (mask/mask.ts).
  */
 export function lineCells(windows: ViewWindow[], id: string): string[] {
   const m = /^(.*?)(lbl|chk)\[(\d+),(\d+)\]$/.exec(id.trim());
@@ -512,13 +512,13 @@ const navigate = (reason: string): Assessment => ({ risk: "navigate", reason });
 /** The name page/look.ts gives a table-cell icon button that has none of its own: `(icon only; column "Status")`. */
 const ICON_CELL = /^\(icon only; column "/;
 
-/** The words of these rows of core/words.ts SAFE_WORDS, as regular expressions. */
+/** The words of these rows of guard/words.ts SAFE_WORDS, as regular expressions. */
 const wordsOf = (...means: string[]) =>
   SAFE_WORDS.filter((r) => means.includes(r.means))
     .flatMap((r) => Object.values(r.words).flatMap((ws) => ws ?? []))
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"));
 /**
- * Does the text name a function that acts (core/safe-text.ts actsIn)? Web GUI weighs every act word, also one that
+ * Does the text name a function that acts (guard/safe-text.ts actsIn)? Web GUI weighs every act word, also one that
  * only names the record a display verb shows ("Display Job Log"), which the other surfaces let pass.
  */
 const webActsIn = (text: string): string | undefined => actsIn(text, false);
@@ -547,12 +547,12 @@ const SCREEN_PART_RE = new RegExp(
 );
 /**
  * Does every word of this text name a part of the screen or a safe function ("window", "details", "and display")?
- * Web GUI's rule for "Close", stricter than core/safe-text.ts viewCloser: no log, list, program or transaction beside it.
+ * Web GUI's rule for "Close", stricter than guard/safe-text.ts viewCloser: no log, list, program or transaction beside it.
  */
 const onlyScreen = (text: string): boolean => !/[\p{L}\p{N}]/u.test(bareText(text).replace(SAFE_PHRASE_RE, " ").replace(SCREEN_PART_RE, " "));
 
 /**
- * Does a safe word make this text safe (core/words.ts safeWord)? `true` when
+ * Does a safe word make this text safe (guard/words.ts safeWord)? `true` when
  * it does; the reason when the text holds a safe word and still does more;
  * undefined when it holds none.
  * - A word for a function that acts outweighs it (actWord): "Close Period",
@@ -605,7 +605,7 @@ interface Scene {
 
 const topOf = (windows: ViewWindow[]) => windows.reduce<ViewWindow | undefined>((a, w) => (!a || w.number > a.number ? w : a), undefined);
 
-/** The top popup of a view, for the session's value-help trail (core/value-help.ts); undefined with no popup open. */
+/** The top popup of a view, for the session's value-help trail (guard/value-help.ts); undefined with no popup open. */
 export function topPopupIn(view: string): Popup | undefined {
   const top = topOf(parseView(visible(view)));
   return top && top.number > 0 ? { window: top.number, title: top.title } : undefined;
@@ -695,7 +695,7 @@ const fieldChoiceProgram = (scene: Scene): boolean => {
 
 /**
  * Yes in the body of the top popup that says another session locked the data, so it can be displayed only, and asks
- * only whether to display it (core/words.ts locksDisplayOnly: view maintenance's "Locked Data"). Yes opens the data in
+ * only whether to display it (guard/words.ts locksDisplayOnly: view maintenance's "Locked Data"). Yes opens the data in
  * display mode, whatever the screen behind. The popup's title names nothing that writes or acts, and it offers no Save.
  */
 function lockedDataYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
@@ -745,7 +745,7 @@ function discardQuestion(windows: ViewWindow[], language?: string): string | und
 
 /**
  * The question of the popup in front when it asks whether to log off, under any title ("Log Off", "Confirmer" /
- * "Voulez-vous vous déconnecter ?"): core/words.ts asksLogoff, the rule of every surface. The text of an HTML viewer
+ * "Voulez-vous vous déconnecter ?"): guard/words.ts asksLogoff, the rule of every surface. The text of an HTML viewer
  * asks too where the popup has answers in its body, as in commitQuestion: help shown in a popup without them asks nothing.
  */
 function logoffAsked(windows: ViewWindow[]): string | undefined {
@@ -799,7 +799,7 @@ function isValueHelp(w: ViewWindow | undefined): boolean {
  * generated ids `%_<name>_%_APP_%-...`), or screen 1000 with Execute (F8).
  * Its pushbuttons (multiple selection, select options, the report's own
  * SELECTION-SCREEN PUSHBUTTON) change the selection; they do at most what
- * Execute does, which is counted safe on purpose (core/words.ts SAFE_VKEYS)
+ * Execute does, which is counted safe on purpose (guard/words.ts SAFE_VKEYS)
  * unless the screen shows that the report updates (updateRun).
  */
 function isSelectionScreen(scene: Scene): boolean {
@@ -821,7 +821,7 @@ function selectionMarked(scene: Scene | undefined, w: ViewWindow | undefined): b
 }
 
 /**
- * Why Execute (F8) on this selection screen may write, or undefined: core/words.ts updateRunReason, on the main
+ * Why Execute (F8) on this selection screen may write, or undefined: guard/words.ts updateRunReason, on the main
  * window's selection screen or a popup's (the Repository Info System's "Find" popups, by their own ids).
  */
 function updateRun(scene: Scene, ctx: AssessContext, popup?: ViewWindow): string | undefined {
@@ -879,7 +879,7 @@ function displayButton(control: ViewControl, text: string, scene: Scene, ctx: As
 /**
  * The texts of a popup's body (labels but a field's own, field values, an HTML viewer's lines): what it says or asks.
  * On SE16's field choice (fieldChoiceProgram) the rows that offer a table field are left out (fieldChoiceRows). Any other popup's rows count, codes or not ("[x] | DEL | Delete blocked items").
- * A status line of SAP's own (core/words.ts STATUS_FIELDS) is left out too: it names the object, and asks nothing.
+ * A status line of SAP's own (guard/words.ts STATUS_FIELDS) is left out too: it names the object, and asks nothing.
  */
 function popupSays(w: ViewWindow, scene: Scene): string[] {
   const fields = new Set(w.controls.filter((c) => c.kind === "field").map((c) => sapName(c.id)));
@@ -888,7 +888,7 @@ function popupSays(w: ViewWindow, scene: Scene): string[] {
     ? fieldChoiceRows(w.controls.map((c) => ({ id: c.id, text: c.text, checkbox: c.kind === "checkbox" })))
     : new Set<string>();
   const chosen = (c: ViewControl) => choice.has(listRow(c.id) ?? "");
-  // FB03's status line names the document shown ("Posting Not in Leading Ledger": core/words.ts STATUS_FIELDS), drawn as a label or as a field.
+  // FB03's status line names the document shown ("Posting Not in Leading Ledger": guard/words.ts STATUS_FIELDS), drawn as a label or as a field.
   const status = (c: ViewControl) => statusField(scene.program, sapName(c.id));
   return [
     ...w.controls.filter((c) => c.kind === "label" && !chosen(c) && !status(c) && !(/^lbl/.test(lastSegment(c.id)) && fields.has(sapName(c.id)))).map((c) => c.text),
@@ -928,7 +928,7 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
 }
 
 /**
- * A new document that was never saved (core/words.ts draftDocument): ME21N,
+ * A new document that was never saved (guard/words.ts draftDocument): ME21N,
  * ME51N, VA01, VA11, VA21 titled "Create ...", with no document number in the
  * fields that would show one. Until Save (or Hold, Park), the document lives
  * in the session's memory only.
@@ -989,7 +989,7 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
 }
 
 /**
- * Where Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are only Enter: a popup that
+ * Where Enter's own names ("Copy (Enter)", "Adopt (Enter)": guard/safe-text.ts namesEnter) are only Enter: a popup that
  * is a list's view dialog (Change Layout, Filter, Sort: viewDialog), a value help's hit list or the choice of a
  * selection option (optionDialog), or the address search a value help opened (valueHelpAddressSearch). Anywhere else Enter
  * does what its words say: in SE38's "Copy Program" popup, "Copy (Enter)" copies the program.
@@ -1000,7 +1000,7 @@ function enterNamesHold(win: ViewWindow | undefined, scene: Scene, ctx: AssessCo
 }
 
 /**
- * The address search a value help opens before its hit list (core/value-help.ts, SAP-208): the top popup, a title that
+ * The address search a value help opens before its hit list (guard/value-help.ts, SAP-208): the top popup, a title that
  * searches and only address search fields as its input, no button in its body; opened by F4 (the session's trail,
  * `ctx.fromF4`) or over Web GUI's value help (the window under it is one). Its Enter runs the search.
  */
@@ -1016,7 +1016,7 @@ function valueHelpAddressSearch(win: ViewWindow, scene: Scene, ctx: AssessContex
 }
 
 /**
- * A button in the body of the top popup of a screen that only displays, as SAP GUI's rule (sapgui/assess.ts
+ * A button in the body of the top popup of a screen that only displays, as SAP GUI's rule (surfaces/sapgui/assess.ts
  * displayPopupButton): the popup's title says it displays, the main window's too (a transaction that displays
  * whatever its title, ME23N, only where the system toolbar was read), and neither offers Save. XD03's and VD03's
  * "Customer's sales areas...". Its toolbar is judged by its words.
@@ -1067,7 +1067,7 @@ const LEAVE_KEYS = new Set(["F3", "F12", "SHIFT_F3"]);
 function keyDecides(key: string, text: string, safe: string | undefined, ctx: AssessContext, standard: boolean, selection: boolean, enterNames = false): boolean {
   if (!SAFE_KEYS.has(key) || safe) return false;
   const words = bareText(text);
-  // F8 with no words (an icon alone) is Execute only on a selection screen (core/safe-text.ts ownKeyDecides).
+  // F8 with no words (an icon alone) is Execute only on a selection screen (guard/safe-text.ts ownKeyDecides).
   if (!/[\p{L}\p{N}]/u.test(words)) return key !== "F8" || selection;
   if (key === "ENTER" && enterNames && namesEnter(words)) return true;
   if (key === "F8" && namesF8(words)) return true;
@@ -1091,7 +1091,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const sc = shortcutOf(text);
   const code = control ? toolbarCode(control.id) : undefined;
   const saveKey = (key !== undefined && SAVE_VKEYS.has(key)) || (!!sc && SAVE_KEYS.has(sc));
-  // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (sapgui/assess.ts).
+  // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (surfaces/sapgui/assess.ts).
   // No to "Save the changes before you log off?" logs off too, without saving; an answer that also saves is refused.
   const off = control && control.window > 0 && control.window === topOf(scene.windows)?.number ? logoffAsked(scene.windows) : undefined;
   if (off && control) {
@@ -1110,7 +1110,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // The Save button of the system toolbar, whatever the language.
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} is Save`);
   if (sc && SAVE_KEYS.has(sc)) return commit(named);
-  // A grid's or a tree's toolbar button by its code, unless its words write or act (core/safe-text.ts codeDecides).
+  // A grid's or a tree's toolbar button by its code, unless its words write or act (guard/safe-text.ts codeDecides).
   if (code && codeDecides(ctx.language, code, ...labelAndTip(text))) return NAVIGATE;
   if (code && commitCode(code)) return commit(`${named} {${code}}`);
   const win = control ? windowOf(scene, control) : undefined;
@@ -1157,7 +1157,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // Filter Criteria": a generated selection screen, in a popup titled for the filter or over the Filter dialog). Its
   // Execute hands the values to the list's filter, which only changes the rows the list shows (bench REP-03, REP-07).
   if (control && control.window > 0 && (key === 0 || sc === "ENTER") && filterValues(scene, win, ctx) && enterNamed(text)) return navigate(`${named} sets the values of the list's filter`);
-  // "Translate (Enter)" on the Workbench's "Target language for translation" popup opens the translation editor (core/safe-text.ts TRANSLATION_TARGET_FIELD).
+  // "Translate (Enter)" on the Workbench's "Target language for translation" popup opens the translation editor (guard/safe-text.ts TRANSLATION_TARGET_FIELD).
   if (control && control.window > 0 && control.window === topOf(scene.windows)?.number && key === 0 && (!sc || sc === "ENTER") && win?.controls.some((c) => TRANSLATION_TARGET_FIELD.test(c.id)) && onlyTranslates(text))
     return navigate(`${named} opens the translation editor`);
   // ALV's own totals on a screen of ALV's own program (alvTotals), and a document key of a list that only displays (documentKey).
@@ -1178,7 +1178,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // Enter, Continue or Execute of a popup over a screen that only displays (displayPopupEnter: SE16's field choice).
   if (control && displayPopupEnter(control, text, scene, ctx)) return navigate(`${named} goes on from a popup over a screen that only displays`);
   // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
-  // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+  // with unsaved input SAP asks first, a popup judged above (guard/safe-text.ts switchesMode).
   if (control && control.window === 0 && topOf(scene.windows)?.number === 0 && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(control.id) && switchesMode(text))
     return navigate(`${named} switches between display and change mode`);
   const safe = safeText(ctx.language, text);
@@ -1210,7 +1210,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const placed = languageCovered(ctx.language);
   if (placed && control && isValueHelp(win)) return navigate(`${named} of a value help`);
   // A value help's choice of search help ("Selection of Input Help", one button per search help: G_SELONE_STATE-BUTTON_TEXT,
-  // field test 2026-12-16 CR03): it opens that search help's criteria, as SAP GUI's rule (sapgui/assess.ts).
+  // field test 2026-12-16 CR03): it opens that search help's criteria, as SAP GUI's rule (surfaces/sapgui/assess.ts).
   if (control && control.kind === "button" && control.window > 0 && control.window === topOf(scene.windows)?.number && sapName(control.id) === "G_SELONE_STATE-BUTTON_TEXT" && !webActsIn(text))
     return navigate(`${named} chooses the value help's search help`);
   // A selection screen's own pushbutton. One that executes is judged as F8 is there (updateRun). Held back: a function named
@@ -1231,7 +1231,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // output, start, execute...), or whose safe word was outweighed ("Close Posting Period"), is still held back.
   if (control && !safe && displayButton(control, text, scene, ctx)) return navigate(`${named} on a screen that only displays`);
   if (control && !safe && displayPopupButton(control, text, scene, ctx)) return navigate(`${named} on a popup that only displays`);
-  // A button of SAP's own toolbar control that opens an object to work on (core/words.ts OPEN_BUTTONS: CJ20N's Open).
+  // A button of SAP's own toolbar control that opens an object to work on (guard/words.ts OPEN_BUTTONS: CJ20N's Open).
   if (control && control.kind === "button" && control.id.includes("/shell") && opensObject(scene.program, buttonName(control.id), text)) return navigate(`${named} opens an object to work on`);
   // A popup's button that repeats such a button of the main window (the same text, shortcut included) is that button again.
   if (control && control.window > 0 && control.kind === "button") {
@@ -1447,7 +1447,7 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
       const a = assessFunction(`${what} presses the button`, hit.focused.text, hit.focused, scene, ctx);
       return { ...a, reason: a.reason || `${what} presses the button ${quote(hit.focused.text)}` };
     }
-    // A key that is no button of a log-off popup but Cancel, Back, Exit or help answers it (sapgui/assess.ts).
+    // A key that is no button of a log-off popup but Cancel, Back, Exit or help answers it (surfaces/sapgui/assess.ts).
     const off = !hit?.control && !hit?.focused && /^(ENTER|(SHIFT_|CTRL_|CTRL_SHIFT_)?F\d+)$/.test(name) && !NOT_ANSWERS.has(name) ? logoffAsked(windows) : undefined;
     // Which answer the key gives is not known: one that may also save ("Save the changes before you exit?") is refused.
     if (off) return ending(`${what} on the popup ${quote(off)}`, commitBesides(["log off", "confirm"], off));
@@ -1602,12 +1602,12 @@ function viewerElement(action: Action, control: ViewControl | undefined): Assess
 export function assessAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext = {}): Assessment {
   // The action the reader runs for this call (meantAction): judged as that one.
   const a = assessOn(meantAction(visible(rawView), action).action, rawView, rawMenus, ctx);
-  // On macOS a refusal names the key as the user presses it there, with Cmd (core/guard.ts stepOf).
+  // On macOS a refusal names the key as the user presses it there, with Cmd (guard/guard.ts stepOf).
   return ctx.mac ? { ...a, mac: true } : a;
 }
 
 function assessOn(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {
-  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): guard/code-runner.ts.
   const inv = invoked(action, visible(rawView), rawMenus, ctx.mac);
   const run = codeRun({ tcode: /^TRANSACTION (\S+)/.exec(visible(rawView))?.[1], program: programOf(visible(rawView)), popupProgram: (topOf(parseView(visible(rawView)))?.number ?? 0) > 0 }, action, inv);
   if (run) return run;
@@ -1615,14 +1615,14 @@ function assessOn(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: A
   if (judged.risk !== "commit") return judged;
   const view = visible(rawView);
   const windows = parseView(view);
-  // What the refusal says depends on whether a document is open for change here (core/guard.ts decide): text only.
+  // What the refusal says depends on whether a document is open for change here (guard/guard.ts decide): text only.
   const a = withEditing(judged, editing({ windows, menus: [], program: programOf(view), transaction: "", dynpro: /  SCREEN (\S+)/.exec(view.split("\n", 1)[0] ?? "")?.[1] ?? "" }));
-  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (guard/guard.ts decide).
   const top = topOf(windows);
   return top && top.number > 0 ? { ...a, popup: top.title.trim() } : a;
 }
 
-/** What an action invokes, for core/code-runner.ts: a key and the button or menu entry that carries it, a button, a menu entry. */
+/** What an action invokes, for guard/code-runner.ts: a key and the button or menu entry that carries it, a button, a menu entry. */
 function invoked(action: Action, view: string, menus: MenuEntry[], mac?: boolean): Invoked | undefined {
   const windows = parseView(view);
   const top = topOf(windows)?.number ?? 0;
@@ -1669,7 +1669,7 @@ function invoked(action: Action, view: string, menus: MenuEntry[], mac?: boolean
 /**
  * Does the main window hold a document or input open for change (Assessment.editing)? Save on offer in its system
  * toolbar (not greyed out), on a screen that is no selection screen and runs no report (Execute, F8, in the
- * application toolbar). The scripting surface's rule (sapgui/assess.ts editing). Undefined when the view shows no
+ * application toolbar). The scripting surface's rule (surfaces/sapgui/assess.ts editing). Undefined when the view shows no
  * system toolbar.
  */
 function editing(scene: Scene): boolean | undefined {
@@ -1687,7 +1687,7 @@ function editing(scene: Scene): boolean | undefined {
 }
 
 function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx: AssessContext): Assessment {
-  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (core/words.ts visible).
+  // Read as the word tables read it: no invisible characters, fullwidth and compatibility letters folded (guard/words.ts visible).
   const view = visible(rawView);
   const menus = rawMenus.map((m) => ({ ...m, text: visible(m.text) }));
   const windows = parseView(view);

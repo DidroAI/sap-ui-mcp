@@ -8,10 +8,10 @@
  * - OData from a tab, for SDK scripts only: reads, never anything else (decideOData).
  */
 import { asksHome, isCommandField, WDA_NAME, wdaOfAddress } from "./action.js";
-import type { ODataAssessment, ODataRequest } from "./odata.js";
-import { tickOf } from "./tick.js";
-import type { Action, Assessment, InnerApp, SessionInfo } from "./types.js";
-import { vkeyName } from "./vkeys.js";
+import type { ODataAssessment, ODataRequest } from "../core/odata.js";
+import { tickOf } from "../core/tick.js";
+import type { Action, Assessment, InnerApp, SessionInfo } from "../core/types.js";
+import { vkeyName } from "../core/vkeys.js";
 import { bareTcode, okcodeKind as entryKind, okcodeStart, SAVE_VKEYS, safeCode } from "./words.js";
 
 /**

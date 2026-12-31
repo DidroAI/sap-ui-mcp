@@ -11,7 +11,7 @@
 import { maskedShot } from "../browser/mask.js";
 import { classify, isLaunchpadUrl, tabSigns } from "../browser/classify.js";
 import type { ChromeTab } from "../browser/chrome.js";
-import { type Action, ActionError, type Assessment, type Driver, type SessionInfo } from "../core/types.js";
+import { type Action, ActionError, type Assessment, type Driver, type SessionInfo } from "../../core/types.js";
 
 export type PendingKind = "password" | "other" | "silent";
 

@@ -3,9 +3,9 @@
  * Mask-Walk) says where each password field, and with SAP_MASK_FIELDS each
  * field, text, grid and tree, is on screen; the boxes are drawn here.
  */
-import type { Masker } from "../core/mask.js";
-import { boxPng, type Box, PngError, pngSize } from "../core/png-box.js";
-import { ActionError } from "../core/types.js";
+import type { Masker } from "../../mask/mask.js";
+import { boxPng, type Box, PngError, pngSize } from "../../core/png-box.js";
+import { ActionError } from "../../core/types.js";
 import type { Control, Screen } from "./facts.js";
 
 interface Rect {

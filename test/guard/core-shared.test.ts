@@ -1,26 +1,26 @@
 /**
- * The guard's shared pieces (src/core/assess-helpers.ts, src/core/vkeys.ts, core/safe-text.ts viewCloser and
+ * The guard's shared pieces (src/guard/assess-helpers.ts, src/core/vkeys.ts, guard/safe-text.ts viewCloser and
  * actsIn): one copy for every surface, and the differences a surface keeps on purpose, named as parameters. Also the
  * copies that were wrong before they were shared: a VBScript export that dropped keys SAP GUI had sent, and a key
  * name ("constructor") that SAP GUI read as a key.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction, normalizeKey } from "../../src/core/action.js";
+import { normalizeAction, normalizeKey } from "../../src/guard/action.js";
 import { ActionError } from "../../src/core/types.js";
-import { buttonKey, closes, ending, sapName, VALUE_TEXT, yesText } from "../../src/core/assess-helpers.js";
-import { actsIn, exitWord, safeText, viewCloser, withoutExits } from "../../src/core/safe-text.js";
+import { buttonKey, closes, ending, sapName, VALUE_TEXT, yesText } from "../../src/guard/assess-helpers.js";
+import { actsIn, exitWord, safeText, viewCloser, withoutExits } from "../../src/guard/safe-text.js";
 import { functionKeyName, functionKeyNumber, vkeyName } from "../../src/core/vkeys.js";
-import { keyName as diagKeyName } from "../../src/diag/text.js";
+import { keyName as diagKeyName } from "../../src/core/diag-text.js";
 import { exportTest } from "../../src/record/export/index.js";
 import { vkeyNumber as vbsVkey } from "../../src/record/export/vbs.js";
 import { keyName as testerKeyName } from "../../src/record/export/words.js";
 import { keyName as codeKeyName } from "../../src/record/export/sap-ts-tidy.js";
-import { FORMAT, parseTest } from "../../src/screen/format.js";
-import { assess } from "../../src/sapgui/assess.js";
-import { TYPED_VKEYS, vkeyNumber as sapguiVkey } from "../../src/sapgui/keys.js";
-import { vkey as webKey, vkeyNumber as webVkey } from "../../src/webgui/keys.js";
-import { screen } from "../sapgui/fixtures.js";
-import { closesView as fioriClosesView } from "../../src/core/closes-view.js";
+import { FORMAT, parseTest } from "../../src/view/format.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import { TYPED_VKEYS, vkeyNumber as sapguiVkey } from "../../src/core/sapgui-keys.js";
+import { vkey as webKey, vkeyNumber as webVkey } from "../../src/surfaces/webgui/keys.js";
+import { screen } from "../surfaces/sapgui/fixtures.js";
+import { closesView as fioriClosesView } from "../../src/guard/closes-view.js";
 
 describe("one virtual key table (core/vkeys.ts)", () => {
   test("names: Enter, the 48 function keys, the keys SAP numbers from 70", () => {
@@ -90,7 +90,7 @@ describe("one virtual key table (core/vkeys.ts)", () => {
   });
 });
 
-describe("shared assess helpers (core/assess-helpers.ts)", () => {
+describe("shared assess helpers (guard/assess-helpers.ts)", () => {
   test("a toolbar button's key and a control's SAP name, from its id", () => {
     expect(buttonKey("wnd[0]/tbar[1]/btn[8]")).toBe(8);
     expect(buttonKey("wnd[0]/usr/btnBT_PEIN")).toBeUndefined();

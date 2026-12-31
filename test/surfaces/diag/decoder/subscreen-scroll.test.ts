@@ -5,8 +5,8 @@
  * the elements it kept with it (the last part of this file).
  */
 import { describe, expect, test } from "bun:test";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import { diagView } from "../../src/diag/view.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
 import { areaLevel, areaName, elem, elementList, END, message, RESET, screenHead, scrollState, tableControl, windowStart } from "./build.js";
 
 const page = (first: number, update: boolean, rows = 14) =>

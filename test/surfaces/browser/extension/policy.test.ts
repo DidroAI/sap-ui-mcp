@@ -23,7 +23,7 @@ interface Policy {
   };
 }
 // A path in a variable: tsc does not look for the types of this plain .js file.
-const path = resolve(import.meta.dir, "../../../extension/policy.js");
+const path = resolve(import.meta.dir, "../../../../extension/policy.js");
 const p = (await import(path)) as Policy;
 
 const SAP = "https://sap.example.com/*";

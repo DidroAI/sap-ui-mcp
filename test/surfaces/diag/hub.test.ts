@@ -1,13 +1,13 @@
 /**
- * The router hub (src/sapgui-diag/hub.ts): what it keeps of each SAP GUI
+ * The router hub (src/surfaces/diag/hub.ts): what it keeps of each SAP GUI
  * connection for a reader that comes later, how a reader goes on after a
  * break, and what its status says. Synthetic traffic, a fake SAP.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import { type HubOpen, type HubSubscriber, MAX_DECODED, RouterHub } from "../../src/sapgui-diag/hub.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { END, message, screenHead } from "../diag/build.js";
+import { type HubOpen, type HubSubscriber, MAX_DECODED, RouterHub } from "../../../src/surfaces/diag/hub.js";
+import { buildRoute, niFrame } from "../../../src/surfaces/diag/router.js";
+import { END, message, screenHead } from "./decoder/build.js";
 
 const open: (Server | Socket | RouterHub)[] = [];
 afterEach(async () => {

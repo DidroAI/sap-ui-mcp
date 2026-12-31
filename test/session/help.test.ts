@@ -3,7 +3,7 @@
  * that open and close it. Synthetic views in the formats of SAP GUI scripting and Web GUI; no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { closeSteps, controlOf, docButton, keptControl, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, type Stopped, techButton, techFields, windowsOf } from "../../src/core/help.js";
+import { closeSteps, controlOf, docButton, keptControl, fieldHelp, helpTarget, helpText, type HelpSteps, newWindow, screenHelp, type Stopped, techButton, techFields, windowsOf } from "../../src/session/help.js";
 
 const lines = (...l: string[]) => l.join("\n");
 

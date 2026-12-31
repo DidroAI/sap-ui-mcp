@@ -22,7 +22,7 @@
  *   60`); the rows do not repeat it (an agent took "row 15 (cell row 20)"
  *   for row 20, live 2026-11-23). A list whose reader does not say its title
  *   rows (SAP GUI) keeps the rows the screen gives it with the list at its
- *   top, title rows included, and `"rows"` numbers them so too (core/rows.ts
+ *   top, title rows included, and `"rows"` numbers them so too (view/rows.ts
  *   measures the title rows; SAP-143).
  * - **Lists.** The cells of a classic list (`lbl[col,row]`) become one line
  *   per row of the list, each cell with its column in braces. A list with a
@@ -85,9 +85,12 @@
  *   in the rows shown, take input (a checkbox not read-only, ticked or not) or
  *   hold buttons, with their ids; the others by title only.
  */
-import { lastSegment, lastSeparator, parentId, shortIds } from "./ids.js";
-import { decimalOf, numbersLine } from "./notation.js";
-import { hasPosition, lookCall, MAX_READ_ROWS, positionCall, ROW_CAP, SEARCH_ROWS, STUB_ROWS, VIEW_BUDGET } from "./reads.js";
+import { lastSegment, lastSeparator, parentId, shortIds } from "../core/ids.js";
+import { decimalOf, numbersLine } from "../core/notation.js";
+import { hasPosition, lookCall, MAX_READ_ROWS, positionCall, ROW_CAP, SEARCH_ROWS, STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
+
+/** The start of the line a view ends with when bytes were lost: the recorder and the replay look for it. */
+export const DAMAGED_NOTE = "note  bytes were lost on the connection";
 
 export { ROW_CAP, STUB_ROWS, VIEW_BUDGET };
 
@@ -114,7 +117,7 @@ export interface CompactOptions {
   maxChars?: number;
   /**
    * Rows of table controls and lists under their screen row, the row of
-   * their cell ids, alone (core/rows.ts numbers them itself). Default false:
+   * their cell ids, alone (view/rows.ts numbers them itself). Default false:
    * a row is numbered in the whole table or list, as actions, "rows" and
    * scroll count it.
    */
@@ -199,14 +202,14 @@ function listRest(text: string, id: string, fixed: number | undefined, first: nu
 /**
  * In the hint of a SAP GUI list at its top: what takes the row numbers of its view. True of the rows on the screen,
  * which are all a view of the screen shows; an answer that holds rows from further down says so in its place
- * (core/report-rows.ts).
+ * (view/report-rows.ts).
  */
 export const AT_TOP_NUMBERS = '"rows", "row" in actions and cell ids take these numbers';
 
 /**
  * The line of a list that scrolls and does not say its title rows (SAP GUI): its lines, and the call that reads
  * all its rows, numbered as the screen shows them with the list at its top. The title rows are the rows on the screen
- * past the page size, a guess that blank screen rows at the bottom make too low (core/rows.ts measures them): the call
+ * past the page size, a guess that blank screen rows at the bottom make too low (view/rows.ts measures them): the call
  * reads up to a page further, which no blank bottom can pass (a read past the list's end stops there). Undefined for a
  * line in another form.
  */
@@ -222,7 +225,7 @@ function screenList(text: string, id: string, lines: Map<number, unknown>): { te
   return { text: `${total} lines below its title rows (visible ${visible}${m[3] ?? ""}; ${how})` };
 }
 
-/** The title rows the SAP GUI view's line of a scrolled list says the driver has (sapgui/format.ts: "title rows 5", "~5" a guess). */
+/** The title rows the SAP GUI view's line of a scrolled list says the driver has (surfaces/sapgui/format.ts: "title rows 5", "~5" a guess). */
 const sapTitleRows = (text: string): number | undefined => {
   const n = /, title rows ~?(\d+);/.exec(text)?.[1];
   return n === undefined ? undefined : Number(n);
@@ -530,7 +533,7 @@ function legend(t: Table, foldEmpty = false): string {
   const names = (cs: { x: string; i: number }[]) => `${cs.slice(0, 12).map((c) => c.x || "?").join(", ")}${cs.length > 12 ? ", ..." : ""}`;
   // The empty columns by title (an agent asked for one sees it is there and blank), without ids: the view of the table names them.
   const out = [`  columns: ${parts.join(", ")}${empty.length ? `; empty and read-only in these rows: ${names(empty)}` : ""}`];
-  // Their numbers, as "cols" takes them: a search reads them by number (core/rowsearch.ts), and "cols" names one so.
+  // Their numbers, as "cols" takes them: a search reads them by number (view/rowsearch.ts), and "cols" names one so.
   // Web GUI draws only the columns in view: "set" with "row" and "col" (a title) scrolls to its column, and so does a read with "cols",
   // either way (bench 2026-12-05: a scroll and a look cost a turn before FB50's Cost center could be set; SAP-155).
   const reach = (to: string) => (t.onScreen?.size ? `set and sap_look reach them by "col"/"cols" title; or scroll "to":"${to}"` : `scroll "to":"${to}"`);
@@ -698,7 +701,7 @@ const plainBody = (cells: { c: number; text: string; id?: string }[], columns: n
 };
 
 /**
- * The lines of a list read row by row (core/rows.ts: title lines and rows, each cell with its column) in the
+ * The lines of a list read row by row (view/rows.ts: title lines and rows, each cell with its column) in the
  * columns of its heading line, as the screen's view writes them: the columns, and the body of each line written
  * without braces, by key, and the heading line's key. Undefined when the list has no heading line. `heads`: the
  * keys a heading may have (a read from past the top: its title lines only, else a line of values was taken for it).
@@ -1124,7 +1127,7 @@ function foldChrome(lines: string[], short: (id: string) => string, handleOf: (i
   });
 }
 
-/** How a button the screen shows greyed out says so (src/sapgui/format.ts, the Web GUI reader). */
+/** How a button the screen shows greyed out says so (src/surfaces/sapgui/format.ts, the Web GUI reader). */
 const GREYED = "  (greyed out: SAP does not offer it now)";
 /** The line of a window's greyed-out buttons (views.ts chromeOf keys on its start). */
 export const GREYED_LINE = "greyed out (SAP does not offer these now): ";
@@ -1411,7 +1414,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
       const inputs = [...x.list.lines.values()].some((cs) => cs.some((c) => c.id)) ? "; a cell that takes input has its id in braces" : "";
       const how = `${cols ? `; rows without braces have their cells in columns ${cols}` : ""}${inputs}`;
       // SAP GUI does not say its title rows: its rows keep the numbers the screen gives them with the list at its top,
-      // the numbers "rows" gives them too (core/rows.ts readList). Before, "rows" counted lines below the title rows,
+      // the numbers "rows" gives them too (view/rows.ts readList). Before, "rows" counted lines below the title rows,
       // and a read of "20-46" after a view that ended at row 20 skipped four lines (SAP-143, ME2L P2P-05).
       const atTop = fixed === undefined && scrolls && !opt.screenRows ? screenList(x.list.text, h, x.list.lines) : undefined;
       const ids =
@@ -1443,7 +1446,7 @@ export function compact(full: string, options: CompactOptions = {}): string {
   }
   if (opt.repeatedButtons) text = foldRepeatedButtons(text);
   if (opt.emptyColumns) text = foldEmptyColumns(text);
-  // A grid shows GRID_COLUMNS columns and names the others; not in a read of rows (core/rows.ts: no empty columns folded there either), which picks its columns with "cols".
+  // A grid shows GRID_COLUMNS columns and names the others; not in a read of rows (view/rows.ts: no empty columns folded there either), which picks its columns with "cols".
   if (opt.emptyColumns) text = foldWideGrids(text, GRID_COLUMNS);
   // How the user writes numbers, once, under the header: "1.000" is a thousand with a decimal comma and one with a point.
   if (opt.numbers !== false && /^TRANSACTION /.test(text[0] ?? "") && !text.some((l) => l.startsWith("NUMBERS "))) {

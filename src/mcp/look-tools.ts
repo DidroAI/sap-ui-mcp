@@ -3,16 +3,16 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { normalizeAction } from "../core/action.js";
+import { normalizeAction } from "../guard/action.js";
 import { NotRun } from "../act/batch.js";
 import { fail, text, answer } from "./answers.js";
-import { asJudged } from "../core/guard.js";
-import { queryView, searchView } from "../core/query.js";
-import { hasRows, positionButton, searchRows, unquoted } from "../core/rowsearch.js";
-import { fieldHelp, type HelpSteps, helpTarget, keptControl, screenHelp } from "../core/help.js";
+import { asJudged } from "../guard/guard.js";
+import { queryView, searchView } from "../view/query.js";
+import { hasRows, positionButton, searchRows, unquoted } from "../view/rowsearch.js";
+import { fieldHelp, type HelpSteps, helpTarget, keptControl, screenHelp } from "../session/help.js";
 import { allColumns, capRows, cutFull, MAX_READ_ROWS, type ReadArgs, readCols, readRange, rowControls } from "../core/reads.js";
 import { ActionError, type Driver, type LookOptions, messageOf, type SessionInfo } from "../core/types.js";
-import { parseScreen, stillWorking } from "../screen/screen.js";
+import { parseScreen, stillWorking } from "../view/screen.js";
 import { refusedOn } from "../act/ledger.js";
 import { ALWAYS_LOAD } from "./schema.js";
 import type { ServerState } from "./server-state.js";
@@ -27,7 +27,7 @@ export const UNCHANGED = "Unchanged since your last sap_act (same screen); the w
 /** The rows read when "cols" comes without "rows": from the first row on. */
 const COLS_ONLY_ROWS = { from: 0, to: 49 };
 
-/** Readers that take "cols":"*" (core/rows.ts readRows): SAP GUI scripting and Web GUI. */
+/** Readers that take "cols":"*" (view/rows.ts readRows): SAP GUI scripting and Web GUI. */
 const everyColumnReader = (info: SessionInfo): boolean => (info.surface === "sapgui" || info.surface === "webgui") && info.method !== "diag";
 
 export function lookTool(shared: ServerState, engine: ActEngine) {
@@ -57,7 +57,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
   );
 
   async function look(ref: string | undefined, full: boolean | undefined, diff: boolean | undefined, id: string | undefined, rows: string | undefined, cols: string | undefined, query?: string): Promise<CallToolResult> {
-    // SAP's own help, asked for by its look target (core/help.ts): it sends SAP steps, each judged by the guard.
+    // SAP's own help, asked for by its look target (session/help.ts): it sends SAP steps, each judged by the guard.
     const asked = helpTarget(id);
     if (asked) return help(ref, asked.field);
     const { driver, info } = await attach(ref);
@@ -98,7 +98,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
     const notes: string[] = [];
     let id = a.id?.trim();
     if (!id && a.query !== undefined && a.rows === undefined && a.cols === undefined) {
-      // The screen searched (core/query.ts): its lines that hold the query, with their containers; on Fiori the
+      // The screen searched (view/query.ts): its lines that hold the query, with their containers; on Fiori the
       // whole page, also the part scrolled away. Not in the compact view: the full one (every id), in the same call.
       const all = await driver.look({ compact: !a.full, page: true });
       let hit = searchView(all, a.query, a.full ? { full: true } : { anyWords: false });
@@ -128,7 +128,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
       id = all[0]?.id as string;
       notes.push(`(no "id" sent: ${id} is the only control with rows on this screen)`);
     }
-    // A query in a grid, table control, tree or list: every row searched, not only those in view (core/rowsearch.ts).
+    // A query in a grid, table control, tree or list: every row searched, not only those in view (view/rowsearch.ts).
     if (a.query !== undefined) {
       const searched = await searchControl(driver, id, a, notes);
       if (searched !== undefined) return { text: await said(driver, session, searched.view, searched.text) };
@@ -138,7 +138,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
     if (asked?.note) notes.push(asked.note);
     const range = asked ?? (a.cols !== undefined ? COLS_ONLY_ROWS : undefined);
     const named = a.cols !== undefined ? readCols(a.cols) : undefined;
-    // "*": every column. SAP GUI scripting and Web GUI read it (core/rows.ts); any other reader gives every column it has
+    // "*": every column. SAP GUI scripting and Web GUI read it (view/rows.ts); any other reader gives every column it has
     // when asked for none.
     const every = allColumns(named);
     const cols = every && !everyColumnReader(driver.info) ? undefined : named;
@@ -189,7 +189,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
   const HELP_KEPT_MAX = 200;
 
   /**
-   * SAP's F1 help of `field`, or a report's documentation without one (core/help.ts), on SAP GUI by scripting and
+   * SAP's F1 help of `field`, or a report's documentation without one (session/help.ts), on SAP GUI by scripting and
    * Web GUI. Each step (the cursor, F1, Technical Information, the closing) goes through the guard as an action of
    * sap_act does: normalised, judged by the surface and decide on the screen as it is, refused as it would be. A step
    * rated a write is never sent, writes on or off: help is a read (sap_look is marked read-only). Steps are written in
@@ -200,7 +200,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
     const { driver, info } = await attach(at);
     if (info.surface !== "webgui" && !(info.surface === "sapgui" && info.method !== "diag"))
       return fail(`help works on SAP GUI (scripting) and Web GUI screens; this is a ${info.surface === "sapgui" ? "SAP GUI session read by the network reader (SAP_GUI_METHOD=diag)" : info.surface === "fiori" ? "Fiori" : "Web Dynpro"} session.`);
-    // Kept by the control's whole id on this screen of this session, and only where its help is its own (core/help.ts keptControl).
+    // Kept by the control's whole id on this screen of this session, and only where its help is its own (session/help.ts keptControl).
     const whole = await driver.look({ compact: false });
     const here = parseScreen(whole);
     const control = field === undefined ? "" : keptControl(whole, field);
@@ -254,7 +254,7 @@ export function lookTool(shared: ServerState, engine: ActEngine) {
       // SAP GUI's windows outside the session (the Performance Assistant): the help names the one its step opened, and
       // closes it again with its x's Windows message (WM_SYSCOMMAND SC_CLOSE), not a step through the guard. The x
       // raises the window's close event in the ABAP program that owns it: of the Performance Assistant SAP's help, which
-      // writes nothing and hides it. Only a window with its title is closed (core/help.ts, and the host checks it too);
+      // writes nothing and hides it. Only a window with its title is closed (session/help.ts, and the host checks it too);
       // any other, whose program is the application's, is named and left open.
       ...(driver.outsideWindows ? { outside: driver.outsideWindows.bind(driver) } : {}),
       ...(driver.closeOutside ? { closeOutside: driver.closeOutside.bind(driver) } : {}),

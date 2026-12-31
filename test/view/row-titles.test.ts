@@ -1,11 +1,11 @@
 /**
- * A grid's titles under its line, in the rows' shape (core/row-titles.ts).
+ * A grid's titles under its line, in the rows' shape (view/row-titles.ts).
  *
  * The screens are synthetic, in the shape of the benchmark's VA05 list (REP-01 on S/4): the customer's reference
  * is the first column and holds numbers that look like document numbers; the order is the fourth cell.
  */
 import { describe, expect, test } from "bun:test";
-import { ROW_TITLES_MIN, rowTitles } from "../../src/core/row-titles.js";
+import { ROW_TITLES_MIN, rowTitles } from "../../src/view/row-titles.js";
 
 const COLS = "BSTKD=Customer Reference | AUDAT=Doc. Date | AUART=Sales Doc. Type | VBELN=Sales Document | POSNR=SD Item | VBAP_NETWR=Net Value (Item) | WAERK=Currency";
 const TITLES = "Customer Reference | Doc. Date | Sales Doc. Type | Sales Document | SD Item | Net Value (Item) | Currency";

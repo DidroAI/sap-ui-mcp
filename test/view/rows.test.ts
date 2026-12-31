@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { onlyColumns, type Page, pageOf, readRows, type RowSource, titleRowsOf } from "../../src/core/rows.js";
+import { onlyColumns, type Page, pageOf, readRows, type RowSource, titleRowsOf } from "../../src/view/rows.js";
 import { ActionError } from "../../src/core/types.js";
 
 const FRAME = ["TRANSACTION ZT05  PROGRAM ZLIST  SCREEN 500", 'WINDOW wnd[0]  "Synthetic list (93 entries)"'];
@@ -226,7 +226,7 @@ describe("readRows: a classic list whose page shrinks once it moves (live 2026-1
     const past = await readRows(fbl5nList(40, 22, 3, 1), "usr", 39, 39);
     expect(past).toContain("(no rows 39 to 39: row 38 is the list's last line with anything in it; SAP counts 40 lines, blank ones included)");
   });
-  test("a range that starts below the top measures the title rows on a page one line on (core/rows.ts readList)", async () => {
+  test("a range that starts below the top measures the title rows on a page one line on (view/rows.ts readList)", async () => {
     const src = fbl5nList();
     const got = items(await readRows(src, "usr", 25, 39));
     expect(src.scrolls[0]).toBe(25);

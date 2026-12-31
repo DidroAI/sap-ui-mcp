@@ -4,13 +4,13 @@
  * host on.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { Registry } from "../../src/session/registry.js";
 import { ActionError } from "../../src/core/types.js";
-import type { SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { SessionsFacts, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import { contract } from "./contract.js";
 import { openSapGui, SapGuiWorld, sapgui } from "./methods/sapgui.js";
 import { ORDER_EN } from "./scenario.js";
@@ -52,7 +52,7 @@ describe("Windows scripting: a stale COM session", () => {
     const o = await openSapGui(ORDER_EN, "popup");
     expect(await o.driver.look({ compact: true })).toContain("Exit Document");
     o.world.closed = true;
-    // On the popup in front: a control of the window behind it is refused before anything is sent (test/sapgui/behind-popup.test.ts).
+    // On the popup in front: a control of the window behind it is refused before anything is sent (test/surfaces/sapgui/behind-popup.test.ts).
     const e = (await o.driver.act(normalizeAction({ do: "press", id: "wnd[1]/usr/btnSPOP-OPTION_CAN" })).catch((x: unknown) => x)) as Error;
     expect(e).toBeInstanceOf(ActionError);
     expect(e.message).toBe("This SAP GUI session is closed (by the user, or SAP ended it: a timeout, a dropped connection). Call sap_sessions to see what is open.");

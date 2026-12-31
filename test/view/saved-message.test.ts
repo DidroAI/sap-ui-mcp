@@ -1,12 +1,12 @@
 /**
- * SAP-256: which of SAP's messages say it saved (core/words.ts saysSaved), and when one is a step's own answer
- * (screen/screen.ts newMessage, savedMessage). A batch stops on such a message and the ledger, the SDK and a replay
+ * SAP-256: which of SAP's messages say it saved (guard/words.ts saysSaved), and when one is a step's own answer
+ * (view/screen.ts newMessage, savedMessage). A batch stops on such a message and the ledger, the SDK and a replay
  * count the step as a write, whatever the guard rated it; a message that says nothing was saved, or not yet, does not.
  * Synthetic message texts in SAP's wording.
  */
 import { describe, expect, test } from "bun:test";
-import { saysSaved } from "../../src/core/words.js";
-import { newMessage, savedMessage, statusText } from "../../src/screen/screen.js";
+import { saysSaved } from "../../src/guard/words.js";
+import { newMessage, savedMessage, statusText } from "../../src/view/screen.js";
 
 const S = (text: string) => ({ type: "S", text });
 

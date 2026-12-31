@@ -5,14 +5,14 @@
  * open judges it. Synthetic controls (test/helpers/fiori-fixtures.ts); no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
 
 afterEach(removePage);
 const off = policyFromEnv({ SAP_WRITE: "off" });

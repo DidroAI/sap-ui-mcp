@@ -5,13 +5,13 @@
  * and a title that writes, keep it refused. Synthetic screens, built like the ones in the field tests' transcripts.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { commitWord } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import { commitWord } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
 import { btn, com, label, name, off, on, press, REFUSED, RUNS, screen, web, win } from "../helpers/guard-screens.js";
 
 // ---- Cancel Entry: Yes leaves the entry without saving ---------------------------------------------------------------

@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import type { ExtensionSystem, LogonResult } from "../../../src/browser/extension/relay.js";
-import { bundledHostScript, EXTENSION_IDS, hostManifest, installNativeHost, launcherCommand, NATIVE_HOST, nativeHostInstalled, posixLauncher, windowsLauncher } from "../../../src/browser/extension/native.js";
-import { readOrCreateCode } from "../../../src/browser/extension/pairing.js";
-import { policyFromEnv } from "../../../src/core/guard.js";
-import { createServer } from "../../../src/mcp/server.js";
-import { FakeSurface } from "../../helpers/fakes.js";
-import type { SystemsAccess } from "../../../src/mcp/options.js";
+import type { ExtensionSystem, LogonResult } from "../../../../src/surfaces/browser/extension/relay.js";
+import { bundledHostScript, EXTENSION_IDS, hostManifest, installNativeHost, launcherCommand, NATIVE_HOST, nativeHostInstalled, posixLauncher, windowsLauncher } from "../../../../src/surfaces/browser/extension/native.js";
+import { readOrCreateCode } from "../../../../src/surfaces/browser/extension/pairing.js";
+import { policyFromEnv } from "../../../../src/guard/guard.js";
+import { createServer } from "../../../../src/mcp/server.js";
+import { FakeSurface } from "../../../helpers/fakes.js";
+import type { SystemsAccess } from "../../../../src/mcp/options.js";
 
 const dirs: string[] = [];
 const temp = () => {
@@ -213,11 +213,11 @@ describe.skipIf(process.platform !== "win32")("the helper on Windows (DPAPI)", (
 });
 
 // The helper is copied alone next to the pairing file and cannot share the server's code: it finds
-// Windows PowerShell as the server does (src/sapgui/host.ts).
+// Windows PowerShell as the server does (src/surfaces/sapgui/host.ts).
 describe("the helper runs Windows PowerShell by its full path, as the server does", () => {
   test("SystemRoot, then windir; the bare name only when Windows says neither", async () => {
-    const helper = (await import(resolve(import.meta.dir, "../../../native-host/host.mjs"))) as { powershellExe(env: Record<string, string | undefined>): string };
-    const { powershellExe } = await import("../../../src/sapgui/host.js");
+    const helper = (await import(resolve(import.meta.dir, "../../../../native-host/host.mjs"))) as { powershellExe(env: Record<string, string | undefined>): string };
+    const { powershellExe } = await import("../../../../src/surfaces/sapgui/host.js");
     const exe = "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
     for (const [env, want] of [
       [{ SystemRoot: "C:\\Windows", windir: "D:\\Other" }, `C:\\Windows${exe}`],
@@ -227,7 +227,7 @@ describe("the helper runs Windows PowerShell by its full path, as the server doe
       expect(helper.powershellExe(env)).toBe(want);
       expect(powershellExe(env).replaceAll("/", "\\")).toBe(want);
     }
-    const src = readFileSync(resolve(import.meta.dir, "../../../native-host/host.mjs"), "utf8");
+    const src = readFileSync(resolve(import.meta.dir, "../../../../native-host/host.mjs"), "utf8");
     expect(src).not.toMatch(/run\("powershell\.exe"/);
   });
 });
@@ -239,7 +239,7 @@ describe("installing the helper", () => {
   });
 
   test("the manifest's extension id is the one the extension's key gives", () => {
-    const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../extension/manifest.json"), "utf8")) as { key: string };
+    const manifest = JSON.parse(readFileSync(resolve(import.meta.dir, "../../../../extension/manifest.json"), "utf8")) as { key: string };
     const der = Buffer.from(manifest.key, "base64");
     const hex = new Bun.CryptoHasher("sha256").update(der).digest("hex").slice(0, 32);
     expect([...hex].map((h) => String.fromCharCode(97 + parseInt(h, 16))).join("")).toBe(EXTENSION_IDS[0]!);
@@ -272,7 +272,7 @@ describe("installing the helper", () => {
     const nodeDir = dirname(process.execPath.endsWith("bun") ? Bun.which("node") ?? process.execPath : process.execPath);
     const answer = await callHost([r.launcher], { cmd: "hello" }, { PATH: `${nodeDir}:/usr/bin:/bin`, HOME: home, XDG_CONFIG_HOME: config });
     expect(answer.ok).toBe(true);
-    const { nativeHostAnswers, uninstallNativeHost } = await import("../../../src/browser/extension/native.js");
+    const { nativeHostAnswers, uninstallNativeHost } = await import("../../../../src/surfaces/browser/extension/native.js");
     expect(nativeHostAnswers("linux", home, env).ok).toBe(true);
     // keychain: false here: this machine's own Secret Service is not the test's to clear.
     const u = uninstallNativeHost({ platform: "linux", home, env, keychain: false });
@@ -503,7 +503,7 @@ describe("sap_systems and sap_logon", () => {
 
 describe("when the extension cannot be reached", () => {
   test("Chrome is started only where a desktop is, and never when switched off", async () => {
-    const { mayStartChrome } = await import("../../../src/browser/extension/index.js");
+    const { mayStartChrome } = await import("../../../../src/surfaces/browser/extension/index.js");
     expect(mayStartChrome({}, "darwin")).toBe(true);
     expect(mayStartChrome({}, "win32")).toBe(true);
     expect(mayStartChrome({}, "linux")).toBe(false);

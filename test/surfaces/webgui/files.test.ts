@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { collectFiles, downloadDir, listStoredFiles, localName, readStoredFile, type StoredFile, watchFiles } from "../../src/webgui/files.js";
-import type { WebGuiSession } from "../../src/webgui/session.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { collectFiles, downloadDir, listStoredFiles, localName, readStoredFile, type StoredFile, watchFiles } from "../../../src/surfaces/webgui/files.js";
+import type { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 

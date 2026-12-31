@@ -3,16 +3,16 @@
  * (test/helpers/webdynpro-fixtures.ts wdaAlvPage, with the fake of Lightspeed): its rows by number, its toolbar (View,
  * Export, Open Settings) and its settings dialog, and the guard both ways under SAP_WRITE=off.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/alv.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webdynpro/alv.test.ts
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
-import { wdaAlvPage } from "../helpers/webdynpro-fixtures.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../../src/surfaces/webdynpro/driver.js";
+import { wdaAlvPage } from "../../helpers/webdynpro-fixtures.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 setDefaultTimeout(30_000);

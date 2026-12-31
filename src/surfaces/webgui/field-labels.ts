@@ -33,8 +33,8 @@
  *   from its labels.
  */
 
-import { alike, commitWord } from "../core/words.js";
-import { lastSegment, parentId } from "../core/ids.js";
+import { alike, commitWord } from "../../guard/words.js";
+import { lastSegment, parentId } from "../../core/ids.js";
 
 const LABEL = /^(\S+) {2}label {2}(.+)$/;
 const FIELD = /^(\S+) {2}(field|dropdown) {2}(.*?)( ?= ".*)$/;

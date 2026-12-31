@@ -22,11 +22,11 @@
  */
 import { describe, expect } from "bun:test";
 import type { Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const T = "wnd[0]/usr/cntlTREE_CONTROL_CONTAINER/shellcont/shell";

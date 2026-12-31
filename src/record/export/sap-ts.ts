@@ -2,7 +2,7 @@
  * A `*.sap.ts` test: the recording written with the scripting API (src/sdk),
  * run by `sap-ui-automation/test`.
  *
- *   steps      one SDK line each (screen/code.ts `codeOf`)
+ *   steps      one SDK line each (view/code.ts `codeOf`)
  *   variables  `const vars = {...}` with the recorded values; written
  *              `${vars.order}` where they were typed or expected
  *   captures   `const order = ...` read from the status bar, a field or the
@@ -18,10 +18,10 @@
  * error in the status bar, the recorded screen). The test checks what the
  * recording marked, as a hand-written test would.
  */
-import type { NormalizedAction } from "../../core/action.js";
-import { codeOf, draftTest, literal } from "../../screen/code.js";
-import type { Capture, SapTest, Step } from "../../screen/format.js";
-import { inputsOf } from "../../screen/format.js";
+import type { NormalizedAction } from "../../guard/action.js";
+import { codeOf, draftTest, literal } from "../../view/code.js";
+import type { Capture, SapTest, Step } from "../../view/format.js";
+import { inputsOf } from "../../view/format.js";
 import { checkLine, comment, groups, reading, type Refs, regex, rowLine, secretChecks, startLine, TAKEN, varValue, withRefs } from "./sap-ts-lines.js";
 import { exportTidy } from "./sap-ts-tidy.js";
 import { oneLine, recordedLine, refuseUnmapped } from "./words.js";

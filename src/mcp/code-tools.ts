@@ -28,7 +28,7 @@
  * workflow's worker gets only the guard's settings as its environment.
  */
 import { fail, text } from "./answers.js";
-import { asSource, masker } from "../core/mask.js";
+import { asSource, masker } from "../mask/mask.js";
 import { randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
 import { lstat, mkdir, open, readdir, rm, writeFile } from "node:fs/promises";
@@ -37,13 +37,13 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { buttonText, normalizeKey } from "../core/action.js";
-import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
+import { buttonText, normalizeKey } from "../guard/action.js";
+import { mayDestroy, type Policy, writesOn } from "../guard/guard.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { atomicWrite } from "../core/files.js";
-import type { Registry } from "../core/registry.js";
+import type { Registry } from "../session/registry.js";
 import { ledgerOf } from "../act/ledger.js";
-import { commitWord } from "../core/words.js";
+import { commitWord } from "../guard/words.js";
 import { validateInputs, workflowOf, workflowPrefix, workflowRevisionPath, workflowSpec } from "../runner/workflow.js";
 import { resolveConfig } from "../runner/config.js";
 import { driftLines, preparedText } from "../runner/reporters.js";
@@ -51,10 +51,10 @@ import { runIsolatedWorkflow } from "../runner/isolated-workflow.js";
 import { lockPathFor, readLock } from "../sdk/lock.js";
 import { lockTargetMismatch } from "../sdk/verify.js";
 import { structuredFromEnv, withData } from "./structured.js";
-import { vkeyNumber } from "../sapgui/keys.js";
+import { vkeyNumber } from "../core/sapgui-keys.js";
 import { exportTidy } from "../record/export/sap-ts-tidy.js";
 import { selectedHistory, type History } from "../record/history.js";
-import { type SapTest, slug } from "../screen/format.js";
+import { type SapTest, slug } from "../view/format.js";
 import type { Recorder } from "../record/recorder.js";
 import type { Serial } from "./record-tools.js";
 import type { CallFact } from "../record/code-checks.js";
@@ -272,7 +272,7 @@ async function runnable(src: string, variables: Record<string, string> | undefin
 // ---- tidy answer -----------------------------------------------------------------
 
 /**
- * What `sap_record {"op":"code","tidy":true}` answers: the tidied code (masked as code, core/mask.ts asSource), and as
+ * What `sap_record {"op":"code","tidy":true}` answers: the tidied code (masked as code, mask/mask.ts asSource), and as
  * text what was removed and why, and what to look at.
  */
 export function tidyAnswer(test: SapTest): { code: string; notes: string } {
@@ -432,7 +432,7 @@ export function registerCodeTools(server: McpServer, registry: Registry, policy:
         if (a.source) {
           const selected = selectedHistory(a.source.session, await history(a.source.session), a.source.lastSteps);
           if (selected.digest !== a.source.digest) return fail("Recent actions changed. Review sap_history on the same session and pass its new source reference.");
-          // SAP_MASK_FIELDS: the evidence keeps no listed value (core/mask.ts).
+          // SAP_MASK_FIELDS: the evidence keeps no listed value (mask/mask.ts).
           const evidence = JSON.stringify(masker().json(selected), null, 2);
           await ensurePrivateDirectory(stateDir);
           await atomicWrite(workflowRevisionPath(path, code) + "-" + selected.digest + ".actions.json", evidence, 0o600);

@@ -1,8 +1,8 @@
 /**
  * Builders of synthetic DIAG and RFC bytes for the tests: the wire formats
- * src/diag reads, written from scratch. No captured SAP data.
+ * src/surfaces/diag/decoder reads, written from scratch. No captured SAP data.
  */
-import { lzhCompress } from "../../src/diag/lzh.js";
+import { lzhCompress } from "../../../../src/surfaces/diag/decoder/lzh.js";
 
 export const u16 = (n: number): Buffer => {
   const b = Buffer.alloc(2);

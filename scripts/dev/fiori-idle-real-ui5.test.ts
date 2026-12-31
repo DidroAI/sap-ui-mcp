@@ -7,7 +7,7 @@
  * cut short on the activity timer had ended, through work the wait did not see (IntervalTrigger's ticks, a request).
  * Those steps are here with a real sap.m.Dialog, sap.m.Select and sap.m.Button.
  *
- * Development only: it loads OpenUI5 from a CDN, so no CI job runs it; test/fiori/idle-activity-chrome.test.ts runs the
+ * Development only: it loads OpenUI5 from a CDN, so no CI job runs it; test/surfaces/fiori/idle-activity-chrome.test.ts runs the
  * same waits on a stand-in for UI5's autowaiter. Run it when the wait for UI5 changes:
  *
  *   SAP_TEST_CHROME=/path/to/chrome SAP_TEST_UI5_CDN=https://sdk.openui5.org/1.120.30 bun test ./scripts/dev/fiori-idle-real-ui5.test.ts
@@ -15,7 +15,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";
-import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { ui5Idle } from "../../src/surfaces/fiori/page/idle.js";
 
 const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
 

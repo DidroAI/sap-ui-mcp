@@ -1,19 +1,19 @@
 /**
  * The rows of a grid, table control, tree or list that hold a value, among all its rows: `sap_look` with
  * "id" and "query". SAP GUI and Web GUI hold only the rows in view, so the control is read as a read of
- * rows reads it (core/rows.ts: scroll, read, scroll on; a table control goes back to where it was), a page
+ * rows reads it (view/rows.ts: scroll, read, scroll on; a table control goes back to where it was), a page
  * of MAX_READ_ROWS rows at a time, and only the rows that match are answered, with their numbers.
  *
  * Before, a query with an id searched the rows in view: in OBA4 the agent read 9 of 260 rows, saw one entry
  * for company code 1000 and answered that it had only that one (bench 2026-12-15, SAP-137). Agents asked for
  * "a row filter on a column value (e.g. VKORG=1710)" in 8 runs: a term `<column>=<value>` matches the rows
  * whose cell in that column is the value (any case; `*` stands for any text; a checkbox is "x" or "yes" ticked, "" or "no" not; SAP-151); a
- * column is named by id, field name or title, as "cols" names it (core/rows.ts onlyColumns); when no cell is the value, the cells that
+ * column is named by id, field name or title, as "cols" names it (view/rows.ts onlyColumns); when no cell is the value, the cells that
  * hold it as a word or with leading zeros are named (SAP-152). Any other term,
  * or one whose column the control does not have, matches a row that holds its text. "a|b": either; "A=1&B=2": both
  * (SAP-161). A grid's columns empty in every row found are named in its line, not repeated.
  */
-import { hasPosition, legendColumns, MAX_READ_ROWS, pickColumns, POSITION_BUTTON, positionCall, rowControls, SEARCH_ROWS, VIEW_BUDGET } from "./reads.js";
+import { hasPosition, legendColumns, MAX_READ_ROWS, pickColumns, POSITION_BUTTON, positionCall, rowControls, SEARCH_ROWS, VIEW_BUDGET } from "../core/reads.js";
 import { spans } from "./compact.js";
 import { listCells, listColumnOf, listHeading, onlyColumns, type Page, type Row, selectionBox } from "./rows.js";
 
@@ -23,7 +23,7 @@ export { SEARCH_ROWS };
 /** One term of a query: a text, or a value in a column. */
 type Term = { text: string } | { col: string; value: string; text: string };
 
-/** A read's answer (core/rows.ts readRows) taken apart again. */
+/** A read's answer (view/rows.ts readRows) taken apart again. */
 interface Answer extends Page {
   /** A list's title lines as the read wrote them, when `titles` has each cell's column put back. */
   shownTitles?: string[];
@@ -110,7 +110,7 @@ export function answerPage(text: string, start = 0): Answer {
     else if (ROW.test(l)) rows.push({ n: Number(ROW.exec(l)?.[1]), text: l });
     else if (kind === "tree" && l.startsWith("  ")) nodes.push(l);
   }
-  // A list in its heading's columns (core/rows.ts): each cell's column put back, as the search reads cells by it.
+  // A list in its heading's columns (view/rows.ts): each cell's column put back, as the search reads cells by it.
   const cols = kind === "list" ? /Rows without braces have their cells in columns ([\d,]+)/.exec(notes.join(" "))?.[1]?.split(",").map(Number) : undefined;
   let shownTitles: string[] | undefined;
   if (cols) {
@@ -476,7 +476,7 @@ const headColumns = (names: string[]) =>
 
 /**
  * A grid's head and rows without the columns empty in every row, but those `named` (the terms' columns): the head
- * names them ("; empty in these rows: A | B"), as a view of the grid does (core/compact.ts). Undefined when none is
+ * names them ("; empty in these rows: A | B"), as a view of the grid does (view/compact.ts). Undefined when none is
  * empty, or the rows do not have the head's cells.
  */
 function foldEmpty(head: string, rows: Row[], named: string[]): { head: string; rows: Row[] } | undefined {
@@ -714,7 +714,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
     }
     // A text (or a column no read has): the columns out of view are read, a screen of them at a time, as far as
     // MAX_PASSES and PASS_ROWS allow; those not reached are said. Each read asks for all those left: the table
-    // scrolls to bring the last of them in (webgui/lists.ts columnsIntoView), and the rows hold those it then shows.
+    // scrolls to bring the last of them in (surfaces/webgui/lists.ts columnsIntoView), and the rows hold those it then shows.
     // Columns it could not bring into view (past the end it scrolls to) are said too, and the next read goes on
     // with the others, from right to left.
     const texts = terms.filter((t) => !("col" in t) || unknown.has(t.col));
@@ -849,7 +849,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const nearText = near.length ? `${near.join("; ")}.` : "";
   const cap = (x: string) => `${x.charAt(0).toUpperCase()}${x.slice(1)}`;
 
-  // "cols": the columns in view kept as a read keeps them (core/rows.ts onlyColumns), the cells out of view by title.
+  // "cols": the columns in view kept as a read keeps them (view/rows.ts onlyColumns), the cells out of view by title.
   // Before, a column out of view in "cols" was looked for in the first read's legend, which has only those in view:
   // "no column Material", with its cell in the row.
   const want = (cols ?? []).map((c) => c.trim().toLowerCase()).filter(Boolean);
@@ -941,7 +941,7 @@ export async function searchRows(read: RowReader, id: string, query: string, fro
   const counted = found === 1 ? "1 row matches" : found ? `${found} rows match` : gaps.length ? "no match" : "no row matches";
   const summary = counted + (cut ? ` (the first ${shownRows.length} shown, to row ${lastShown})` : "");
   // What the last read says about where the control is and how its rows are numbered, without its range and without
-  // the parts not read, which the gaps say. Not the rows a read skips past (core/rows.ts skippedNote): a search reads them all.
+  // the parts not read, which the gaps say. Not the rows a read skips past (view/rows.ts skippedNote): a search reads them all.
   const tail = (last.notes.at(-1) ?? "")
     .replace(/^\(/, "")
     .replace(/\)$/, "")

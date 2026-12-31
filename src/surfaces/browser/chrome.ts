@@ -16,7 +16,7 @@
  *    we keep one connection.
  *
  * With SAP_BROWSER=extension, none of these: the server reaches Chrome through the
- * SAP UI MCP extension and its local relay (src/browser/extension/).
+ * SAP UI MCP extension and its local relay (src/surfaces/browser/extension/).
  *
  * Nothing else is tried. In attach mode in particular the server does not attach to
  * 127.0.0.1:9222 on its own: a browser listening there may be another tool's
@@ -50,7 +50,7 @@ import { browserMode, chromeHeadless, ensureSapWindow, findChrome, INSTALL_BROWS
 import { keepFocused, within } from "./tab.js";
 import { hostManifestDirs } from "./extension/native.js";
 import { pairingFile } from "./extension/pairing.js";
-import type { DoctorCheck } from "../core/types.js";
+import type { DoctorCheck } from "../../core/types.js";
 
 export interface ChromeTab {
   /** The CDP target id, stable for the life of the tab. */
@@ -402,7 +402,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
       `No Chrome answers at SAP_CHROME_CDP=${explicit.url} (${errors.join("; ")}).${elsewhere ? " Chrome's DevTools port listens on 127.0.0.1 of its own machine only: from a container, use host.docker.internal on Docker Desktop, or --network host and http://127.0.0.1:<port> on Linux." : ""}`,
     );
   }
-  // >>> SAP_BROWSER=extension: the extension's relay is the endpoint (src/browser/extension/); nothing else is tried (SAP_CHROME_CDP wins, as over the other modes).
+  // >>> SAP_BROWSER=extension: the extension's relay is the endpoint (src/surfaces/browser/extension/); nothing else is tried (SAP_CHROME_CDP wins, as over the other modes).
   if (extensionMode(env)) {
     const { extensionEndpoint, heldElsewhere } = await import("./extension/index.js");
     heldByOther = () => heldElsewhere();
@@ -441,7 +441,7 @@ async function open(env: Env, key: string, options: OpenOptions = {}): Promise<C
 /**
  * How the server reaches the browser now: "own", the SAP window it starts and keeps (SAP_BROWSER=launch); "extension",
  * through the extension's relay, which has no Browser domain; "other", the user's Chrome (attach, SAP_CHROME_CDP);
- * undefined when not connected. Only its own window may the server restore (browser/window.ts).
+ * undefined when not connected. Only its own window may the server restore (surfaces/browser/window.ts).
  */
 export function browserReach(): "own" | "extension" | "other" | undefined {
   if (!connection?.browser.isConnected()) return undefined;
@@ -449,7 +449,7 @@ export function browserReach(): "own" | "extension" | "other" | undefined {
   return connection.sapWindow ? "own" : "other";
 }
 
-/** SAP_BROWSER=extension: Chrome is reached through the SAP UI MCP extension (src/browser/extension/). */
+/** SAP_BROWSER=extension: Chrome is reached through the SAP UI MCP extension (src/surfaces/browser/extension/). */
 export const extensionMode = (env: Env): boolean => env.SAP_BROWSER?.trim().toLowerCase() === "extension" && !env.SAP_CHROME_CDP?.trim();
 
 /** The SAP window's DevTools port, as last seen: where SAP_CHROME_INSPECT relays to. */

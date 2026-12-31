@@ -4,16 +4,16 @@
  * layout, and a function that creates or posts, stay writes.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Risk } from "../../src/core/types.js";
-import { layoutMenu, removesViewCriterion, safeCode, safeWord, viewDialog } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { layoutMenu, removesViewCriterion, safeCode, safeWord, viewDialog } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
 import * as guardScreens from "../helpers/guard-screens.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 // Guard over-refusals with SAP_WRITE=off on list functions that only change the view (eval-design's
 // procedure validation, 2026-11-22: ECC REP-07 adds a column through "Change Layout..."). Changing or

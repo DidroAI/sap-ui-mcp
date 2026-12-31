@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { actionText, normalizeAction, normalizeKey, oneLine, VERBS } from "../../src/core/action.js";
+import { actionText, normalizeAction, normalizeKey, oneLine, VERBS } from "../../src/guard/action.js";
 import { ActionError } from "../../src/core/types.js";
 
 describe("normalizeAction", () => {

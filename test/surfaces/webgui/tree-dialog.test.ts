@@ -13,10 +13,10 @@
  * Synthetic pages in Web GUI's markup; no SAP data. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { describe, expect } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
@@ -151,7 +151,7 @@ describe.skipIf(!exe)("Web GUI: dialog structures, S/4HANA's SPRO, tree paths", 
 
   test("a tree without an id is the screen's only tree, named before the guard judges it", async () => {
     await load(DIALOG);
-    const { onlyTree } = await import("../../src/core/trees.js");
+    const { onlyTree } = await import("../../../src/view/trees.js");
     expect(onlyTree(await full())).toBe(D);
   });
 

@@ -1,7 +1,7 @@
 /**
  * What part of a Web GUI grid is in view, on synthetic grids. Needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/grid-viewport.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/grid-viewport.test.ts
  *
  * A grid with no scrollbar of its own, half below the bottom of the page
  * (bench FIN-03, S/4HANA Web GUI, 2026-12-06: FD10N's balance grid of
@@ -13,10 +13,10 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { gridColumns } from "../../src/webgui/observe.js";
-import { view } from "../../src/webgui/reader.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { gridColumns } from "../../../src/surfaces/webgui/observe.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

@@ -7,8 +7,8 @@
  */
 import type { Frame, Page, Request } from "playwright-core";
 import { Unsaved } from "./unsaved.js";
-import { ActionError } from "../core/types.js";
-import { ValueHelpTrail } from "../core/value-help.js";
+import { ActionError } from "../../core/types.js";
+import { ValueHelpTrail } from "../../guard/value-help.js";
 import { isWebguiUrl } from "../browser/classify.js";
 import { keepFocused, within } from "../browser/tab.js";
 import { answerWithin, frozenAt, MIN_ANSWER_MS, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
@@ -223,7 +223,7 @@ export class SessionEnded extends ActionError {
   }
 }
 
-// The tab that does not answer (SAP-235) is the browser's, for every surface: browser/frozen.ts.
+// The tab that does not answer (SAP-235) is the browser's, for every surface: surfaces/browser/frozen.ts.
 export { FROZEN_NEXT, FROZEN_PROBE_MS, frozenAt, frozenFor, MIN_ANSWER_MS, markFrozen, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 
 /**
@@ -492,7 +492,7 @@ export class WebGuiSession {
   timingText: string | undefined;
   /** The last action sent SAP nothing, and its answer said so (reader.ts `act`, Driver `stayedInPage`). */
   stayedInPage = false;
-  /** Which popups a value help (F4) opened: judged in reader.ts `assess`, told each act (core/value-help.ts). */
+  /** Which popups a value help (F4) opened: judged in reader.ts `assess`, told each act (guard/value-help.ts). */
   readonly valueHelp = new ValueHelpTrail();
 
   constructor(readonly frame: Frame) {

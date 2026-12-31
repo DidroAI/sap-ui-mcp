@@ -5,12 +5,12 @@
  * as that tab (a click on it, navigation), and the act goes to the tab. Synthetic screens, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { asJudged, decide, policyFromEnv, UNSURE } from "../../src/core/guard.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { on } from "../helpers/sapgui-one-screen.js";
+import { asJudged, decide, policyFromEnv, UNSURE } from "../../../src/guard/guard.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { on } from "../../helpers/sapgui-one-screen.js";
 
 const STRIP = "wnd[0]/usr/subSUB0:ZPROG:0010/tabsITEM_DETAIL";
 

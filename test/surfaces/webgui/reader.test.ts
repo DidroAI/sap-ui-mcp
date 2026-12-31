@@ -2,22 +2,22 @@
  * The Web GUI reader on a synthetic page that uses Web GUI's markup (lsdata,
  * system information items, menu template). It needs a Chrome to run in:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/reader.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/reader.test.ts
  *
  * Without SAP_TEST_CHROME the browser tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiFocusInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { vkeyNumber } from "../../src/webgui/keys.js";
-import { vkey } from "../../src/webgui/reader.js";
-import { fastWebGuiFrame, openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
-import { extractFacts, focusedControl, markControl, normalizeLsdata } from "../../src/webgui/page/control.js";
-import { extractLook } from "../../src/webgui/page/look.js";
-import { extractMenus } from "../../src/webgui/page/menus.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiFocusInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { vkeyNumber } from "../../../src/surfaces/webgui/keys.js";
+import { vkey } from "../../../src/surfaces/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage, sharedChrome } from "../../helpers/shared-chrome.js";
+import { extractFacts, focusedControl, markControl, normalizeLsdata } from "../../../src/surfaces/webgui/page/control.js";
+import { extractLook } from "../../../src/surfaces/webgui/page/look.js";
+import { extractMenus } from "../../../src/surfaces/webgui/page/menus.js";
 
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
 

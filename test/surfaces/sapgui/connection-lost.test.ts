@@ -5,10 +5,10 @@
  * screens and boxes, as ps/host-lib.ps1 Box-Facts reads them. No SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import type { BoxFacts, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { blockingBox, partnerHost, saysBroken } from "../../src/sapgui/dropped.js";
+import type { BoxFacts, Screen, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { blockingBox, partnerHost, saysBroken } from "../../../src/surfaces/sapgui/dropped.js";
 
 const BROKEN: BoxFacts = {
   title: "SAP GUI for Windows 800",

@@ -22,18 +22,18 @@ import type { Dialog, Frame } from "playwright-core";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { odataGetInTab } from "../browser/odata.js";
 import { windowCheck, windowNote } from "../browser/window.js";
-import { ONE_LINE_NOTE, oneLine, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
-import { withEditing } from "../core/assess-helpers.js";
-import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type ODataAnswer, type ODataBinding, type ObservedStep, type PersonWatcher } from "../core/types.js";
-import { wantsOn } from "../core/tick.js";
+import { ONE_LINE_NOTE, oneLine, type WdaAddress, wdaOfAddress, writtenTransactionOf, writtenWdaNameOf } from "../../guard/action.js";
+import { withEditing } from "../../guard/assess-helpers.js";
+import { type Action, ActionError, AppsListed, NotRun, type AssessOptions, type Assessment, type Driver, type ODataAnswer, type ODataBinding, type ObservedStep, type PersonWatcher } from "../../core/types.js";
+import { wantsOn } from "../../core/tick.js";
 import { webguiActInFrame, webguiAssessInFrame, webguiSessionOf } from "../webgui/index.js";
 import { actionLabel, inputReached, notFrozen, reachedLateText, SentAnswer, TabFrozen, tabAnswers, takenLateText, unlessFrozen } from "../browser/frozen.js";
-import { LOGON_REFUSAL } from "../core/words.js";
+import { LOGON_REFUSAL } from "../../guard/words.js";
 import { webdynproActInFrame, webdynproAssessInFrame, webdynproHas } from "../webdynpro/index.js";
 import { appOf, assessAction, assessColumns, draftChange, fioriTreeHow, intentOf, type KeyContext, makesDraft, popupInTheWay, QUICK_VIEW_RULE, SAVES_SETTINGS_RULE, SMART_LINK_RULE, severalControls, targetWrites } from "./risk.js";
 import { ui5Binding } from "./binding.js";
 import { FioriPersonWatch, type PageEvent, type PageNotes, ui5PersonEvents } from "./person.js";
-import { keyOf } from "../core/web-keys.js";
+import { keyOf } from "../../core/web-keys.js";
 import { type BoundDraft, ui5Draft, ui5EditState, ui5HoldDirect, ui5Editing } from "./page/draft.js";
 import { type ColumnSettings, type ControlFacts, type ControlRequest, type ControlResult, TARGET_ATTR } from "./page/types.js";
 import { companionTour, ui5CloseScanner, ui5InTopPopup, ui5PopupOpen } from "./page/popups.js";
@@ -180,7 +180,7 @@ export class FioriDriver extends FioriOpener implements Driver {
    * A smart link judged for a press with writes off (SAP-203): its navigation straight to its one app is held as it is
    * pressed (page/draft.ts ui5HoldDirect), so that its popover opens instead and the app is judged as its link's. `required`:
    * judged by SMART_LINK_RULE, which counts on the hold, so the press does not run without it. By the control's
-   * whole id, which act is given (core/guard.ts asJudged); kept until that press, whatever else is judged before it.
+   * whole id, which act is given (guard/guard.ts asJudged); kept until that press, whatever else is judged before it.
    */
   private holdDirect = new Map<string, boolean>();
   /**
@@ -538,7 +538,7 @@ export class FioriDriver extends FioriOpener implements Driver {
       ui5,
       options,
     );
-    // A handle (a tail of the id) is acted on by the whole id of the control judged (core/guard.ts asJudged), a
+    // A handle (a tail of the id) is acted on by the whole id of the control judged (guard/guard.ts asJudged), a
     // table's with its row and column too: the handle is resolved once, here.
     const whole = hit?.result.facts ? hit.result.id : undefined;
     const told = await editing(judged);
@@ -1295,13 +1295,13 @@ export class FioriDriver extends FioriOpener implements Driver {
     return notationOfCodes(r.num, r.date);
   }
 
-  /** An OData read from this tab, after the guard (act/odata.ts, browser/odata.ts). */
+  /** An OData read from this tab, after the guard (act/odata.ts, surfaces/browser/odata.ts). */
   odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
     return odataGetInTab(this.page, url, as, ms);
   }
 
   /**
-   * Where the value of control `id` comes from (SAP-245, fiori/binding.ts): read from UI5 in the frame that has it. A
+   * Where the value of control `id` comes from (SAP-245, surfaces/fiori/binding.ts): read from UI5 in the frame that has it. A
    * frame of another origin than the tab's is not read: its service would be read at the tab's origin.
    */
   async odataBinding(id: string): Promise<ODataBinding | { why: string }> {

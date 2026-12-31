@@ -1,19 +1,19 @@
 /**
- * SAP-234 in Chromium: the listeners a person recording puts in a Fiori tab (fiori/person.ts) on a synthetic UI5 page:
+ * SAP-234 in Chromium: the listeners a person recording puts in a Fiori tab (surfaces/fiori/person.ts) on a synthetic UI5 page:
  * real DOM and real clicks and keys, a stand-in for UI5's control registry. What a person clicks, picks and types
  * becomes the action sap_act takes; the server's own input is not the person's; the listeners leave with the watch.
  * Real OpenUI5 controls: scripts/dev/fiori-person-ui5.test.ts.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/person-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/person-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import type { ObservedStep, PersonWatcher } from "../../src/core/types.js";
-import { NotRun } from "../../src/act/batch.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { ui5PersonEvents } from "../../src/fiori/person.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import type { ObservedStep, PersonWatcher } from "../../../src/core/types.js";
+import { NotRun } from "../../../src/act/batch.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { ui5PersonEvents } from "../../../src/surfaces/fiori/person.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 // Each control: its UI5 classes (isA), its parent, its events, and what UI5 would do on a click (the page's own script).
 const PAGE = `<!doctype html><title>Orders</title><body>

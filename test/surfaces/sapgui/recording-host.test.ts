@@ -1,5 +1,5 @@
 /**
- * A person's recording in SAP GUI has a PowerShell host of its own (sapgui/index.ts watchPerson): SAP GUI ends a
+ * A person's recording in SAP GUI has a PowerShell host of its own (surfaces/sapgui/index.ts watchPerson): SAP GUI ends a
  * recording when the client that started it goes away, and the shared host is killed by any request that runs out
  * of time and by the debugger watch. Here a small host process (rec-host.mjs) plays both, through the real PsHost.
  */
@@ -7,11 +7,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Recorder } from "../../src/record/recorder.js";
-import type { Transport } from "../../src/sapgui/facts.js";
-import { PsHost } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { Recorder } from "../../../src/record/recorder.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { PsHost } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 const launch = { command: process.execPath, args: [fileURLToPath(new URL("./rec-host.mjs", import.meta.url))] };

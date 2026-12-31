@@ -6,15 +6,15 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, type Socket } from "node:net";
-import type { Transport } from "../../src/sapgui/facts.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
 import { rmSync, statSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { CAPTURE_WARNING, Capture, diagPort, sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { DEFAULT_WAIT, Traffic } from "../../src/sapgui-diag/traffic.js";
-import { END, idItem, message, rfcCall, rfcItem, screenHead, windowStart } from "../diag/build.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { CAPTURE_WARNING, Capture, diagPort, sapguiDiagSurface } from "../../../src/surfaces/diag/index.js";
+import { buildRoute, niFrame } from "../../../src/surfaces/diag/router.js";
+import { DEFAULT_WAIT, Traffic } from "../../../src/surfaces/diag/traffic.js";
+import { END, idItem, message, rfcCall, rfcItem, screenHead, windowStart } from "./decoder/build.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 
@@ -137,13 +137,13 @@ describe("Traffic: requests and answers", () => {
 // From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
 describe("timers", () => {
   test("a wait for traffic that times out leaves no waiter behind", async () => {
-    const { Traffic } = await import("../../src/sapgui-diag/traffic.js");
+    const { Traffic } = await import("../../../src/surfaces/diag/traffic.js");
     const t = new Traffic() as unknown as { next(ms: number): Promise<void>; waiters: unknown[] };
     for (let i = 0; i < 3; i++) await t.next(1);
     expect(t.waiters.length).toBe(0);
   });
   test("within clears its timer when the promise fails", async () => {
-    const { within } = await import("../../src/sapgui-diag/index.js");
+    const { within } = await import("../../../src/surfaces/diag/index.js");
     const cleared: unknown[] = [];
     const clear = globalThis.clearTimeout;
     globalThis.clearTimeout = ((h: Parameters<typeof clearTimeout>[0]) => {

@@ -13,23 +13,25 @@ const root = join(import.meta.dir, "../..");
 
 /** The folders a test file may sit in: those that mirror src/, contract (every method on one scenario) and repo (docs, CI, packaging). */
 const FOLDERS = [
-  "guard",
   "core",
-  "mcp",
+  "mask",
+  "guard",
+  "view",
+  "session",
   "act",
-  "screen",
-  "browser",
-  "browser/extension",
-  "cli",
+  "surfaces/browser",
+  "surfaces/browser/extension",
+  "surfaces/sapgui",
+  "surfaces/webgui",
+  "surfaces/webdynpro",
+  "surfaces/fiori",
+  "surfaces/diag",
+  "surfaces/diag/decoder",
   "record",
-  "runner",
   "sdk",
-  "webgui",
-  "fiori",
-  "webdynpro",
-  "sapgui",
-  "sapgui-diag",
-  "diag",
+  "runner",
+  "mcp",
+  "cli",
   "contract",
   "repo",
 ];
@@ -86,7 +88,7 @@ describe("test/ layout (CONTRIBUTING.md, Where tests go)", () => {
   const tests = files.filter((p) => IS_TEST.test(p));
 
   test("no test file sits directly in test/", () => {
-    const loose = tests.filter((p) => dirOf(p) === "test").map((p) => `${p}: move it to the folder of the module it tests (test/core, test/webgui, ...)`);
+    const loose = tests.filter((p) => dirOf(p) === "test").map((p) => `${p}: move it to the folder of the module it tests (test/core, test/surfaces/webgui, ...)`);
     expect(loose, `test/ holds folders only; a test goes into the folder of its module: ${FOLDERS.map((f) => `test/${f}`).join(", ")}`).toEqual([]);
   });
 
@@ -133,37 +135,37 @@ describe("the name rule", () => {
   test.each([
     ["test/guard/commit-words-sap97.test.ts", "sap97 is a ticket id"],
     ["test/guard/output-edit-sap-210.test.ts", "sap-210 is a ticket id"],
-    ["test/webgui/mac-keys-okcode-236.test.ts", "236 is an issue number"],
-    ["test/webgui/reads-field-1214.test.ts", "1214 is a date"],
+    ["test/surfaces/webgui/mac-keys-okcode-236.test.ts", "236 is an issue number"],
+    ["test/surfaces/webgui/reads-field-1214.test.ts", "1214 is a date"],
     ["test/guard/inventory-2026-12-16.test.ts", "2026-12-16 is a date"],
     ["test/server/friction-0-8-2.test.ts", "0-8-2 is a version"],
-    ["test/fiori/reads-rel082.test.ts", "rel082 is a version"],
-    ["test/webgui/review-round2.test.ts", "round2 is a round of fixes"],
-    ["test/webgui/small-gaps.test.ts", "gaps is a round of fixes"],
-    ["test/fiori/live2.test.ts", "live2 is a live run"],
+    ["test/surfaces/fiori/reads-rel082.test.ts", "rel082 is a version"],
+    ["test/surfaces/webgui/review-round2.test.ts", "round2 is a round of fixes"],
+    ["test/surfaces/webgui/small-gaps.test.ts", "gaps is a round of fixes"],
+    ["test/surfaces/fiori/live2.test.ts", "live2 is a live run"],
     ["test/core/scratch.test.ts", "scratch is a scratch name"],
   ])("%s is refused: %s", (file, fault) => {
     expect(nameFaults(file)).toEqual([fault]);
   });
 
   test("every part that is not a topic is named", () => {
-    expect(nameFaults("test/fiori/gaps-sap172.test.ts")).toEqual(["sap172 is a ticket id", "gaps is a round of fixes"]);
+    expect(nameFaults("test/surfaces/fiori/gaps-sap172.test.ts")).toEqual(["sap172 is a ticket id", "gaps is a round of fixes"]);
     expect(nameFaults("test/zz-scratch-260.test.ts")).toEqual(["260 is an issue number", "scratch is a scratch name", "zz is a scratch name"]);
   });
 
   test.each([
-    "test/webgui/sort-v4.test.ts",
-    "test/sapgui-diag/fb50-entry.test.ts",
-    "test/webgui/f4.test.ts",
-    "test/webgui/s4-combo-cell.test.ts",
-    "test/fiori/idle-real-ui5-chrome.test.ts",
+    "test/surfaces/webgui/sort-v4.test.ts",
+    "test/surfaces/diag/fb50-entry.test.ts",
+    "test/surfaces/webgui/f4.test.ts",
+    "test/surfaces/webgui/s4-combo-cell.test.ts",
+    "test/surfaces/fiori/idle-real-ui5-chrome.test.ts",
     "test/record/round-trip.test.ts",
     "test/core/rounding.test.ts",
-    "test/sapgui/live-faults.test.ts",
+    "test/surfaces/sapgui/live-faults.test.ts",
     "test/core/utf-8.test.ts",
     "test/repo/tmp.test.ts",
-    "test/fiori/release-review.test.ts",
-    "test/browser/extension/systems.test.ts",
+    "test/surfaces/fiori/release-review.test.ts",
+    "test/surfaces/browser/extension/systems.test.ts",
   ])("%s is a topic", (file) => {
     expect(nameFaults(file)).toEqual([]);
   });

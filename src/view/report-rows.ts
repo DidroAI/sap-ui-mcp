@@ -22,7 +22,7 @@
  *   field test's tokens rose.
  *
  * The caller (act-engine.ts reportRows, batch-runner.ts) adds what the answer's text does not tell: the call's last
- * action ran, sent the screen to SAP, led to another screen, was no write, and its step is over (reads.ts mayGoOn).
+ * action ran, sent the screen to SAP, led to another screen, was no write, and its step is over (core/reads.ts mayGoOn).
  *
  * The answer stays true by taking the read's own lines: its note says which rows it read, where the list is
  * scrolled now and how rows are numbered, also when it read fewer than asked. The list's own line keeps the hints
@@ -57,7 +57,7 @@ export interface ReportRead {
 }
 
 /**
- * A classic list's line with the call that reads all its rows, as core/compact.ts writes it (listRest, screenList):
+ * A classic list's line with the call that reads all its rows, as view/compact.ts writes it (listRest, screenList):
  * `usr  list  56 rows (visible 13, below 17 title rows; all of them in one read: sap_look {...})` on Web GUI,
  * `usr  list  56 lines below its title rows (visible 13; all rows in one read: sap_look {...})` on SAP GUI.
  * A list that is scrolled says `, first N` after "visible": not matched.
@@ -92,10 +92,10 @@ export function reportRead(shown: string): ReportRead | undefined {
   return { id: m[1] ?? "", from: Number(range[1]), to: Number(range[2]), total };
 }
 
-/** AT_TOP_NUMBERS (core/compact.ts) above rows that are not all on the screen: a cell id counts the rows on the screen only. */
+/** AT_TOP_NUMBERS (view/compact.ts) above rows that are not all on the screen: a cell id counts the rows on the screen only. */
 const ON_SCREEN_NUMBERS = '"rows" and "row" in actions take these numbers, cell ids those of the rows on the screen (the note after the rows says which)';
 
-/** A list's line without its hints, and its hints (`  (rows numbered ...)`, as core/compact.ts and the readers write them; "" when it has none). */
+/** A list's line without its hints, and its hints (`  (rows numbered ...)`, as view/compact.ts and the readers write them; "" when it has none). */
 function headOf(line: string): [string, string] {
   const at = line.indexOf(")  (");
   return at < 0 ? [line, ""] : [line.slice(0, at + 1), line.slice(at + 1)];
@@ -113,7 +113,7 @@ function block(lines: string[], id: string): [number, number] | undefined {
 /**
  * The lines of list `id` as an answer shows them: what tells the same list on show again (Back from a line's
  * document) from another result, so that a list is read into an answer once. Its own line without its hints,
- * which a later view says in brief (core/views.ts hintsOnce). "" when the answer has no such list.
+ * which a later view says in brief (view/views.ts hintsOnce). "" when the answer has no such list.
  */
 export function listOnShow(shown: string, id: string): string {
   const lines = shown.split("\n");

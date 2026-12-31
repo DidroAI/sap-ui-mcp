@@ -2,12 +2,12 @@
 import { describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { normalizeAction } from "../../src/core/action.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { type Action, ActionError, type Driver } from "../../src/core/types.js";
 import { exportSapTs } from "../../src/record/export/sap-ts.js";
 import { exportTidy, keyName } from "../../src/record/export/sap-ts-tidy.js";
-import { FORMAT, type SapTest, type Step } from "../../src/screen/format.js";
+import { FORMAT, type SapTest, type Step } from "../../src/view/format.js";
 import { replay } from "../../src/record/replay.js";
 import { tidy, verifyTidy } from "../../src/record/tidy.js";
 import { resolveConfig } from "../../src/runner/config.js";

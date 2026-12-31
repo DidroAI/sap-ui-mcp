@@ -53,7 +53,7 @@ export function extractLook(limits: {
       t.endsWith(" ") ? t.length - 1 : t.length,
     );
   };
-  /** Do two texts say something alike (core/words.ts alike; this code runs in the page, so it is written out here). */
+  /** Do two texts say something alike (guard/words.ts alike; this code runs in the page, so it is written out here). */
   const alikeTexts = (a: string, b: string) => {
     const stop = ["the", "and", "for", "with", "from", "der", "die", "das", "und", "von", "f\u00fcr", "mit"];
     const ws = (s: string) => s.toLowerCase().split(/[^a-z0-9\u00e4\u00f6\u00fc\u00df]+/).filter((w) => w.length > 2 && !stop.includes(w));
@@ -395,7 +395,7 @@ export function extractLook(limits: {
    * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
    * A field whose tooltip says something else than the row label is not that label's description: it keeps its
    * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
-   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (sapgui/format.ts ownLabels):
+   * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (surfaces/sapgui/format.ts ownLabels):
    * there a LeftLabel is dropped when another field owns it; here every row label is one SAP ties to another field
    * (rowLabels keeps no other), so a text that names no field never names a field here at all.
    */
@@ -878,7 +878,7 @@ export function extractLook(limits: {
           .sort((a, b) => a - b);
         const how = /[{,]10:'(MULTI|SINGLE)'/.exec(ls)?.[1];
         // No selector column at all, and rows drawn (SAP-159: the IMG activity popup, OBYC's TKEYS): said up front, as
-        // select on such a table fails (core/compact.ts NO_SELECTOR_MARK).
+        // select on such a table fails (view/compact.ts NO_SELECTOR_MARK).
         const selection = selectors.length
           ? `; rows can be selected${how === "SINGLE" ? " (one at a time)" : ""}${picked.length ? `; selected rows ${picked.join(",")}` : ""}`
           : !el.querySelector("td[subct='SC'][lsmatrixrowindex]") && el.querySelector("td[data-ls*=\"Type:'SAPTABLECSCELL'\"]")

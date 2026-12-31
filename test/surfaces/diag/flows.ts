@@ -1,8 +1,8 @@
 /**
  * DIAG tasks as agents run them, end to end and without SAP, for the token
  * probe (scripts/dev/diag-tokens.ts) and the answer-shape tests
- * (answer-shape.test.ts). The real decoder (src/diag) reads the screens of
- * synthetic traffic (test/diag/scenarios.ts), and some screens are given as
+ * (answer-shape.test.ts). The real decoder (src/surfaces/diag/decoder) reads the screens of
+ * synthetic traffic (test/surfaces/diag/decoder/scenarios.ts), and some screens are given as
  * the decoder would; the real traffic tracker, driver and MCP server answer an
  * in-memory client. Only the network and SAP GUI's input host are fake: the
  * host takes every input, and an input that makes SAP GUI send a request
@@ -15,16 +15,16 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import type { SessionInfo, Surface } from "../../src/core/types.js";
-import { DiagDecoder, statusLine } from "../../src/diag/index.js";
-import type { DiagElement, DiagKey, DiagMenuEntry, DiagScreen, DiagTable } from "../../src/diag/index.js";
-import type { Transport } from "../../src/sapgui/facts.js";
-import { DiagDriver } from "../../src/sapgui-diag/index.js";
-import { Traffic } from "../../src/sapgui-diag/traffic.js";
-import { createServer } from "../../src/mcp/server.js";
-import { idItem, message, windowStart } from "../diag/build.js";
-import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "../diag/scenarios.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import type { SessionInfo, Surface } from "../../../src/core/types.js";
+import { DiagDecoder, statusLine } from "../../../src/surfaces/diag/decoder/index.js";
+import type { DiagElement, DiagKey, DiagMenuEntry, DiagScreen, DiagTable } from "../../../src/surfaces/diag/decoder/index.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { DiagDriver } from "../../../src/surfaces/diag/index.js";
+import { Traffic } from "../../../src/surfaces/diag/traffic.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { idItem, message, windowStart } from "./decoder/build.js";
+import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "./decoder/scenarios.js";
 import { cell, screen as screenOf, win } from "./fake-driver.js";
 
 export type { Chunk };
@@ -57,7 +57,7 @@ const request = (mode: number) => message([windowStart(), idItem(0x04, 0x09, "10
 export type SapStep = Chunk[] | DiagScreen;
 
 /**
- * One routed connection, wired as sapguiDiagSurface wires it (src/sapgui-diag/index.ts). A synthetic
+ * One routed connection, wired as sapguiDiagSurface wires it (src/surfaces/diag/index.ts). A synthetic
  * screen stands in for the decoder's until the next bytes bring one.
  */
 function connection() {

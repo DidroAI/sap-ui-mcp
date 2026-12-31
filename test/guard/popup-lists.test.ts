@@ -5,12 +5,12 @@
  * program's list keeps it refused. Synthetic screens, built like the ones in the field tests' transcripts.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
 import { btn, com, enter, field, label, name, off, press, REFUSED, RUNS, screen, web, win } from "../helpers/guard-screens.js";
 
 // ---- SE16: the initial screen's Enter, and the field choice popup over it --------------------------------------------

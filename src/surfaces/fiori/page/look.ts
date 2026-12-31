@@ -11,7 +11,7 @@ export interface Ui5LookOptions {
   cols?: string[];
   /**
    * The whole page as drawn, also what is scrolled away (a search reads it so): each line of a control outside the
-   * viewport ends with OFF_SCREEN's mark (core/query.ts), " (off screen: above)" or " (off screen: below)".
+   * viewport ends with OFF_SCREEN's mark (view/query.ts), " (off screen: above)" or " (off screen: below)".
    */
   page?: boolean;
   /**
@@ -177,7 +177,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   const labelIds = new Set<string>();
   const reg = El?.registry ?? sap.ui.getCore().mElements;
   const allControls: C[] = reg?.all ? Object.values(reg.all()) : Object.values(reg ?? {});
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/surfaces/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a
@@ -607,7 +607,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
         return undefined;
       }
     };
-    // Full view: a dialog that reports an error, by its state or its message box icon (screen/fiori-screen.ts reads it).
+    // Full view: a dialog that reports an error, by its state or its message box icon (view/fiori-screen.ts reads it).
     if (!opts.compact && isA(c, "sap.m.Dialog") && (c.getState?.() === "Error" || /(?:^|\/)(?:message-)?error$/.test(String(c.getIcon?.() ?? "")))) s.push("(error)");
     if (isA(c, "sap.m.CheckBox") || isA(c, "sap.m.RadioButton")) s.push(c.getSelected() ? "[x] checked" : "[ ] unchecked");
     else if (isA(c, "sap.m.Switch")) s.push(c.getState() ? "[x] on" : "[ ] off");
@@ -1564,7 +1564,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   /**
    * The smart table (V2) or V4 table a table is the inner table of, when its own Settings button is drawn
    * ("<smart table>-btnPersonalisation", "<V4 table>-settings"): one call then shows columns of it by title
-   * (fiori/driver.ts showColumns). `server`: it keeps its settings for the user on the server as they change, so that
+   * (surfaces/fiori/driver.ts showColumns). `server`: it keeps its settings for the user on the server as they change, so that
    * call is a write (ui5Control's keepsSettings: the same rule). Null for a table with no settings of UI5's own.
    */
   const ownSettings = (t: C): { server: boolean } | null => {
@@ -1798,7 +1798,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   // too (a RAP app's ID=…): the agent may need it. The address stays one to open (SAP-256: an open of an address that
   // left the draft keys out showed "The requested data was not found."): an object alone, open reads its draft keys
   // again from the app; anything else that lost a part, a draft's short guid and a cut address show "…" there, and an
-  // open of an address with "…" is refused (core/action.ts).
+  // open of an address with "…" is refused (guard/action.ts).
   const route = ((): string => {
     // The intent's parameters, before the inner route ("&/"): the launchpad's own sap-* ones left out.
     const at = hash.indexOf("&/");
@@ -1806,7 +1806,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
     const q = head.indexOf("?");
     const params = q < 0 ? [] : head.slice(q + 1).split("&").filter((p) => p && !/^sap-/.test(p));
     // One object and nothing after it ("&/C_X(K='1')/"), each key a string, guid, number or boolean: the route open
-    // builds again (fiori/deeplink.ts addressObject, the same literals).
+    // builds again (surfaces/fiori/deeplink.ts addressObject, the same literals).
     const alone = /^&\/[A-Za-z_][\w.]*\([^()]*\)\/?$/.test(inner);
     const literal = /^(?:[A-Za-z_]\w*=)?(?:'(?:[^']|'')*'|guid'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'|-?\d{1,31}(?:\.\d{1,31})?[lm]?|true|false|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
     return `${q < 0 ? head : head.slice(0, q)}${params.length ? `?${params.join("&")}` : ""}${inner}`
@@ -1919,7 +1919,7 @@ export function ui5Look(opts: Ui5LookOptions): string {
   }
   // The App Finder, a spaces page and a work page are the launchpad's own pages, which the shell reports as its home
   // (live 2026-12-11, 2026-12-18): they have opened.
-  // A long address is cut, and says so: "…" (an open of it is refused, core/action.ts).
+  // A long address is cut, and says so: "…" (an open of it is refused, guard/action.ts).
   const shortRoute = route.length > 120 ? `${route.slice(0, 119)}…` : route;
   const where = home && hash && !/^#(Shell-(home|appfinder)|Launchpad-(openFLPPage|openWorkPage))\b/i.test(hash) ? `#Shell-home, the launchpad home: ${shortRoute} was asked for and has not opened` : shortRoute;
   return `PAGE ${title} (${where})\n${tour}${draft}${filters}${more}${lines.join("\n")}`;

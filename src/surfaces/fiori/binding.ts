@@ -4,7 +4,7 @@
  * inner input, a V4 field whose inner control is bound to the field's own model): one property, by a path relative
  * to an object of an OData model of the page's origin. That object is then read by OData (record/odata-proof.ts).
  */
-import type { ODataBinding } from "../core/types.js";
+import type { ODataBinding } from "../../core/types.js";
 
 /**
  * In the page: the binding of the control `id`, or why there is none to read; null when this frame has no such control

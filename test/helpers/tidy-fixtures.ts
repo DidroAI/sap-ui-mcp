@@ -4,9 +4,9 @@
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { normalizeAction } from "../../src/core/action.js";
+import { normalizeAction } from "../../src/guard/action.js";
 import type { Action, Driver } from "../../src/core/types.js";
-import type { SapTest } from "../../src/screen/format.js";
+import type { SapTest } from "../../src/view/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { FakeSap } from "./record-fakes.js";
 

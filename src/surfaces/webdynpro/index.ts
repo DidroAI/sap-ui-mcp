@@ -2,7 +2,7 @@
  * The Web Dynpro surface: Web Dynpro ABAP and FPM apps in their own Chrome
  * tab (SAP TM, MDG, SRM; /sap/bc/webdynpro/...).
  *
- * Which tabs are Web Dynpro is decided in one place, browser/classify.ts. A
+ * Which tabs are Web Dynpro is decided in one place, surfaces/browser/classify.ts. A
  * Web Dynpro app inside a Fiori launchpad (an iframe) belongs to the Fiori
  * surface, which reads it with the `...InFrame` functions of driver.ts.
  *
@@ -11,7 +11,7 @@
  * transaction.
  */
 import { chromeAttached, chromeDoctor, chromeTabs, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
-import type { DiscoverOptions, SessionInfo, Surface } from "../core/types.js";
+import type { DiscoverOptions, SessionInfo, Surface } from "../../core/types.js";
 import { describeWda, WebDynproDriver, wdaFacts } from "./driver.js";
 
 export { assessWda } from "./assess.js";

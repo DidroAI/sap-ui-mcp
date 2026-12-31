@@ -9,13 +9,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv, policyOn, unlistedWriteSystem } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv, policyOn, unlistedWriteSystem } from "../../src/guard/guard.js";
 import type { Surface } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
 import { createServer } from "../../src/mcp/server.js";
 import { sharedChrome } from "../helpers/shared-chrome.js";
-import { sessionOf } from "../../src/fiori/session.js";
+import { sessionOf } from "../../src/surfaces/fiori/session.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
@@ -156,7 +156,7 @@ describe.skipIf(!exe)("Web GUI facts read from the status bar", () => {
     await context?.close().catch(() => {});
   });
   test("a message text that looks like 'SID (client)' is not taken for the system", async () => {
-    const { webguiSystemInFrame } = await import("../../src/webgui/index.js");
+    const { webguiSystemInFrame } = await import("../../src/surfaces/webgui/index.js");
     const browser = await sharedChrome();
     context = await browser.newContext();
     const page = await context.newPage();

@@ -6,11 +6,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import type { Transport } from "../../src/sapgui/facts.js";
-import { PsHost } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { PsHost } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
 
 const launch = { command: process.execPath, args: [fileURLToPath(new URL("./rec-host.mjs", import.meta.url))] };
 const START = 30_000;

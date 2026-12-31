@@ -1,16 +1,16 @@
 /**
- * A step that outlasts the action that sent it (webgui/running.ts): the press is not sent again, and while Web GUI
+ * A step that outlasts the action that sent it (surfaces/webgui/running.ts): the press is not sent again, and while Web GUI
  * stays locked the next action is refused at once, with what runs and since when. The browser part runs on a
  * made-up page and needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/running.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/running.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiActInFrame } from "../../src/webgui/index.js";
-import { gaveUpOn, runningSince, stillRunning } from "../../src/webgui/running.js";
-import type { WebGuiSession } from "../../src/webgui/session.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiActInFrame } from "../../../src/surfaces/webgui/index.js";
+import { gaveUpOn, runningSince, stillRunning } from "../../../src/surfaces/webgui/running.js";
+import type { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const session = () => ({ page: {} }) as unknown as WebGuiSession;
 

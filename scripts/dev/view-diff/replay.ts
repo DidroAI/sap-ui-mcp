@@ -2,8 +2,8 @@
  * Re-renders the views of a fidelity capture (scripts/dev/fidelity) with the
  * readers of this checkout, offline: no SAP system.
  *
- *   SAP GUI scripting  raw.json `hostScreen` -> fullView / compact(fullView(forAgent))   (src/sapgui/format.ts)
- *   DIAG               raw.json (the decoded DiagScreen) -> diagView                      (src/diag/view.ts)
+ *   SAP GUI scripting  raw.json `hostScreen` -> fullView / compact(fullView(forAgent))   (src/surfaces/sapgui/format.ts)
+ *   DIAG               raw.json (the decoded DiagScreen) -> diagView                      (src/surfaces/diag/decoder/view.ts)
  *   Web GUI            raw.html (the page's body) loaded in a headless Chrome, then the
  *                      page reader (webguiLookInFrame), when SAP_TEST_CHROME is set
  *
@@ -19,12 +19,12 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { compact } from "../../../src/core/compact.js";
-import { diagView } from "../../../src/diag/index.js";
-import type { DiagScreen } from "../../../src/diag/screen.js";
-import { forAgent, fullView, listsOnly, shownTexts } from "../../../src/sapgui/format.js";
-import { sapguiIdentity } from "../../../src/sapgui/index.js";
-import type { Screen } from "../../../src/sapgui/facts.js";
+import { compact } from "../../../src/view/compact.js";
+import { diagView } from "../../../src/surfaces/diag/decoder/index.js";
+import type { DiagScreen } from "../../../src/surfaces/diag/decoder/screen.js";
+import { forAgent, fullView, listsOnly, shownTexts } from "../../../src/surfaces/sapgui/format.js";
+import { sapguiIdentity } from "../../../src/surfaces/sapgui/index.js";
+import type { Screen } from "../../../src/surfaces/sapgui/facts.js";
 import { onlyFilter } from "../fidelity/corpus.js";
 
 export interface Views {
@@ -49,7 +49,7 @@ export function diagViews(screen: DiagScreen): Views {
 /** A headless Chrome that loads a Web GUI capture's raw.html and reads it with the page reader; close() when done. */
 export async function webguiReplayer(exe: string): Promise<{ read: (captureScreenDir: string) => Promise<Views | undefined>; close: () => Promise<void> }> {
   const { chromium } = await import("playwright-core");
-  const { webguiLookInFrame } = await import("../../../src/webgui/index.js");
+  const { webguiLookInFrame } = await import("../../../src/surfaces/webgui/index.js");
   const browser = await chromium.launch({ executablePath: exe, headless: true, args: ["--no-sandbox"] });
   const read = async (dir: string): Promise<Views | undefined> => {
     const html = join(dir, "raw.html");

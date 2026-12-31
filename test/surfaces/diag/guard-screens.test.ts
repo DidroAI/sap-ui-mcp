@@ -1,19 +1,19 @@
 /**
  * The DIAG method's guard on screens and buttons that have a rule of their own, the rules of the scripting and
- * Web GUI surfaces (sapgui/assess.ts): a screen that only displays, a button that starts a search, a message
+ * Web GUI surfaces (surfaces/sapgui/assess.ts): a screen that only displays, a button that starts a search, a message
  * popup, the value help's Restrict Value Range popup, and the ABAP Debugger, which is read and never driven.
  * Synthetic screens, no SAP GUI.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import type { DiagElement, DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagElement, DiagKey, DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget } from "../../../src/surfaces/diag/index.js";
 import { fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 /**
  * On a screen that only displays (its title says so and it offers no Save), a toolbar button or a button of the
- * body that does not say it acts moves to another view: the rule of the scripting surface (sapgui/assess.ts
+ * body that does not say it acts moves to another view: the rule of the scripting surface (surfaces/sapgui/assess.ts
  * displayButton). Round 1 on S/4 (MD-03): BP's "Company Code" in "Display Organization" was refused as a write
  * with writes off. A commit word, an act word, or a screen that offers Save keeps it a write.
  */
@@ -66,7 +66,7 @@ describe("a screen that only displays", () => {
 
 /**
  * BP's locator "Start" (BUS_LOCA_SRCH01-GO) only runs the search of the Find tab. Scripting and Web GUI
- * take a button named as the start of a search (core/words.ts searchButton) as navigation unless its text
+ * take a button named as the start of a search (guard/words.ts searchButton) as navigation unless its text
  * says it acts; the DIAG method treated it as a write, and with writes off S/4's MD-03 stopped there
  * (live 2026-11-25). The same rule, by the same SAP name, on the DIAG method. A commit word or a word
  * that acts still wins, and a button named otherwise is still a write.
@@ -94,7 +94,7 @@ describe("a search button by its SAP name", () => {
 /**
  * The Enter key of a message popup (an error, warning or information shown in a popup: message lines, no
  * input, no button in its body) only acknowledges the message, also when SAP GUI labels it "Confirm": the
- * rule of the scripting and Web GUI surfaces (sapgui/assess.ts isMessagePopup). Seen live in MI24 with
+ * rule of the scripting and Web GUI surfaces (surfaces/sapgui/assess.ts isMessagePopup). Seen live in MI24 with
  * SAP_WRITE=off (2026-11-25): the "Error" popup "Which items are to be printed?" offered only "Confirm",
  * the guard refused it as a write, and the run could not go on. Anything else on such a popup, and any
  * popup that asks or takes input, is judged as before.

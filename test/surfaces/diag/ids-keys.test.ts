@@ -5,12 +5,12 @@
  * the key the view prints after it ("Display Document (F2)"); a tab by its text ("Administration").
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { tabKey } from "../../src/sapgui/keys.js";
-import { assessDiag, nearId, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { planPlain } from "../../src/sapgui-diag/plan.js";
+import type { DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { tabKey } from "../../../src/core/sapgui-keys.js";
+import { assessDiag, nearId, noTargetText, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { planPlain } from "../../../src/surfaces/diag/plan.js";
 import { cell, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const w = {

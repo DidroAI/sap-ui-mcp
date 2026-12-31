@@ -5,12 +5,12 @@
  * the synthetic traffic of scenarios.ts, and screens built here.
  */
 import { describe, expect, test } from "bun:test";
-import type { Action } from "../../src/core/types.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagControl, DiagElement, DiagScreen, DiagWindow } from "../../src/diag/screen.js";
-import { diagView, elementId, tabId } from "../../src/diag/view.js";
-import { assessDiag, nearId, resolveTarget, type Target, tableCell } from "../../src/sapgui-diag/index.js";
-import { type Geometry, namedControl, planCombo, readOnlyToolbar, toolbarControl } from "../../src/sapgui-diag/plan.js";
+import type { Action } from "../../../../src/core/types.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagControl, DiagElement, DiagScreen, DiagWindow } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView, elementId, tabId } from "../../../../src/surfaces/diag/decoder/view.js";
+import { assessDiag, nearId, resolveTarget, type Target, tableCell } from "../../../../src/surfaces/diag/index.js";
+import { type Geometry, namedControl, planCombo, readOnlyToolbar, toolbarControl } from "../../../../src/surfaces/diag/plan.js";
 import { type Chunk, orderChange, orderItems, orderSearch, purchaseOrder, startMenu, stockSelection, stockTree } from "./scenarios.js";
 
 const NO_G = {} as Geometry;
@@ -159,13 +159,13 @@ describe("the compact view read back as the other surfaces' views are", () => {
     expect(view).not.toContain("lblZHDR-NETWR");
   });
   test("parseScreen: where it is, the status bar, each control with its id, label and value", async () => {
-    const { parseScreen } = await import("../../src/screen/screen.js");
+    const { parseScreen } = await import("../../../../src/view/screen.js");
     const p = parseScreen(view);
     expect(p).toMatchObject({ transaction: "ZT01", program: "ZPROG", screen: "100", title: "Display Thing", status: { type: "S", text: "Done" } });
     expect(p.controls.find((c) => c.id === "txtZHDR-NETWR")).toMatchObject({ type: "field", label: "Net value", value: "1.000,00" });
   });
   test("the activity line's label: by the view's id, and by the SAP name alone", async () => {
-    const { labelOn } = await import("../../src/mcp/server.js");
+    const { labelOn } = await import("../../../../src/mcp/server.js");
     expect(labelOn(view, "txtZHDR-NETWR")).toBe("Net value");
     expect(labelOn(view, "ZHDR-NETWR")).toBe("Net value");
   });
@@ -173,7 +173,7 @@ describe("the compact view read back as the other surfaces' views are", () => {
 
 describe("chrome lines said once per visit to a screen", () => {
   test("menu bar, standard toolbar and keys: as listed before while the same, whole again when they change", async () => {
-    const { hintsOnce } = await import("../../src/core/views.js");
+    const { hintsOnce } = await import("../../../../src/view/views.js");
     const keys = `keys  keys  ${Array.from({ length: 8 }, (_, i) => `Thing ${i + 1} (Shift+F${i + 1})`).join(", ")}`;
     const tbar = "tbar[0]  toolbar  Save {btn[11]} (F11), Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)";
     const view = (k: string) => ["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100", 'WINDOW wnd[0]  "T"', tbar, k, 'txtZ-A  field  A = ""  (edit)'].join("\n");
@@ -328,11 +328,11 @@ describe("the compact view", () => {
     const first = win({ index: 1, modal: true, title: "First", keys, elements: [el({ kind: "button", name: "ZFIND", text: "Find", row: 1, col: 1, fcode: "FIND" })] });
     const second = win({ index: 2, modal: true, title: "Second", keys, elements: [el({ name: "ZP", row: 1, col: 1 })] });
     const v = diagView({ ...screen(main), windows: [main, first, second] } as DiagScreen, { compact: true });
-    // Its keys counted, as SAP GUI scripting and Web GUI count them (src/core/compact.ts trimBehindPopups).
+    // Its keys counted, as SAP GUI scripting and Web GUI count them (src/view/compact.ts trimBehindPopups).
     expect(v).toContain('WINDOW wnd[1]  "First"\nbtnZFIND  button  Find\n  (1 more line behind the popup: buttons, menus, read-only and empty fields, list rows; sap_look full=true shows them)\nWINDOW wnd[2]  "Second"\nbtn[0]  button  Continue (Enter)');
   });
   test("an id of a window behind a popup is refused with the popup and its buttons, not the popup's closest id", async () => {
-    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const { noTargetText } = await import("../../../../src/surfaces/diag/index.js");
     const keys = [{ vkey: 0, key: "Enter", text: "Continue", tooltip: "", icon: "", enabled: true }, { vkey: 12, key: "F12", text: "Cancel", tooltip: "", icon: "", enabled: true }];
     const main = win({ elements: [el({ name: "ZF-A", text: "1", row: 1, col: 20 })] });
     const popup = win({ index: 1, modal: true, title: "Pop", keys, elements: [el({ name: "ZP", row: 1, col: 1 }), el({ kind: "button", name: "ZYES", text: "Yes", row: 2, col: 1, fcode: "YES" })] });
@@ -350,7 +350,7 @@ describe("the compact view", () => {
     expect(noTargetText(s, "txtZX")).toStartWith('No control "txtZX" on this screen');
   });
   test("a whole scripting path of a window behind the popup is refused, even when the popup has that name too", async () => {
-    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const { noTargetText } = await import("../../../../src/surfaces/diag/index.js");
     const main = win({ elements: [el({ name: "VBAK-VBELN", text: "123", row: 1, col: 20 })] });
     const first = win({ index: 1, modal: true, title: "Save changes?", elements: [el({ kind: "button", name: "SPOP-OPTION1", text: "Yes", row: 3, col: 1, fcode: "OPT1" })] });
     const second = win({ index: 2, modal: true, title: "Info", elements: [el({ name: "VBAK-VBELN", row: 1, col: 20 }), el({ kind: "button", name: "SPOP-OPTION1", text: "Yes", row: 3, col: 1, fcode: "OPT1" })] });
@@ -372,7 +372,7 @@ describe("the compact view", () => {
     expect(v).toContain('WINDOW wnd[1]  "Pop"\nbtn[0]  button  Continue (Enter)');
   });
   test("an unknown id is answered with the closest ids as the view writes them", async () => {
-    const { noTargetText } = await import("../../src/sapgui-diag/index.js");
+    const { noTargetText } = await import("../../../../src/surfaces/diag/index.js");
     const s = screen(win({ elements: [el({ name: "VBAK-VBELN", row: 1, col: 20, valueHelp: true })] }));
     expect(noTargetText(s, "ctxtVBAK-VBLN")).toContain("closest: ctxtVBAK-VBELN");
     expect(noTargetText(s, "VBAK-VBLN")).toContain("closest: ctxtVBAK-VBELN");
@@ -381,8 +381,8 @@ describe("the compact view", () => {
 
 describe("the activity line's label after the standard toolbar was said as listed before", () => {
   test("labelOn reads the view as the driver read it", async () => {
-    const { Views } = await import("../../src/core/views.js");
-    const { labelOn } = await import("../../src/mcp/server.js");
+    const { Views } = await import("../../../../src/view/views.js");
+    const { labelOn } = await import("../../../../src/mcp/server.js");
     const tbar = "tbar[0]  toolbar  Save {btn[11]} (F11), Back {btn[3]} (F3), Exit {btn[15]} (Shift+F3), Cancel {btn[12]} (F12)";
     const view = ["TRANSACTION ZT01  PROGRAM ZPROG  SCREEN 100", 'WINDOW wnd[0]  "T"', tbar, 'txtZ-A  field  A = ""  (edit)'].join("\n");
     const views = new Views();

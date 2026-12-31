@@ -6,17 +6,17 @@
  * pressed, and a question that comes anyway is answered Cancel (nothing is lost); the answer says so. A synthetic
  * launchpad in Chromium whose back button asks with confirm(), as the S/4 launchpad does.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/back-unsaved-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/back-unsaved-chrome.test.ts
  */
 import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver, leaveText } from "../../src/fiori/driver.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { FAKE_LS, WDA_MIN } from "../helpers/webdynpro-fixtures.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { FioriDriver, leaveText } from "../../../src/surfaces/fiori/driver.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { FAKE_LS, WDA_MIN } from "../../helpers/webdynpro-fixtures.js";
 
 // The launchpad: its back and home buttons ask before they leave an app with unsaved data (window.unsaved), and its
 // dirty flag says so only when window.flag is on, as a Web Dynpro app may not tell it. window.notice: an alert the back

@@ -17,9 +17,9 @@
  * Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { describe, expect } from "bun:test";
-import { webguiActInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiActInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 /** An lsdata attribute value as S/4HANA 2025 writes it: JSON, quotes escaped for HTML. */
@@ -353,7 +353,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(await refusal(act({ do: "press", id: "btnCOPY" }))).toStartWith(`${G}/tbar/btnCOPY is greyed out, so nothing was clicked. This value help only shows values`);
     expect(await pressed()).toEqual([]);
     // Said at once: no click waited for the button. A click on a greyed-out button waits Playwright's whole action
-    // timeout (10 s, ACTION_TIMEOUT_MS in src/webgui/session.ts) before it fails, so one such click alone passes 8 s;
+    // timeout (10 s, ACTION_TIMEOUT_MS in src/surfaces/webgui/session.ts) before it fails, so one such click alone passes 8 s;
     // the three steps take about 0.2 s, and the room above that is for a loaded machine.
     expect(Date.now() - t0).toBeLessThan(8000);
     expect(await act({ do: "press", id: "btnCLOSE" })).toBe("pressed wnd[2]/shell/tbar/btnCLOSE");
@@ -419,7 +419,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     expect(said).toContain("is behind a popup");
     expect(said).toContain('"Exit Order Processing"');
     // At once: a select that went on to the menu would first wait up to 5 s for a click on the Menu button behind the
-    // popup (chooseMenu in src/webgui/reader.ts). The refusal takes about 0.1 s; the room above that is for a loaded machine.
+    // popup (chooseMenu in src/surfaces/webgui/reader.ts). The refusal takes about 0.1 s; the room above that is for a loaded machine.
     expect(Date.now() - t0).toBeLessThan(4000);
   });
 
@@ -428,7 +428,7 @@ describe.skipIf(!exe)("Web GUI reader: SAP GUI for HTML of S/4HANA 2025, in a br
     await load(MENU);
     expect(await refusal(act({ do: "select", id: "menu[1]/menu[7]" }))).toContain('No menu entry "menu[1]/menu[7]" on this screen');
     // At once, from the menu bar's templates: the Menu button was never clicked, so no menu was opened and nothing
-    // waited for the entry to be drawn (MENU_ROW_MS, 3 s, in src/webgui/reader.ts). Checked by that, not by a clock.
+    // waited for the entry to be drawn (MENU_ROW_MS, 3 s, in src/surfaces/webgui/reader.ts). Checked by that, not by a clock.
     expect(await page.evaluate(() => (window as unknown as { toggled?: number }).toggled)).toBeUndefined();
   });
 

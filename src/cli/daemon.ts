@@ -34,15 +34,15 @@ import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { policyFromEnv } from "../core/guard.js";
+import { policyFromEnv } from "../guard/guard.js";
 import { waitedLine } from "../core/queue.js";
 import { messageOf, type SessionInfo, type Surface } from "../core/types.js";
-import { viewModeFromEnv } from "../core/views.js";
+import { viewModeFromEnv } from "../view/views.js";
 import { recorderOptionsFromEnv } from "../record/recorder.js";
 import { createServer } from "../mcp/server.js";
-import { namesNoSession } from "../core/registry.js";
-import { useMasker } from "../core/mask.js";
-import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
+import { namesNoSession } from "../session/registry.js";
+import { useMasker } from "../mask/mask.js";
+import { extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../surfaces/browser/chrome.js";
 import type { Ledger } from "../act/ledger.js";
 import { answers, type Env, isSecret, readTokenFile, sendLine, settingsDiff, settingsOf, stateDir, underLock, userTag } from "../core/local.js";
 import { AGENT_META } from "../mcp/options.js";
@@ -175,7 +175,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
   const settings = settingsOf(o.env);
   const token = randomBytes(24).toString("hex");
   // SAP_BROWSER=extension: the systems registered in the extension (sap_systems, sap_logon).
-  const systems = extensionMode(o.env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
+  const systems = extensionMode(o.env) ? (await import("../surfaces/browser/extension/index.js")).systemsAccess : undefined;
   // SAP_CHROME_INSPECT, as in the MCP server: the user can log on in a headless SAP window while the daemon runs.
   wantInspect();
   // SAP_MASK_FIELDS: the server masks its answers; the daemon's own (no session found, several fit) too.
@@ -199,7 +199,7 @@ export async function startDaemon(o: DaemonOptions): Promise<Daemon> {
     agents: true,
   });
   // The side panel's Start/Stop recording button, once this daemon's relay runs.
-  if (extensionMode(o.env)) (await import("../browser/extension/index.js")).panelRecording(panelRecord, recorder);
+  if (extensionMode(o.env)) (await import("../surfaces/browser/extension/index.js")).panelRecording(panelRecord, recorder);
   const client = new Client(CLI_CLIENT);
   const [a, b] = InMemoryTransport.createLinkedPair();
   await Promise.all([server.connect(a), client.connect(b)]);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { carriesStep, fromWebGui } from "../../src/webgui/session.js";
+import { carriesStep, fromWebGui } from "../../../src/surfaces/webgui/session.js";
 
 describe("fromWebGui: which requests the waits count", () => {
   const frame = (url: string, parent: unknown = null) => ({ url: () => url, parentFrame: () => parent });
@@ -52,7 +52,7 @@ describe("carriesStep: is a Web GUI request a round trip, or sent on the side", 
 });
 
 describe("closeTypeAhead: closing a type-ahead list keeps the focus in the field", () => {
-  const { closeTypeAhead } = require("../../src/webgui/session.js") as typeof import("../../src/webgui/session.js");
+  const { closeTypeAhead } = require("../../../src/surfaces/webgui/session.js") as typeof import("../../../src/surfaces/webgui/session.js");
   function page(shown: boolean, tabMovesTo: string) {
     const state = { focus: "field", log: [] as string[] };
     return {

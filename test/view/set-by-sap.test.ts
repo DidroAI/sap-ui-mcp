@@ -6,9 +6,9 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { sameControl, SET_BY_SAP, SET_BY_SAP_MEANS } from "../../src/core/diff.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { Views } from "../../src/core/views.js";
+import { sameControl, SET_BY_SAP, SET_BY_SAP_MEANS } from "../../src/view/diff.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { Views } from "../../src/view/views.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
@@ -85,7 +85,7 @@ describe("Views: what SAP set by itself, in one answer", () => {
     const v = new Views();
     const screen = (po: string, total: string) => gui("", "1000", false).replace("lblZHDR-TEXT  label  Some text", `txtVBKD-BSTKD  field  Purch. Order No. = "${po}"  (edit)\ntxtZHDR-SUM  field  Total = "${total}"  (read-only)`);
     v.present("s", screen("", "0,00"), true);
-    // DIAG flow va02 (test/sapgui-diag/flows.ts): set by name, then Save, refused, never ran.
+    // DIAG flow va02 (test/surfaces/diag/flows.ts): set by name, then Save, refused, never ran.
     const d = after(v, screen("PO-0002", "125,40"), { do: "set", id: "VBKD-BSTKD", value: "PO-0002" }, { do: "key", key: 0 });
     expect(d).toContain('Purch. Order No. = "PO-0002"');
     expect(d).toContain('Total = "125,40"');

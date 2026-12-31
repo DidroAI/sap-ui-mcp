@@ -4,8 +4,8 @@
  * SAP_WRITE=off, then act on the control that was judged. `assertSafeAction`
  * (corpus.ts) stays as a second check before this.
  */
-import { normalizeAction } from "../../../src/core/action.js";
-import { asJudged, decide, type Policy, policyFromEnv } from "../../../src/core/guard.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, type Policy, policyFromEnv } from "../../../src/guard/guard.js";
 import type { Driver } from "../../../src/core/types.js";
 import type { AuditAction } from "./types.js";
 

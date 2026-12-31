@@ -5,9 +5,9 @@
  * Synthetic lists in the shape of the field test's (T682I, T014, KNB1, VBAK).
  */
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { onlyColumns, type Page, readRows, type RowSource } from "../../src/core/rows.js";
-import { answerPage, searchRows } from "../../src/core/rowsearch.js";
+import { compact } from "../../src/view/compact.js";
+import { onlyColumns, type Page, readRows, type RowSource } from "../../src/view/rows.js";
+import { answerPage, searchRows } from "../../src/view/rowsearch.js";
 
 const cellsOf = (line: string | undefined) => (line ?? "").replace(/^ {2}(?:row|title) \d+: /, "").split(" | ");
 

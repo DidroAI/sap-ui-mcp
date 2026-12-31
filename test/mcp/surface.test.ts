@@ -5,19 +5,19 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { CONFIRM_REMOVED, policyFromEnv } from "../../src/core/guard.js";
+import { CONFIRM_REMOVED, policyFromEnv } from "../../src/guard/guard.js";
 import { type Action, ActionError, type Assessment } from "../../src/core/types.js";
 import { goOnText } from "../../src/mcp/record-tools.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { createServer } from "../../src/mcp/server.js";
-import { closestFioriIds, noControl, popupInTheWay, viewHandles } from "../../src/fiori/risk.js";
-import { verbFor } from "../../src/webgui/controls.js";
+import { closestFioriIds, noControl, popupInTheWay, viewHandles } from "../../src/surfaces/fiori/risk.js";
+import { verbFor } from "../../src/surfaces/webgui/controls.js";
 import { confirmRemovedLogNote } from "../../src/mcp/stdio.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 import { withNextStep } from "../../src/mcp/texts.js";
 import { codeFromEnv, type ServerOptions } from "../../src/mcp/options.js";
-import { greyedOut } from "../../src/core/words.js";
+import { greyedOut } from "../../src/guard/words.js";
 
 const tmp = tempDirs();
 
@@ -299,7 +299,7 @@ describe("error answers say what to do next", () => {
  * 616 campaign runs, classified: half are ids the agent wrote for a screen it had not seen (most right after an okcode
  * in the same batch), then call shapes, wrong verbs, rows and columns, popups in the way. The answer to each says what
  * to send instead; a habit whose meaning is clear is taken as meant, and the guard judges what is acted on.
- * The habits taken as meant are in test/core/action.test.ts ("button" for "id") and test/act/batch.test.ts (f4
+ * The habits taken as meant are in test/guard/action.test.ts ("button" for "id") and test/act/batch.test.ts (f4
  * after a focus); here, the answers that name what to send instead. Synthetic screens and views, no SAP data.
  */
 describe("Web GUI: the verbs a grid and a field take, in the answer to a click", () => {

@@ -6,10 +6,10 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { sinceLooks } from "../../src/core/after-look.js";
-import { compact, EMPTY_NAMED, GREYED_LINE } from "../../src/core/compact.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { hintsOnce, type HintMemory, WHOLE_SCREEN } from "../../src/core/views.js";
+import { sinceLooks } from "../../src/view/after-look.js";
+import { compact, EMPTY_NAMED, GREYED_LINE } from "../../src/view/compact.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { hintsOnce, type HintMemory, WHOLE_SCREEN } from "../../src/view/views.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
@@ -97,7 +97,7 @@ describe("empty grid columns", () => {
 });
 
 test("the DIAG view (on hold) names its empty columns as before", async () => {
-  const { foldWideGrids } = await import("../../src/core/compact.js");
+  const { foldWideGrids } = await import("../../src/view/compact.js");
   const cols = Array.from({ length: 40 }, (_, i) => `C${i}=T${i}`);
   const empty = Array.from({ length: 25 }, (_, i) => `E${i}=X${i}`);
   const lines = [`shell  grid  1 rows; columns: ${cols.join(" | ")}; empty in these rows: ${empty.join(" | ")}`, `  row 0: ${cols.map((_, i) => `v${i}`).join(" | ")}`];

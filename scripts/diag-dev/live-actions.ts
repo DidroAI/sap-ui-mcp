@@ -32,10 +32,10 @@
  * SAP data from the system it runs on: keep the output local.
  */
 import { createInterface } from "node:readline/promises";
-import { normalizeAction } from "../../src/core/action.js";
+import { normalizeAction } from "../../src/guard/action.js";
 import type { Action, Driver, SessionInfo } from "../../src/core/types.js";
-import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
-import { scrollables } from "../../src/sapgui-diag/plan.js";
+import { sapguiDiagSurface } from "../../src/surfaces/diag/index.js";
+import { scrollables } from "../../src/surfaces/diag/plan.js";
 
 const env = process.env;
 const surface = sapguiDiagSurface(env, { log: (m) => console.log(`[router] ${m}`) });

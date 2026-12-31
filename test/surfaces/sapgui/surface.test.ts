@@ -4,14 +4,14 @@
  * screen again, and an ABAP editor. No SAP GUI and no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
-import { ActionError } from "../../src/core/types.js";
-import type { DoctorEngine, DoctorLocal, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import type { Screen, SessionsFacts } from "../../src/sapgui/facts.js";
-import { actTimeoutMs, doctor, policyCheck, sapguiSurface, SCRIPTING_OFF } from "../../src/sapgui/index.js";
-import { on, one } from "../helpers/sapgui-one-screen.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { Registry } from "../../../src/session/registry.js";
+import { ActionError } from "../../../src/core/types.js";
+import type { DoctorEngine, DoctorLocal, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import type { Screen, SessionsFacts } from "../../../src/surfaces/sapgui/facts.js";
+import { actTimeoutMs, doctor, policyCheck, sapguiSurface, SCRIPTING_OFF } from "../../../src/surfaces/sapgui/index.js";
+import { on, one } from "../../helpers/sapgui-one-screen.js";
 import { expected, fakeHost, sessions } from "./fixtures.js";
 
 /** A host with one session that shows `screen`; it records what it was asked, with the time limit. */

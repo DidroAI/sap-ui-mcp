@@ -8,19 +8,19 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { appAt } from "../../src/fiori/driver.js";
-import { assessAction, draftChange } from "../../src/fiori/risk.js";
-import { createServer } from "../../src/mcp/server.js";
-import { surfaceOf } from "../contract/contract.js";
-import { type FioriPlace, openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { draftKey, draftParts, leftDraftNote } from "../../src/fiori/drafts.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Draft } from "../../src/fiori/page/draft.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { appAt } from "../../../src/surfaces/fiori/driver.js";
+import { assessAction, draftChange } from "../../../src/surfaces/fiori/risk.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { surfaceOf } from "../../contract/contract.js";
+import { type FioriPlace, openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { draftKey, draftParts, leftDraftNote } from "../../../src/surfaces/fiori/drafts.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Draft } from "../../../src/surfaces/fiori/page/draft.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const input = (more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Input", id: "so::Obj--reference", text: "Cust. Reference", field: true, ...more });
 const button = (id: string, text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id, text, handlers: ["onPress"], ...more });
@@ -535,7 +535,7 @@ describe("leaving a draft known only by its fields' binding: the note names no D
 
 describe("callers that judge for the guard say its SAP_WRITE (a missing one is judged as off)", () => {
   test("a repair's actions are judged with the run's writes", async () => {
-    const { runRepairActions } = await import("../../src/record/repair.js");
+    const { runRepairActions } = await import("../../../src/record/repair.js");
     const seen: unknown[] = [];
     const driver = { assess: async (_a: unknown, o: unknown) => (seen.push(o), { risk: "read", reason: "r" }) } as unknown as Parameters<typeof runRepairActions>[0];
     const screen = { windows: [], controls: [], logon: false, text: "" } as unknown as Parameters<typeof runRepairActions>[5];

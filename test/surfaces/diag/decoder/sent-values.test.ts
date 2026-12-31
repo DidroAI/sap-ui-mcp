@@ -7,9 +7,9 @@
  * SAP GUI sends with its request are read too (the last part of this file).
  */
 import { describe, expect, spyOn, test } from "bun:test";
-import { Budget } from "../../src/diag/budget.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
+import { Budget } from "../../../../src/surfaces/diag/decoder/budget.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen } from "../../../../src/surfaces/diag/decoder/screen.js";
 import { areaLevel, areaName, elem, elementList, END, idItem, message, RESET, screenHead, sessionInfo, tableControl, tabList, tabstripHeader, windowStart } from "./build.js";
 
 const first = message([

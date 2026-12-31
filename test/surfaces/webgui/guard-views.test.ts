@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action, Assessment } from "../../src/core/types.js";
-import { type AssessContext, assessAction, popupButton, questionRefusal, SAFE_KEYS } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action, Assessment } from "../../../src/core/types.js";
+import { type AssessContext, assessAction, popupButton, questionRefusal, SAFE_KEYS } from "../../../src/surfaces/webgui/assess.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 // Regression tests for the guard, built from full views saved from live screens of the bench of
 // 2026-11-15 (ECC sandbox; bench/findings md.md MD-03, key.md KEY-02/03, p2p.md

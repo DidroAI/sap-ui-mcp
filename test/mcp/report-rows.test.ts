@@ -10,14 +10,14 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { compact } from "../../src/core/compact.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { MASKED, useMasker } from "../../src/core/mask.js";
-import { readRows } from "../../src/core/rows.js";
+import { compact } from "../../src/view/compact.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { MASKED, useMasker } from "../../src/mask/mask.js";
+import { readRows } from "../../src/view/rows.js";
 import { type Action, ActionError, type Assessment, type LookOptions, type SurfaceName } from "../../src/core/types.js";
 import { createServer } from "../../src/mcp/server.js";
-import { STILL_WORKING } from "../../src/webgui/index.js";
-import { lingeredNote, UNSETTLED_NOTE } from "../../src/webgui/reader.js";
+import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
+import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/reader.js";
 import { type ListFixture, listSource, listView, stock } from "../fixtures/lists.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 
@@ -62,7 +62,7 @@ async function setup(f: ListFixture, o: Options = {}) {
         if (isF8(a)) x.view = o.after ?? listScreen(f);
       },
       ...(o.f8Note ? { actNote: (a: Action) => (isF8(a) ? `did key\n${o.f8Note}` : `did ${a.do}`) } : {}),
-      // What the real readers answer a read of rows with: the list scrolled page by page, then back (core/rows.ts).
+      // What the real readers answer a read of rows with: the list scrolled page by page, then back (view/rows.ts).
       lookId: ((q: LookOptions) => readRows(listSource(f), q.id ?? "", q.rows?.from ?? 0, q.rows?.to ?? 0, undefined, { block: listView(f, 0), screen: listView(f, 0) })) as unknown as (q: LookOptions) => string,
     },
   );

@@ -1,5 +1,5 @@
 /**
- * The shared DIAG router over loopback (src/sapgui-diag/shared.ts): a
+ * The shared DIAG router over loopback (src/surfaces/diag/shared.ts): a
  * router host on its local socket, readers (DIAG surfaces) attached to it,
  * a fake SAP and a fake SAP GUI routed through it. One process; the test
  * with two processes is router-process.test.ts.
@@ -9,12 +9,12 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { connect, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { diagRouterCommand } from "../../src/cli/diag-router.js";
-import type { Transport } from "../../src/sapgui/facts.js";
-import { type DiagSurface, sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { askRouter, clientName, type RouterAddress, routerAddress, type RouterHost, routerIdleMs, routerMode, type SpawnRouter, startRouterHost, statusLines } from "../../src/sapgui-diag/shared.js";
-import { END, message, screenHead } from "../diag/build.js";
+import { diagRouterCommand } from "../../../src/cli/diag-router.js";
+import type { Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { type DiagSurface, sapguiDiagSurface } from "../../../src/surfaces/diag/index.js";
+import { buildRoute, niFrame } from "../../../src/surfaces/diag/router.js";
+import { askRouter, clientName, type RouterAddress, routerAddress, type RouterHost, routerIdleMs, routerMode, type SpawnRouter, startRouterHost, statusLines } from "../../../src/surfaces/diag/shared.js";
+import { END, message, screenHead } from "./decoder/build.js";
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {

@@ -1,8 +1,8 @@
 /**
  * Rows of a Web GUI table control. Synthetic tables with Web GUI's markup and a stand-in for its scrollbar object
- * (see webgui/lists.test.ts). The browser part needs a Chrome:
+ * (see surfaces/webgui/lists.test.ts). The browser part needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/table-rows.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/table-rows.test.ts
  *
  * Rows by the one number the view prints (live 2026-11-23, MM03 "Select View(s)": after a scroll to 10 the view
  * printed "row 12 (cell row 2): View=MRP 2", and "select row 12" selected the row it called 22). A synthetic table
@@ -10,10 +10,10 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
-import { compact } from "../../src/core/compact.js";
-import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { assess, cellLessTables, drawnRows, mergeTable, shortTables, spliceTable, view } from "../../src/webgui/reader.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { compact } from "../../../src/view/compact.js";
+import { webguiActInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { assess, cellLessTables, drawnRows, mergeTable, shortTables, spliceTable, view } from "../../../src/surfaces/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

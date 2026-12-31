@@ -3,16 +3,16 @@
  * Synthetic tables: no SAP, no browser.
  */
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { type RowSource, readRows } from "../../src/core/rows.js";
-import { columnsIntoView, columnsTowards } from "../../src/webgui/lists.js";
-import type { WebGuiSession } from "../../src/webgui/session.js";
-import type { Scrolled } from "../../src/webgui/page/grid.js";
+import { compact } from "../../../src/view/compact.js";
+import { type RowSource, readRows } from "../../../src/view/rows.js";
+import { columnsIntoView, columnsTowards } from "../../../src/surfaces/webgui/lists.js";
+import type { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import type { Scrolled } from "../../../src/surfaces/webgui/page/grid.js";
 
 const session = undefined as unknown as WebGuiSession;
 
 // Web GUI brings the columns "cols" names into view by scrolling the table sideways a page at a time
-// (webgui/lists.ts columnsIntoView). MIGO's wide columns made pages jump past the column asked for each way (45-56,
+// (surfaces/webgui/lists.ts columnsIntoView). MIGO's wide columns made pages jump past the column asked for each way (45-56,
 // then 64-76, and back): the scrolls went back and forth 12 times, about 5 s (live 2026-12-15).
 describe("columnsIntoView stops when the pages jump past the column each way", () => {
   const SID = "wnd[0]/usr/tblSAPLZZTC";
@@ -79,7 +79,7 @@ describe("columnsIntoView stops when the pages jump past the column each way", (
 // field test 2026-12-16): VL03N's item table, scrolled to columns 11 to 23, was read for "Deliv. Qty" (to the left)
 // and "Plnt, SLoc" (to the right). The read brought in one side and answered "no column" for the other, while the
 // legend listed them. Now the others are read in more passes, the table scrolled sideways toward them one side at a
-// time (core/rows.ts readRows, webgui/lists.ts columnsTowards); a column it cannot reach is said not read, with the
+// time (view/rows.ts readRows, surfaces/webgui/lists.ts columnsTowards); a column it cannot reach is said not read, with the
 // way to it.
 const SID = "wnd[0]/usr/tblSAPMV50ATC_LIPS_OVER";
 const NAMED: Record<number, string> = { 0: "Itm", 1: "Material", 2: "Deliv. Qty", 3: "Un", 4: "Description", 8: "ItCa", 13: "Open Qty", 18: "Picked Qty", 32: "Plnt", 33: "SLoc" };
@@ -130,7 +130,7 @@ function vl03n(o: Fake = {}) {
     ...(o.stuck ? { stuck: () => true } : {}),
     sideways: async (names) => columnsTowards(session, screen(), SID, names, io),
   };
-  /** As webgui/reader.ts reads: the columns asked for brought into view first, then the rows. */
+  /** As surfaces/webgui/reader.ts reads: the columns asked for brought into view first, then the rows. */
   const read = async (cols: string[]) => {
     const before = { block: screen(), screen: screen() };
     if (!o.stuck) await columnsIntoView(session, screen(), SID, cols, io);

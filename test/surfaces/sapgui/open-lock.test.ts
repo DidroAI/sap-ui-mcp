@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { desktopOpenLockPath, lockDesktopOpen } from "../../src/sapgui/open-lock.js";
+import { desktopOpenLockPath, lockDesktopOpen } from "../../../src/surfaces/sapgui/open-lock.js";
 
 const busy = "Another desktop session is opening";
 const sha = (s: string) => createHash("sha256").update(s).digest("hex").slice(0, 16);

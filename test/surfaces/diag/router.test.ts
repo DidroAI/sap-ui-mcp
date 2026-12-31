@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { connect, createServer, type Server, Socket } from "node:net";
-import { buildRoute, niFrame, parseRoute, servicePort, startRouter } from "../../src/sapgui-diag/router.js";
+import { buildRoute, niFrame, parseRoute, servicePort, startRouter } from "../../../src/surfaces/diag/router.js";
 
 // The request SAP GUI 8.00 sent for /H/127.0.0.1/S/3298/H/vhcalabaci/S/3200.
 const REQUEST = Buffer.concat([

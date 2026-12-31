@@ -6,15 +6,15 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { cellParts, localKey, nextField, tableCell, tableColumn } from "../../src/sapgui/table.js";
-import { forAgent, fullView } from "../../src/sapgui/format.js";
-import { compact } from "../../src/core/compact.js";
-import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
-import { on, one } from "../helpers/sapgui-one-screen.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { cellParts, localKey, nextField, tableCell, tableColumn } from "../../../src/surfaces/sapgui/table.js";
+import { forAgent, fullView } from "../../../src/surfaces/sapgui/format.js";
+import { compact } from "../../../src/view/compact.js";
+import { webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
+import { on, one } from "../../helpers/sapgui-one-screen.js";
 
 const TBL = "wnd[1]/usr/tblSAPLMGMMTC_VIEW";
 const GRID = "wnd[0]/usr/subSUB0:SAPLMEGUI:0013/subSUB2:SAPLMEVIEWS:1100/subSUB2:SAPLMEVIEWS:1200/subSUB1:SAPLMEGUI:3212/cntlGRIDCONTROL/shellcont/shell";
@@ -332,7 +332,7 @@ describe("a table control's row selector, as Web GUI says it (bench 2026-12-09: 
     expect(fullView(forAgent(s))).toContain("rows 6 (visible 4, first 2); columns: View");
   });
   test("the host reads the selector and the rows selected (live SAP GUI checks the rest)", async () => {
-    const lib = await Bun.file(new URL("../../src/sapgui/ps/host-lib.ps1", import.meta.url)).text();
+    const lib = await Bun.file(new URL("../../../src/surfaces/sapgui/ps/host-lib.ps1", import.meta.url)).text();
     expect(lib).toContain("$mode = T $o 'RowSelectMode'");
     expect(lib).toContain("if ([bool](T $row 'Selected')) { [void]$picked.Add($first + $r) }");
   });
@@ -434,7 +434,7 @@ describe("a table control with no row selector (SAP-159)", () => {
       }
     });
     test("the host says RowSelectMode 0 as such (live SAP GUI checks the rest)", async () => {
-      const lib = await Bun.file(new URL("../../src/sapgui/ps/host-lib.ps1", import.meta.url)).text();
+      const lib = await Bun.file(new URL("../../../src/surfaces/sapgui/ps/host-lib.ps1", import.meta.url)).text();
       expect(lib).toContain("if ($null -ne $mode -and [int]$mode -eq 0) { $n.rowSelect = 0 }");
     });
   });

@@ -2,9 +2,9 @@
  * Sessions across surfaces: discovery, the active session, and one open
  * driver per session, checked each time it is used.
  */
-import { originOf, systemAllowed, systemRefusal, type Policy, unnamedLaunchpad } from "./guard.js";
-import { masker } from "./mask.js";
-import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "./types.js";
+import { originOf, systemAllowed, systemRefusal, type Policy, unnamedLaunchpad } from "../guard/guard.js";
+import { masker } from "../mask/mask.js";
+import { type Driver, messageOf, NotOpenYet, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
 
 const SURFACE_NAMES: readonly string[] = ["sapgui", "webgui", "webdynpro", "fiori"] satisfies SurfaceName[];
 
@@ -291,9 +291,9 @@ export class Registry {
         const surface = named.find((s) => s.method === info.method) ?? (named.length === 1 ? named[0] : undefined);
         if (!surface) throw new Error(`No surface ${info.surface}`);
         d = await surface.open(info);
-        // A Fiori driver checks the list again before it acts in an app's frame (fiori/page-access.ts checkedFrame).
+        // A Fiori driver checks the list again before it acts in an app's frame (surfaces/fiori/page-access.ts checkedFrame).
         if (this.policy.allowSystems.length && "systemCheck" in d) (d as { systemCheck?: (i: SessionInfo) => string | undefined }).systemCheck = (i) => systemRefusal(this.policy, i);
-        // SAP_WRITE_SYSTEMS judges the systems of the apps in a launchpad's frames too (fiori/page-access.ts readsInner).
+        // SAP_WRITE_SYSTEMS judges the systems of the apps in a launchpad's frames too (surfaces/fiori/page-access.ts readsInner).
         if (this.policy.writeSystems?.length && "readsInner" in d) (d as { readsInner: boolean }).readsInner = true;
         // SAP_MASK_FIELDS: each view this driver reads teaches the masker (what `look` returns is unchanged). Before the
         // ledger, which writes an action's entry when the next view is read: the masker knows that view's values by then.

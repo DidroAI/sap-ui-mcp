@@ -1,11 +1,11 @@
 /**
  * Reads the full text view of the DIAG method (SAP_GUI_METHOD=diag,
- * src/diag/view.ts), the one the recorder and the replay read, into the same
+ * src/surfaces/diag/decoder/view.ts), the one the recorder and the replay read, into the same
  * ParsedScreen they read from SAP GUI scripting and Web GUI views. DIAG's
  * compact view is in the grammar of those (see isDiagView).
  *
  * Controls get the ids the DIAG method's actions take
- * (src/sapgui-diag/index.ts `resolveTarget`), so a recorded step and a check
+ * (src/surfaces/diag/index.ts `resolveTarget`), so a recorded step and a check
  * name a control the way the agent did:
  *   VBAK-VBELN            a field, checkbox, radio button or dropdown: its SAP field name
  *   {T\01}  {HEAD}        a tab or a push button: its function code
@@ -25,9 +25,9 @@
  * `greyed out (...)`, `note` lines) give no control; `okcd  command-field`,
  * `toolbar` and `html` lines give one each.
  */
-import { isLogonScreen } from "../core/words.js";
-import { keyName } from "../diag/text.js";
-import { DAMAGED_NOTE } from "../diag/view.js";
+import { isLogonScreen } from "../guard/words.js";
+import { keyName } from "../core/diag-text.js";
+import { DAMAGED_NOTE } from "./compact.js";
 import type { Control, ParsedScreen } from "./screen.js";
 
 /**

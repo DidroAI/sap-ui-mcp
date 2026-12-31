@@ -15,14 +15,14 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { kindRefusal } from "../../src/sapgui/assess.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { kindRefusal } from "../../../src/surfaces/sapgui/assess.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });

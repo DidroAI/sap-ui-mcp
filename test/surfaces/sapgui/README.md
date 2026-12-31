@@ -5,9 +5,9 @@ in three layers.
 
 | What | Where it runs | How |
 | --- | --- | --- |
-| Text view, id resolution, commit rule, surface, host process handling | anywhere | `bun test test/sapgui` |
-| The built server, its PowerShell host and COM, without SAP GUI | Windows | `node test/sapgui/e2e.mjs` |
-| The same against the SAP GUI that is open (reads only) | Windows desktop session | `node test/sapgui/e2e.mjs --real` |
+| Text view, id resolution, commit rule, surface, host process handling | anywhere | `bun test test/surfaces/sapgui` |
+| The built server, its PowerShell host and COM, without SAP GUI | Windows | `node test/surfaces/sapgui/e2e.mjs` |
+| The same against the SAP GUI that is open (reads only) | Windows desktop session | `node test/surfaces/sapgui/e2e.mjs --real` |
 
 ## Fixtures: a made-up SAP GUI
 
@@ -19,17 +19,17 @@ asks whether to save, and SAP Easy Access), and a second connection whose
 server does not allow scripting. No data from a real system.
 
 - `fixtures/world.json`: that world as the object tree SAP GUI scripting
-  would expose. Written by `python3 test/sapgui/fixtures/make.py` (Python 3,
+  would expose. Written by `python3 test/surfaces/sapgui/fixtures/make.py` (Python 3,
   standard library only).
 - `fixtures/facts/<session>.json`: what the PowerShell host
-  (`src/sapgui/ps/`) answers for each session, captured on Windows through
+  (`src/surfaces/sapgui/ps/`) answers for each session, captured on Windows through
   the fake below. To renew one after a change to the host, send the host a
   `screen` request for that session and save the `result`.
 - `fixtures/expected/<session>.txt`: the full text view of each session, in
-  the format `src/sapgui/format.ts` describes. `format.test.ts` holds the
+  the format `src/surfaces/sapgui/format.ts` describes. `format.test.ts` holds the
   formatter to these files, character for character, so a change of format
   shows as a diff a person can read. After a change that is meant, write
-  them again with `UPDATE_EXPECTED=1 bun test test/sapgui/format.test.ts`
+  them again with `UPDATE_EXPECTED=1 bun test test/surfaces/sapgui/format.test.ts`
   and review the diff.
 
 ## The fake SAP GUI
@@ -38,10 +38,10 @@ server does not allow scripting. No data from a real system.
 COM objects with the members of SAP GUI scripting the host uses. It needs no
 install.
 
-The shipped host (`src/sapgui/ps/host.ps1`) has no switch for it: it reaches
+The shipped host (`src/surfaces/sapgui/ps/host.ps1`) has no switch for it: it reaches
 SAP GUI only as the object named `SAPGUI` in Windows' running object table.
 The tests use `fake-host.ps1` instead, a test-only script that loads the
-shipped functions (`src/sapgui/ps/host-lib.ps1`) and replaces the one that
+shipped functions (`src/surfaces/sapgui/ps/host-lib.ps1`) and replaces the one that
 fetches SAP GUI's object (`Get-SapGui`) with one that binds the fake.
 `e2e.mjs` runs the built server in its own process on that host. Every other
 line it exercises is the shipped code: late-bound COM calls from Windows

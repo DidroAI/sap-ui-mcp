@@ -4,13 +4,13 @@
 import type { ElementHandle, Frame } from "playwright-core";
 import { within } from "../browser/tab.js";
 import { maskedScreenshotTab } from "../browser/mask.js";
-import { ActionError, type LookOptions } from "../core/types.js";
-import { ROW_CAP } from "../core/reads.js";
+import { ActionError, type LookOptions } from "../../core/types.js";
+import { ROW_CAP } from "../../core/reads.js";
 import { webguiLookInFrame, webguiSessionOf, webguiView } from "../webgui/index.js";
 import { frozenAt, notFrozen, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { closestFioriIds, noControl, viewHandles } from "./risk.js";
-import { masker } from "../core/mask.js";
+import { masker } from "../../mask/mask.js";
 import { drawsItsOwn, PLAIN_MAX, plainPart, plainText } from "./plain.js";
 import { pageWatch } from "./watch.js";
 import { type ControlRequest, TARGET_ATTR } from "./page/types.js";

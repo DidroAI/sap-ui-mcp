@@ -2,9 +2,9 @@
  * A DIAG driver with a fake decoder, traffic and input host, for tests of what the driver sends:
  * the screen is given (and changed with `show`), every request to the input host is logged.
  */
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { DiagDriver } from "../../src/sapgui-diag/index.js";
-import { Traffic } from "../../src/sapgui-diag/traffic.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { DiagDriver } from "../../../src/surfaces/diag/index.js";
+import { Traffic } from "../../../src/surfaces/diag/traffic.js";
 
 export const AREA: [number, number, number, number] = [8, 128, 1264, 571];
 

@@ -9,7 +9,7 @@
 
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
-import { decide, type Policy } from "../../../src/core/guard.js";
+import { decide, type Policy } from "../../../src/guard/guard.js";
 import type { Action, Assessment } from "../../../src/core/types.js";
 import {
   actWord,
@@ -21,9 +21,9 @@ import {
   safeWord,
   SAFE_VKEYS,
   SAVE_VKEYS,
-} from "../../../src/core/words.js";
-import { vkeyNumber } from "../../../src/sapgui/keys.js";
-import { assessAction, type AssessContext } from "../../../src/webgui/assess.js";
+} from "../../../src/guard/words.js";
+import { vkeyNumber } from "../../../src/core/sapgui-keys.js";
+import { assessAction, type AssessContext } from "../../../src/surfaces/webgui/assess.js";
 import { canCountTokens, countTokens, tokenModel } from "../tokens.js";
 import type {
   Anomaly,
@@ -37,7 +37,7 @@ import type {
   ScreenDomain,
   ScreenRecord,
 } from "./types.js";
-import type { MenuEntry } from "../../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 const ALL_METHODS: readonly AuditMethod[] = ["webgui", "fiori", "sapgui", "diag"];
 const CLASSIC_METHODS: readonly AuditMethod[] = ["webgui", "sapgui", "diag"];

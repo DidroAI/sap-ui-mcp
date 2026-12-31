@@ -2,18 +2,18 @@
  * The Web Dynpro reader (SAP-61 stage 2) in a real Chrome, on made-up screens in the shapes Web Dynpro draws
  * (test/helpers/webdynpro-fixtures.ts): the whole view of each, compared line by line.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/reader.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webdynpro/reader.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { compact } from "../../src/core/compact.js";
-import { extractWdaFacts } from "../../src/webdynpro/facts.js";
-import { extractWda } from "../../src/webdynpro/page.js";
-import { wdaControlView, wdaView } from "../../src/webdynpro/view.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { WDA_CONFIRM, WDA_GAF, WDA_MIN, WDA_OVP_VIEW, WDA_POPOVER, WDA_TREE, WDA_VH, wdaOvp } from "../helpers/webdynpro-fixtures.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import { ACT_ATTR, type MarkRequest, markWda } from "../../src/webdynpro/controls.js";
+import { compact } from "../../../src/view/compact.js";
+import { extractWdaFacts } from "../../../src/surfaces/webdynpro/facts.js";
+import { extractWda } from "../../../src/surfaces/webdynpro/page.js";
+import { wdaControlView, wdaView } from "../../../src/surfaces/webdynpro/view.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { WDA_CONFIRM, WDA_GAF, WDA_MIN, WDA_OVP_VIEW, WDA_POPOVER, WDA_TREE, WDA_VH, wdaOvp } from "../../helpers/webdynpro-fixtures.js";
+import { assessWda } from "../../../src/surfaces/webdynpro/assess.js";
+import { ACT_ATTR, type MarkRequest, markWda } from "../../../src/surfaces/webdynpro/controls.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 

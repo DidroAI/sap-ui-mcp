@@ -12,7 +12,7 @@
  *
  * The route request, as SAP GUI 8.00 sent it for the router string
  * /H/127.0.0.1/S/3298/H/<host>/S/3200, with a host name of 10 letters (the
- * bytes are in test/sapgui-diag/router.test.ts):
+ * bytes are in test/surfaces/diag/router.test.ts):
  *
  *   "NI_ROUTE\0"
  *   02 28 02 00 00 00 01      7 single bytes

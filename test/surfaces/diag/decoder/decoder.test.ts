@@ -3,12 +3,12 @@
  * popups, lists and their pages, table controls, and the controls of SAP's control framework.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { layoutColumns } from "../../src/diag/classic.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import type { DiagScreen, DiagTable } from "../../src/diag/screen.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { position } from "../../src/sapgui-diag/plan.js";
+import { normalizeAction } from "../../../../src/guard/action.js";
+import { layoutColumns } from "../../../../src/surfaces/diag/decoder/classic.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen, DiagTable } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { assessDiag } from "../../../../src/surfaces/diag/index.js";
+import { position } from "../../../../src/surfaces/diag/plan.js";
 import { idItem, areaSize, elem, elementList, areaLevel, areaName, END, keys, listCell, listHead, menus, message, Queue, queueAnswer, sessionInfo, RESET, rfcCall, rfcItem, screenHead, scrollState, windowStart, tabList, tableControl, tabstripHeader, title } from "./build.js";
 
 /** A decoder fed with server messages (or [direction, bytes] pairs); the screens it gave. */
@@ -192,8 +192,8 @@ describe("DiagDecoder: boxes with a function code", () => {
   });
 
   test("the guard judges the whole text: a box cut to a safe word is a write by its whole text", async () => {
-    const { assessDiag, resolveTarget } = await import("../../src/sapgui-diag/index.js");
-    const { decide, policyFromEnv } = await import("../../src/core/guard.js");
+    const { assessDiag, resolveTarget } = await import("../../../../src/surfaces/diag/index.js");
+    const { decide, policyFromEnv } = await import("../../../../src/guard/guard.js");
     // Read with the code counted in, "=CHANGE_RADIO" took 13 of 20 and left "Display": a navigation.
     const { screens: [s] } = run(message([...screenHead(), RESET, areaLevel(3, 0, 0, 100, 10), areaName("SEL", "ZPROG", "0100"), elementList(elem.boxWithCode(0, 0, "Display and Delete", "CHANGE_RADIO", 20), elem.name(0, 0, "ZSEL-DEL")), END]));
     const screen = s as DiagScreen;
@@ -286,7 +286,7 @@ describe("DiagDecoder: steps and modes", () => {
 
 /**
  * DIAG: the function keys are "read whole" (DiagWindow.keysRead) only when every entry of their item was read. The
- * guard trusts a missing F8 as "not active" only then (sapgui-diag assessDiag). Synthetic traffic (build.ts).
+ * guard trusts a missing F8 as "not active" only then (surfaces/diag assessDiag). Synthetic traffic (build.ts).
  */
 describe("DIAG: function keys read whole", () => {
   function screens(...msgs: Buffer[][]): DiagScreen[] {
@@ -443,7 +443,7 @@ describe("a classic list's pages", () => {
 
   describe("the view of a list's later page", () => {
     test("says the line it starts at", async () => {
-      const { diagView } = await import("../../src/diag/view.js");
+      const { diagView } = await import("../../../../src/surfaces/diag/decoder/view.js");
       const d = new DiagDecoder();
       d.push(1, page(25));
       expect(diagView(d.screen() as never).split("\n")).toContain("list  54 rows, 3 on show from line 25");

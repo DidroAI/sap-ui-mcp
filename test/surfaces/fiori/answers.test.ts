@@ -7,17 +7,17 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { SLOW_MS, trimNote } from "../../src/act/batch.js";
-import { diffViews, sameApp, sameScreen, whereLine } from "../../src/core/diff.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { fioriPopupFirst, Views } from "../../src/core/views.js";
-import { createServer } from "../../src/mcp/server.js";
-import { surfaceOf } from "../contract/contract.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { poGeneral, poItems, soList, soPopover, soValueHelp } from "../fixtures/fiori-views.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { SLOW_MS, trimNote } from "../../../src/act/batch.js";
+import { diffViews, sameApp, sameScreen, whereLine } from "../../../src/view/diff.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { fioriPopupFirst, Views } from "../../../src/view/views.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { surfaceOf } from "../../contract/contract.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { poGeneral, poItems, soList, soPopover, soValueHelp } from "../../fixtures/fiori-views.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 

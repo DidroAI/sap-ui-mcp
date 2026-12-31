@@ -3,16 +3,16 @@
  * scrolled by id, a key for Web GUI that lands in its frame wherever the focus was, and a frame drawn with Lightspeed
  * that is not Web GUI (BSP), which the server does not read.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/launchpad-frames-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/launchpad-frames-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { webguiSessionOf } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage, sharedChrome } from "../helpers/shared-chrome.js";
-import { outOfReach, unreadFrameNote } from "../../src/fiori/frames.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage, sharedChrome } from "../../helpers/shared-chrome.js";
+import { outOfReach, unreadFrameNote } from "../../../src/surfaces/fiori/frames.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const off = policyFromEnv({ SAP_WRITE: "off" });
@@ -137,7 +137,7 @@ describe.skipIf(!exe)("Fiori: a Web GUI app inside the launchpad, read by id", (
 });
 
 // ---- In a launchpad that shows a Web GUI app beside another frame, the Fiori driver judges a key on the Web GUI screen
-// and lets Web GUI press it (src/fiori/driver.ts toWebgui). That is right only if the key lands in the Web GUI frame
+// and lets Web GUI press it (src/surfaces/fiori/driver.ts toWebgui). That is right only if the key lands in the Web GUI frame
 // even when the focus was elsewhere: WebGuiSession.pressKey focuses its frame first. Two same-origin iframes in
 // Chromium, synthetic pages.
 

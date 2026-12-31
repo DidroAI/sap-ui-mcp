@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { HostError, HostTimeout, isScriptingNotice, MAX_TIMEOUT_MS, namedBoxes, parsePolicy, PsHost, type PsHostOptions, READ_TIMEOUT_MS, type SapGuiBoxes, timeoutText } from "../../src/sapgui/host.js";
+import { HostError, HostTimeout, isScriptingNotice, MAX_TIMEOUT_MS, namedBoxes, parsePolicy, PsHost, type PsHostOptions, READ_TIMEOUT_MS, type SapGuiBoxes, timeoutText } from "../../../src/surfaces/sapgui/host.js";
 
 const launch = { command: process.execPath, args: [fileURLToPath(new URL("./echo-host.mjs", import.meta.url))] };
 type Pong = { pid: number; echo: string | null };

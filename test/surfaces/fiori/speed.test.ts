@@ -3,20 +3,20 @@
  * something still moves (ui5Settle) once UI5's autowaiter said so; a look on a page that has not changed since it was
  * read gives that read again. Each gain keeps the reads as late as before: the wait still runs when the autowaiter did
  * not say idle, the read runs again when anything changed, was pending, or could not be told, and after every action.
- * Synthetic: fake tabs and the UI5 stand-in (fiori-fixtures); the real DOM is in fiori/speed-chrome.test.ts.
+ * Synthetic: fake tabs and the UI5 stand-in (fiori-fixtures); the real DOM is in surfaces/fiori/speed-chrome.test.ts.
  * On the fake clock: the waits take no real time, and a time measured (a phase, a settle, a press) is the one the code
  * took by its own timers, not what a loaded runner added, so the upper bounds hold there too (Windows CI failed 2 of
  * 8 runs on the phases' order when timers came late).
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { Phases } from "../../src/core/phases.js";
-import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { ui5Settle } from "../../src/fiori/watch.js";
-import { useFakeClock } from "../helpers/advancing-fake-clock.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Idle } from "../../src/fiori/page/idle.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { Phases } from "../../../src/core/phases.js";
+import type { SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { ui5Settle } from "../../../src/surfaces/fiori/watch.js";
+import { useFakeClock } from "../../helpers/advancing-fake-clock.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Idle } from "../../../src/surfaces/fiori/page/idle.js";
 
 type G = Record<string, unknown>;
 const g = globalThis as unknown as G;

@@ -1,14 +1,14 @@
 // End-to-end check of the sapgui surface on Windows: the built server, its
 // PowerShell host, and SAP GUI scripting through COM.
 //
-//   node test/sapgui/e2e.mjs            against the fake SAP GUI (no SAP GUI needed): the built server runs in
+//   node test/surfaces/sapgui/e2e.mjs            against the fake SAP GUI (no SAP GUI needed): the built server runs in
 //                                       this process, with the test host (fake-host.ps1) in place of the
 //                                       shipped one. The shipped host has no switch for a fake.
-//   node test/sapgui/e2e.mjs --real     against the SAP GUI that is open (reads only: sessions, look, screenshot):
+//   node test/surfaces/sapgui/e2e.mjs --real     against the SAP GUI that is open (reads only: sessions, look, screenshot):
 //                                       the built command over stdio, as a client starts it;
 //                                       E2E_FULL_OUT=<file> also writes the full view there
 //
-// Run `bun run build` first. See test/sapgui/README.md.
+// Run `bun run build` first. See test/surfaces/sapgui/README.md.
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -17,19 +17,19 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 
 const here = dirname(fileURLToPath(import.meta.url));
 const real = process.argv.includes("--real");
-const dist = (file) => pathToFileURL(join(here, "..", "..", "dist", file)).href;
+const dist = (file) => pathToFileURL(join(here, "..", "..", "..", "dist", file)).href;
 const client = new Client({ name: "sapgui-e2e", version: "0" });
 let host;
 if (real) {
   const env = { ...process.env, SAP_SURFACES: "sapgui" };
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(here, "..", "..", "dist", "cli.js")], env }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(here, "..", "..", "..", "dist", "cli.js")], env }));
 } else {
   // The built server in this process, on the test host: the shipped functions, with the fake SAP GUI behind them.
   const { InMemoryTransport } = await import("@modelcontextprotocol/sdk/inMemory.js");
   const { createServer } = await import(dist("mcp/server.js"));
-  const { policyFromEnv } = await import(dist("core/guard.js"));
-  const { sapguiSurface } = await import(dist("sapgui/index.js"));
-  const { PsHost, powershellExe } = await import(dist("sapgui/host.js"));
+  const { policyFromEnv } = await import(dist("guard/guard.js"));
+  const { sapguiSurface } = await import(dist("surfaces/sapgui/index.js"));
+  const { PsHost, powershellExe } = await import(dist("surfaces/sapgui/host.js"));
   // SAPGUI_MCP_FAKE_ENGINE=once: SAP GUI's engine answers the host's first GetScriptingEngine call and blocks every
   // later one (a system that makes SAP GUI ask the person each time): every check below needs the host to ask once.
   const env = { ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), SAPGUI_MCP_FAKE_ENGINE: "once" };
@@ -86,7 +86,7 @@ if (real) {
   // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
-  // Past the 300 ms a read may serve a look again with nothing sent since (sapgui/index.ts SAME_MS): a read of its own.
+  // Past the 300 ms a read may serve a look again with nothing sent since (surfaces/sapgui/index.ts SAME_MS): a read of its own.
   await new Promise((done) => setTimeout(done, 400));
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
@@ -105,7 +105,7 @@ if (real) {
   check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
-  // The next call's action is judged on the read that ended this one (sapgui/index.ts recall), and the read right
+  // The next call's action is judged on the read that ended this one (surfaces/sapgui/index.ts recall), and the read right
   // before it finds that very screen: one whole read before the action, not two (a focus stays in SAP GUI, so the
   // answer reads nothing more). Through the shipped host: two reads of an unchanged screen are the same, fact for
   // fact, as it writes them. The call comes a model's turn later, past the 300 ms a read may serve a look again
@@ -305,8 +305,8 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   const shotMask = (await host.request("screenshot", { session: one, mask: "all" }, 60_000)).mask;
   const pictured = shotMask.controls.map((c) => c.id);
   check("a screenshot after another session's read: short ids", !!two && one !== two && pictured.length > 0 && pictured.every((id) => id.startsWith("wnd[")), `${pictured.length} controls, ${pictured[0]}`);
-  // The user area, which boxes are clipped to (sapgui/mask.ts), is sent only when each part of the window has a place.
-  // The fake gives none, so a field's box stays where SAP GUI says. Where it is sent: test/sapgui/screenshot-host.test.ts.
+  // The user area, which boxes are clipped to (surfaces/sapgui/mask.ts), is sent only when each part of the window has a place.
+  // The fake gives none, so a field's box stays where SAP GUI says. Where it is sent: test/surfaces/sapgui/screenshot-host.test.ts.
   check("a screenshot names no user area SAP GUI gave no place for", shotMask.window.user === undefined && shotMask.window.bars === undefined, JSON.stringify(shotMask.window));
 
   // ses[13]: an ALV list with the Details popup in front. SAP GUI has F12 off there and refuses the key (fake-sapgui.wsc
@@ -319,9 +319,9 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   check("Escape on a popup with F12 off is refused by SAP GUI, and the popup stays", r.error && r.text.startsWith("SAP GUI refused") && still.text.includes('WINDOW wnd[1]  "Details"'), r.text.split("\n")[0]);
   {
     const { replay } = await import(dist("record/replay.js"));
-    const { FORMAT, parseTest } = await import(dist("screen/format.js"));
-    const { policyFromEnv } = await import(dist("core/guard.js"));
-    const { sapguiSurface } = await import(dist("sapgui/index.js"));
+    const { FORMAT, parseTest } = await import(dist("view/format.js"));
+    const { policyFromEnv } = await import(dist("guard/guard.js"));
+    const { sapguiSurface } = await import(dist("surfaces/sapgui/index.js"));
     const d = await sapguiSurface({}, { transport: host }).open({ id: details, surface: "sapgui", where: "fake" });
     const recorded = { format: FORMAT, name: "va05", recorded: { at: "2026-12-22T00:00:00.000Z", surface: "sapgui" }, start: { transaction: "ZORDERS" }, variables: {}, steps: [{ action: { do: "okcode", value: "/nZORDERS" } }] };
     const run = await replay(d, policyFromEnv({ SAP_WRITE: "off" }), parseTest(JSON.stringify(recorded)));
@@ -336,8 +336,8 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
     const { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync } = await import("node:fs");
     const { tmpdir } = await import("node:os");
     const { Recorder } = await import(dist("record/recorder.js"));
-    const hosts = await import(dist("sapgui/host.js"));
-    const { sapguiSurface } = await import(dist("sapgui/index.js"));
+    const hosts = await import(dist("surfaces/sapgui/host.js"));
+    const { sapguiSurface } = await import(dist("surfaces/sapgui/index.js"));
     const dir = mkdtempSync(join(tmpdir(), "sapgui-recorder-"));
     const scripts = join(dir, "scripts");
     mkdirSync(scripts);
@@ -424,7 +424,7 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   // The shipped host's reads on threads of their own (Start-Read, End-Read, Read-Places, Get-Session), each thread
   // binding a fake of its own: a session stopped in the ABAP Debugger answers nothing, the new debugger's session
   // says where it stopped, the classic debugger answers in the debugged session's own window.
-  const hosts = await import(dist("sapgui/host.js"));
+  const hosts = await import(dist("surfaces/sapgui/host.js"));
   const HostError = hosts.HostError;
   const threads = new hosts.PsHost(
     { ...process.env, SAPGUI_MCP_FAKE_THREADS: "1", SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "debugger-world.json") },

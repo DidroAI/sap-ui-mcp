@@ -4,9 +4,9 @@
  * stands it on a real Chromium tab as chrome.debugger would (one flat CDP session on the page,
  * child sessions passed through).
  */
-import { FrameCipher, hmac, sessionKey } from "../../src/browser/extension/pairing.js";
-import type { ExtensionRelay, ExtensionTab } from "../../src/browser/extension/relay.js";
-import { WebSocket } from "../../src/browser/extension/ws.js";
+import { FrameCipher, hmac, sessionKey } from "../../src/surfaces/browser/extension/pairing.js";
+import type { ExtensionRelay, ExtensionTab } from "../../src/surfaces/browser/extension/relay.js";
+import { WebSocket } from "../../src/surfaces/browser/extension/ws.js";
 import { devToolsActivePort } from "./devtools-port.js";
 
 export const CODE = "ABCDE-FGHJK-MNPQR-STVWX-YZ012-3";

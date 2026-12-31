@@ -1,7 +1,7 @@
 /**
  * A control of a window behind a modal popup. SAP GUI scripting takes the call on it and SAP ignores it: the
  * answer said "select tabpTAB2" while the popup stayed open and the tab did not change (field test 2026-12-12,
- * six runs). Web GUI refuses the same action (webgui/popups.ts behindPopup); this says it in the same words.
+ * six runs). Web GUI refuses the same action (surfaces/webgui/popups.ts behindPopup); this says it in the same words.
  */
 import type { Screen } from "./facts.js";
 import { relativeId } from "./resolve.js";

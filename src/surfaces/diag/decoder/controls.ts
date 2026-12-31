@@ -47,7 +47,7 @@
 import { Budget, OVER, OVER_BYTES } from "./budget.js";
 import { parseRfc, type RfcCall, type RfcTable } from "./rfc.js";
 import type { DiagControl, DiagControlKind, DiagGridColumn, DiagToolbarButton, DiagTreeNode } from "./screen.js";
-import { clean, decode, keep } from "./text.js";
+import { clean, decode, keep } from "../../../core/diag-text.js";
 
 const QUEUE_HEAD = 68;
 
@@ -754,7 +754,7 @@ export class Controls {
   }
 
   private textVerb(c: ControlState, verb: Verb, arg: (n: number) => string, t: DataTable | undefined, revision: number, budget: Budget): boolean {
-    // A text is copied to be kept (text.ts keep): its length is taken from the budget.
+    // A text is copied to be kept (core/diag-text.ts keep): its length is taken from the budget.
     const text = (s: string): boolean => {
       if (budget.unpack(s.length)) {
         c.text = keep(s, Number.POSITIVE_INFINITY);

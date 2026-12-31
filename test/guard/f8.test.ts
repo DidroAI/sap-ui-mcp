@@ -3,22 +3,22 @@
  *
  * SAP-10: F8 decided for a button whose words are unknown. F8 is counted safe because on a selection screen
  * it is Execute and a report reads; but F8 is the program's own key, and a program may bind any function to
- * it. The rule, on every surface (core/safe-text.ts ownKeyDecides): F8 decides only where the words say no more
+ * it. The rule, on every surface (guard/safe-text.ts ownKeyDecides): F8 decides only where the words say no more
  * than its own name ("Execute", "Execute Report", "Programm ausführen"); any other words decide by themselves,
  * and words that are not known to be safe are a write. SM35's "Process (F8)" ran under SAP_WRITE=off on DIAG
  * (SAP-9 guard inventory). With no words (no button, an icon alone) F8 is trusted only on a selection screen:
  * DIAG reads a function on F8 where SAP GUI scripting and Web GUI show no button (VA03, SE14, SM59).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { mergeLabels } from "../../src/webgui/field-labels.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import { mergeLabels } from "../../src/surfaces/webgui/field-labels.js";
 import * as guardScreens from "../helpers/guard-screens.js";
 import { field, name, REFUSED, RUNS, screen, web, webScreen, win } from "../helpers/guard-screens.js";
 
@@ -58,7 +58,7 @@ function diag(f8?: { text: string; tip: string }, selection = false, n = 8): Dia
 
 /**
  * The same screen as Web GUI's view shows it: built as the reader builds it, the select-option's label merged into
- * its field's line by mergeLabels (src/webgui/screen.ts), so its "%_APP_%" id is gone from the view. A selection
+ * its field's line by mergeLabels (src/surfaces/webgui/screen.ts), so its "%_APP_%" id is gone from the view. A selection
  * screen is screen 1000; another screen of the report is 0100.
  */
 const WEB = (text: string | undefined, selection = false, n = 8) =>
@@ -211,7 +211,7 @@ describe("F8 decides only where the words say no more than Execute", () => {
 
 /**
  * F2 is Choose: it opens what the cursor is on (a list's line, a table's row), and a double-click reaches SAP as
- * F2. It is the program's own key as F8 is: it decides only for its own names (core/safe-text.ts namesF2), and a
+ * F2. It is the program's own key as F8 is: it decides only for its own names (guard/safe-text.ts namesF2), and a
  * function bound to it under other words ("Process (F2)") is judged by them, for the key, its button and a
  * double-click alike. With no words it stays Choose: a plain list's line opens.
  */

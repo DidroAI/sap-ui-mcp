@@ -4,7 +4,7 @@
  * own router under SAP_DIAG_ROUTER=process, printing a line whenever what
  * it sees changes.
  */
-import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
+import { sapguiDiagSurface } from "../../../src/surfaces/diag/index.js";
 
 const s = sapguiDiagSurface(process.env, { transport: { request: async () => ({}) as never, close() {} }, client: "reader process", log: () => {} });
 let last = "";

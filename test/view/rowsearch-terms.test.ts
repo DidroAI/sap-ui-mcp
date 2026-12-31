@@ -8,9 +8,9 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { readRows, type RowSource } from "../../src/core/rows.js";
-import { groupsOf, positionButton, searchRows, termsOf } from "../../src/core/rowsearch.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { readRows, type RowSource } from "../../src/view/rows.js";
+import { groupsOf, positionButton, searchRows, termsOf } from "../../src/view/rowsearch.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 

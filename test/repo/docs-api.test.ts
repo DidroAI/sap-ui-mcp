@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
 import { blocksOf, explain, writeSnippets } from "../../scripts/check-doc-snippets.js";
-import { parseTest, testSchema } from "../../src/screen/format.js";
+import { parseTest, testSchema } from "../../src/view/format.js";
 import { workflowOf } from "../../src/runner/workflow.js";
 import * as sdk from "../../src/sdk/index.js";
 import { lockSchema, parseLock } from "../../src/sdk/lock.js";
@@ -95,7 +95,7 @@ describe("docs/reference/sdk.md", () => {
       .flatMap((t) => t.rows)
       .find((r) => names(r[0] ?? "").includes("findButton"));
     const said = new Set([...(row?.[1] ?? "").matchAll(/`\{\s*(\w+)/g)].map((m) => m[1]));
-    expect(returnFields("screen/buttons.ts", "findButton").filter((f) => !said.has(f))).toEqual([]);
+    expect(returnFields("view/buttons.ts", "findButton").filter((f) => !said.has(f))).toEqual([]);
   });
 });
 

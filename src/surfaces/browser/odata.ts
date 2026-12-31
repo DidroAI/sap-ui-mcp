@@ -1,12 +1,12 @@
 /**
  * The OData read inside a tab (SAP-49): the page's own fetch, so the browser sends the user's cookies, client
  * certificate and proxy as it does for the app. Called by the Web GUI and Fiori drivers' `odataGet` only, after the
- * guard (core/guard.ts decideOData). The method is fixed to GET and the only header is Accept, chosen from three; no
+ * guard (guard/guard.ts decideOData). The method is fixed to GET and the only header is Accept, chosen from three; no
  * redirect is followed (a logon page, another origin), and a tab that is at another origin than the one judged sends
  * nothing. SAP's 401 with a Basic challenge (an expired logon) comes back as an answer, not as a password prompt.
  */
 import type { CDPSession, Page } from "playwright-core";
-import type { ODataAnswer } from "../core/types.js";
+import type { ODataAnswer } from "../../core/types.js";
 import { browserReach } from "./chrome.js";
 import { within } from "./tab.js";
 
@@ -35,7 +35,7 @@ async function getInPage(a: { url: string; origin: string; accept: string; ms: n
 
 /**
  * SAP answers an expired logon with 401 and a Basic challenge, and in the page Chrome holds that request for a password
- * prompt (fiori/session.ts logonState): for this one address a DevTools session of its own cancels the challenge, so the
+ * prompt (surfaces/fiori/session.ts logonState): for this one address a DevTools session of its own cancels the challenge, so the
  * fetch gets SAP's 401. Not through the extension, whose relay gives no session of its own: Chrome asks the user there.
  * Gives what ends the session.
  */

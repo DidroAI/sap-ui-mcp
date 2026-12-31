@@ -1,5 +1,5 @@
 /** One control by its id of the view: its facts, or its element marked for the driver to act on. Runs in the page. */
-import { carriesMatcher, matchNamed } from "../../core/match.js";
+import { carriesMatcher, matchNamed } from "../../../core/match.js";
 import type { ControlRequest, ControlResult, C, ControlFacts, ColumnSettings } from "./types.js";
 
 export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult {
@@ -723,7 +723,7 @@ export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult
       return false;
     }
   };
-  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/fiori/short-ids.test.ts holds them equal)
+  // ---- ids: this block is the same in ui5Look, ui5Control and ui5RowOf (test/surfaces/fiori/short-ids.test.ts holds them equal)
   /**
    * Which control a handle names, and the handle the compact view writes for a control. A handle is the whole id;
    * else a tail of it after "--" or "::" ("~" for an app component's prefix); else a tail cut at "-", ":" or "." (a

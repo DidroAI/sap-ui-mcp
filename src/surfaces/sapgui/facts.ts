@@ -49,7 +49,7 @@ export interface Control {
   scroll?: { position: number; maximum: number; pageSize: number };
   /**
    * A classic list scrolled down: its title rows, set by the driver (not read from SAP GUI, which does not say
-   * them): measured, or `titlesGuessed` from the screen (sapgui/list.ts). The view numbers its rows with them.
+   * them): measured, or `titlesGuessed` from the screen (surfaces/sapgui/list.ts). The view numbers its rows with them.
    */
   titleRows?: number;
   titlesGuessed?: boolean;
@@ -134,7 +134,7 @@ export interface Screen {
   boxes?: BoxFacts[];
   /** The connection's string (/H/host/S/port...), sent with boxes: a box names the partner it lost. */
   connectionString?: string;
-  /** The active popup was opened by a value help (F4): not read from SAP GUI, set by the driver from its trail (core/value-help.ts). */
+  /** The active popup was opened by a value help (F4): not read from SAP GUI, set by the driver from its trail (guard/value-help.ts). */
   valueHelpPopup?: boolean;
 }
 

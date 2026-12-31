@@ -1,11 +1,11 @@
 /**
- * Small pieces every surface's assess function builds its verdicts from (src/sapgui/assess.ts, src/webgui/assess.ts,
- * src/sapgui-diag/index.ts, src/fiori/risk.ts, src/webdynpro/risk.ts): one copy, so a fix reaches every surface.
+ * Small pieces every surface's assess function builds its verdicts from (src/surfaces/sapgui/assess.ts, src/surfaces/webgui/assess.ts,
+ * src/surfaces/diag/index.ts, src/surfaces/fiori/risk.ts, src/surfaces/webdynpro/risk.ts): one copy, so a fix reaches every surface.
  * The rules themselves stay with the surfaces; where they read the same words differently, the difference is a
  * parameter here, with why.
  */
-import { ActionError, type Assessment } from "./types.js";
-import { lastSegment } from "./ids.js";
+import { ActionError, type Assessment } from "../core/types.js";
+import { lastSegment } from "../core/ids.js";
 
 export const commit = (reason: string): Assessment => ({ risk: "commit", reason });
 /** Ending the logon: a commit (unsaved data is lost) that the guard also refuses on its own rule (SAP_ALLOW_LOGOFF). */
@@ -13,7 +13,7 @@ export const closes = (reason: string): Assessment => ({ risk: "commit", reason,
 export const notSafe = (what: string) => commit(`${what} is not known to be safe, so it is treated as a write`);
 /**
  * An okcode the server cannot read as a transaction, a key or a known function code ("/nVA03 X=1", "=ZPOST"): what it
- * does is unknown, which the guard says as such (core/guard.ts unknownEffect), not as a write the user saves: no lock,
+ * does is unknown, which the guard says as such (guard/guard.ts unknownEffect), not as a write the user saves: no lock,
  * no hand-over (field test 2026-12-15: "/nV/08" was refused as a write that holds "the document" locked).
  */
 export const UNCLASSIFIED = (how: string) => `${how} is a command or function code the server cannot classify, so what it does is unknown (a transaction: /n and its code alone, as /nVA03)`;
@@ -24,7 +24,7 @@ export const UNCLASSIFIED = (how: string) => `${how} is a command or function co
  */
 export const SCREEN_CODE = (how: string) =>
   `${how} is a function code of this screen, so what it does is unknown (codes differ between screens and systems, and the server does not guess: use its button, tab or menu entry; to open a transaction, /n and its code, as /nVA03)`;
-/** A function whose safe word was outweighed (core/safe-text.ts): a commit that says why. */
+/** A function whose safe word was outweighed (guard/safe-text.ts): a commit that says why. */
 export const outweighed = (named: string, why: string) => commit(`${named}: ${why}, so it is treated as a write`);
 
 /**
@@ -46,7 +46,7 @@ export function buttonKey(id: string): number | undefined {
 
 /**
  * A control's SAP name: the id's last part without its type prefix and cell index (`.../btnBT_PEIN` -> BT_PEIN).
- * Not core/diff.ts's sapName, which reads only a field's name and gives none for anything else.
+ * Not view/diff.ts's sapName, which reads only a field's name and gives none for anything else.
  */
 export const sapName = (id: string) =>
   lastSegment(id)
@@ -56,7 +56,7 @@ export const sapName = (id: string) =>
 /** A text that is a value, not a word: a document number, a key ("4711000050", "4500001234/10"); not "+1", which may vote or add. */
 export const VALUE_TEXT = /^\p{N}[\p{N}\p{P}\s]*$/u;
 
-/** "Yes" in the languages of the word table (core/words.ts SAFE_LANGUAGES). */
+/** "Yes" in the languages of the word table (guard/words.ts SAFE_LANGUAGES). */
 export const YES_WORDS: readonly string[] = ["yes", "ja", "oui", "sí", "si"];
 /**
  * A button that says Yes, and nothing else. `more`: words of other languages a surface also takes for Yes. Fiori
@@ -70,7 +70,7 @@ export const yesText = (more: readonly string[] = []) => new RegExp(`^(${[...YES
  * Whether the main window holds a document or input open for change (Assessment.editing), from what a surface read of
  * it: whether its system toolbar was read (`toolbar`), whether Save is on offer there (not greyed out), and whether it
  * is a selection screen or one that runs a search or a report (F8 named Execute in its application toolbar: SE16N), where
- * Save keeps a variant and what is typed are criteria (webgui/unsaved.ts, the same rule). Undefined when the toolbar was
+ * Save keeps a variant and what is typed are criteria (surfaces/webgui/unsaved.ts, the same rule). Undefined when the toolbar was
  * not read: a missing Save then proves nothing. Text only: no verdict depends on it.
  */
 export function editingScreen(f: { toolbar: boolean; save: boolean; selection: boolean }): boolean | undefined {

@@ -3,15 +3,15 @@
  * the field's line, and a popup's fields are named from the popup, never from the window behind it. Synthetic lines
  * and pages, made-up ids. The browser part needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/field-labels.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/field-labels.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { Action } from "../../src/core/types.js";
-import { assessAction, parseView } from "../../src/webgui/assess.js";
-import { mergeLabels } from "../../src/webgui/field-labels.js";
-import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import type { Action } from "../../../src/core/types.js";
+import { assessAction, parseView } from "../../../src/surfaces/webgui/assess.js";
+import { mergeLabels } from "../../../src/surfaces/webgui/field-labels.js";
+import { webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const U = "wnd[0]/usr/tabsTAXI/tabpT\\11/ssubBODY:SAPMV45A:4305";
 
@@ -253,7 +253,7 @@ describe("a popup's question over a field with no name of its own", () => {
       expect(assessAction(action, raw.join("\n"), [], { language: "EN" }).risk).toBe("commit");
       expect(assessAction(action, merged, [], { language: "EN" }).risk).toBe("commit");
       // A fullwidth question mark (as Japanese and Chinese popups write it) or fullwidth letters: the view is folded
-      // (core/words.ts visible) before the question is looked for, so it still ends in "?".
+      // (guard/words.ts visible) before the question is looked for, so it still ends in "?".
       for (const view of [merged.replace("?", "？"), merged.replace("Do you want to post the document?", "Ｄｏ ｙｏｕ ｗａｎｔ ｔｏ ｐｏｓｔ？")])
         expect([view.split("\n")[4], assessAction(action, view, [], { language: "EN" }).risk]).toEqual([view.split("\n")[4], "commit"]);
     });

@@ -1,16 +1,16 @@
 /**
  * DIAG (the network reader): the scenario's screens as SAP sends them
- * (synthetic DIAG messages, test/diag/build.ts), decoded by the real decoder,
+ * (synthetic DIAG messages, test/surfaces/diag/decoder/build.ts), decoded by the real decoder,
  * read and acted on by the real DIAG driver. What stands in for SAP GUI is a
  * fake input host that logs each input (a click at a point, typed text, a
  * key); on Enter the fake SAP takes the values SAP GUI held as typed and
  * answers with the next screen.
  */
-import { DiagDecoder } from "../../../src/diag/decoder.js";
-import type { DiagScreen } from "../../../src/diag/index.js";
-import { DiagDriver } from "../../../src/sapgui-diag/index.js";
-import { Traffic } from "../../../src/sapgui-diag/traffic.js";
-import { areaLevel, areaName, areaSize, elem, elementList, END, idItem, keys, message, RESET, screenHead, sessionInfo, tableControl, title, windowStart } from "../../diag/build.js";
+import { DiagDecoder } from "../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen } from "../../../src/surfaces/diag/decoder/index.js";
+import { DiagDriver } from "../../../src/surfaces/diag/index.js";
+import { Traffic } from "../../../src/surfaces/diag/traffic.js";
+import { areaLevel, areaName, areaSize, elem, elementList, END, idItem, keys, message, RESET, screenHead, sessionInfo, tableControl, title, windowStart } from "../../surfaces/diag/decoder/build.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Items, Place, Scenario } from "../scenario.js";
 

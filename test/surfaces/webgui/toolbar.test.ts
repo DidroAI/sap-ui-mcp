@@ -1,15 +1,15 @@
 /**
  * A control's own toolbar in Web GUI ("toolbar" with "button"), on made-up pages (no SAP data): a grid toolbar's
  * button named by its bare function code or its text (field test 2026-12-12, F5), and a greyed-out button (the
- * review before 0.7.0). The guard's side of the same rules, without a browser, is in webgui/assess.test.ts ("a
+ * review before 0.7.0). The guard's side of the same rules, without a browser, is in surfaces/webgui/assess.test.ts ("a
  * toolbar button by its function code"). Needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/toolbar.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/toolbar.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiActInFrame, webguiAssessInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiActInFrame, webguiAssessInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;
@@ -36,7 +36,7 @@ describe.skipIf(!exe)("a control's toolbar, in a browser", () => {
     const said = await webguiActInFrame(page.mainFrame(), { do: "toolbar", id: "wnd[0]/usr", button: "btnZROLE" }).catch((e: Error) => e.message);
     expect(said).toContain("wnd[0]/usr/btnZROLE is greyed out: SAP does not offer it on this screen now");
     // Refused before any click: a click on a greyed-out button would wait for Playwright's whole action timeout (10 s,
-    // webgui/session.ts), so a bound this generous still tells the two apart on a busy machine.
+    // surfaces/webgui/session.ts), so a bound this generous still tells the two apart on a busy machine.
     expect(Date.now() - t0).toBeLessThan(8000);
     expect(await page.evaluate(() => (window as unknown as { greyClicked?: number }).greyClicked)).toBeUndefined();
   });

@@ -4,7 +4,7 @@
  * Chrome: a tab's system and client from its page, address and cookies (#183), and `open` with an application's name
  * written with one slash (SAP-160).
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/surface.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webdynpro/surface.test.ts
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -13,25 +13,25 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { disconnectChrome } from "../../src/browser/chrome.js";
-import { readSigns } from "../../src/browser/classify.js";
-import { readOf } from "../../src/cli/route.js";
-import { normalizeAction, oneSlashName, transactionOf, writtenWdaNameOf } from "../../src/core/action.js";
-import { decide, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
-import type { Action, Assessment, Surface, SurfaceName } from "../../src/core/types.js";
-import { LOGON_REFUSAL } from "../../src/core/words.js";
-import { createServer } from "../../src/mcp/server.js";
-import { identityOf, webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../src/webdynpro/driver.js";
-import { extractWdaFacts } from "../../src/webdynpro/facts.js";
-import { webdynproSurface } from "../../src/webdynpro/index.js";
-import { webguiSurface } from "../../src/webgui/index.js";
-import { cookieIdentity } from "../../src/webgui/screen.js";
-import { devToolsActivePort } from "../helpers/devtools-port.js";
-import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
-import { rejected } from "../helpers/shared-chrome.js";
-import { FAKE_LS, WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "../helpers/webdynpro-fixtures.js";
-import { sessionLine } from "../../src/mcp/texts.js";
+import { disconnectChrome } from "../../../src/surfaces/browser/chrome.js";
+import { readSigns } from "../../../src/surfaces/browser/classify.js";
+import { readOf } from "../../../src/cli/route.js";
+import { normalizeAction, oneSlashName, transactionOf, writtenWdaNameOf } from "../../../src/guard/action.js";
+import { decide, policyFromEnv, tcodeOf } from "../../../src/guard/guard.js";
+import { Registry } from "../../../src/session/registry.js";
+import type { Action, Assessment, Surface, SurfaceName } from "../../../src/core/types.js";
+import { LOGON_REFUSAL } from "../../../src/guard/words.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { identityOf, webdynproActInFrame, webdynproAssessInFrame, webdynproLookInFrame } from "../../../src/surfaces/webdynpro/driver.js";
+import { extractWdaFacts } from "../../../src/surfaces/webdynpro/facts.js";
+import { webdynproSurface } from "../../../src/surfaces/webdynpro/index.js";
+import { webguiSurface } from "../../../src/surfaces/webgui/index.js";
+import { cookieIdentity } from "../../../src/surfaces/webgui/screen.js";
+import { devToolsActivePort } from "../../helpers/devtools-port.js";
+import { type FakeSession, FakeSurface } from "../../helpers/fakes.js";
+import { rejected } from "../../helpers/shared-chrome.js";
+import { FAKE_LS, WDA_CONFIRM, WDA_ECC_MIN, WDA_LOGON, WDA_LOGON_QUERY, WDA_MIN, WDA_OVP_VIEW, WDA_POPUP, wdaOvp } from "../../helpers/webdynpro-fixtures.js";
+import { sessionLine } from "../../../src/mcp/texts.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 // Chrome starts in a hook: bun's limit for each test and hook of this file.
@@ -78,7 +78,7 @@ describe.skipIf(!exe)("Web Dynpro tabs in a real Chrome", () => {
         requested.push(req.url);
         const path = new URL(req.url).pathname;
         const html = pages[path] ?? "<!doctype html><title>Not SAP</title>";
-        // SAP's session cookie names the system and client (webgui/screen.ts cookieIdentity); a logon page sets none.
+        // SAP's session cookie names the system and client (surfaces/webgui/screen.ts cookieIdentity); a logon page sets none.
         const headers: Record<string, string> = { "content-type": "text/html" };
         const out = new Headers(headers);
         if (html !== WDA_LOGON) out.append("set-cookie", "SAP_SESSIONID_ZTS_100=abc; Path=/");

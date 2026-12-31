@@ -9,7 +9,7 @@
  *
  * One activity per screen the test works on, in order; one step per action.
  */
-import type { SapTest, Step } from "../../screen/format.js";
+import type { SapTest, Step } from "../../view/format.js";
 import { doing, expected, human, refuseUnmapped, SECRET_VALUE, surfaceName, systemOf } from "./words.js";
 
 export interface CalmStep {

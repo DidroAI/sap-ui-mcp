@@ -20,8 +20,8 @@
  * What the agent is given is shorter; what the server remembers of the view
  * (views.ts, for the next diff) is the view as read.
  */
-import { endsWithId, names } from "./ids.js";
-import type { ReadArgs } from "./reads.js";
+import { endsWithId, names } from "../core/ids.js";
+import type { ReadArgs } from "../core/reads.js";
 import { WHOLE_SCREEN } from "./views.js";
 
 /** A look step of a batch: its number, what it asked, and what it answered. */

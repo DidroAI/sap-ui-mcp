@@ -8,16 +8,16 @@
  * SAP did, from the screen (another screen, a popup, a tab, the status bar, or nothing).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { codeOutcome } from "../../src/core/code-outcome.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action, Assessment } from "../../src/core/types.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { codeOutcome } from "../../../src/guard/code-outcome.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action, Assessment } from "../../../src/core/types.js";
+import type { DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import { assessDiag } from "../../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../../src/surfaces/webgui/assess.js";
 import { screen } from "../sapgui/fixtures.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const allowOn = policyFromEnv({ SAP_ALLOW_TCODES: "VA21", SAP_WRITE: "on" });

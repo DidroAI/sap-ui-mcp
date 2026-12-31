@@ -8,11 +8,11 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
-import { brandOfPath, brandOfUserAgent, browserName } from "../../src/browser/brand.js";
-import { activePortEndpoints, chromeTabs, chromeUserDataDir, edgeUserDataDir, otherUserDataDir, parseDevToolsActivePort } from "../../src/browser/chrome.js";
-import { browserFile, browserToStart, rememberBrowser, rememberedBrowser, runningProbe, startCommand } from "../../src/browser/extension/index.js";
-import { hostManifestDirs, missingWindowsKeys, NATIVE_HOST, WINDOWS_HOSTS, WINDOWS_KEYS } from "../../src/browser/extension/native.js";
-import { browserOfPath } from "../../src/browser/launch.js";
+import { brandOfPath, brandOfUserAgent, browserName } from "../../../src/surfaces/browser/brand.js";
+import { activePortEndpoints, chromeTabs, chromeUserDataDir, edgeUserDataDir, otherUserDataDir, parseDevToolsActivePort } from "../../../src/surfaces/browser/chrome.js";
+import { browserFile, browserToStart, rememberBrowser, rememberedBrowser, runningProbe, startCommand } from "../../../src/surfaces/browser/extension/index.js";
+import { hostManifestDirs, missingWindowsKeys, NATIVE_HOST, WINDOWS_HOSTS, WINDOWS_KEYS } from "../../../src/surfaces/browser/extension/native.js";
+import { browserOfPath } from "../../../src/surfaces/browser/launch.js";
 
 const EDGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36 Edg/144.0.3719.82";
 const CHROME_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/144.0.0.0 Safari/537.36";

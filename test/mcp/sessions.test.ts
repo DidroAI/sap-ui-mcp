@@ -11,14 +11,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Driver, SessionInfo } from "../../src/core/types.js";
 import { Ledger, type LedgerEntry } from "../../src/act/ledger.js";
 import { createServer } from "../../src/mcp/server.js";
 import { SessionState } from "../../src/mcp/session-state.js";
-import { noSessionHint } from "../../src/browser/chrome.js";
-import { type ExtensionInfo, heldElsewhere } from "../../src/browser/extension/index.js";
+import { noSessionHint } from "../../src/surfaces/browser/chrome.js";
+import { type ExtensionInfo, heldElsewhere } from "../../src/surfaces/browser/extension/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
 // A desktop-open lock of this file's own keeps other test workers and a live server out.
@@ -717,7 +717,7 @@ describe("parallel sessions", () => {
   });
 });
 
-/** SAP GUI's desktop open (/o, newSession): one at a time on a logon, across processes (src/sapgui/open-lock.ts). */
+/** SAP GUI's desktop open (/o, newSession): one at a time on a logon, across processes (src/surfaces/sapgui/open-lock.ts). */
 describe("newSession where no second session opens: the answer gives the step that works (M5, 2026-12-22)", () => {
   test("Fiori: the transaction opens in this tab with open, Back returns, and leaving a page with input loses it", async () => {
     const surface = new FakeSurface("fiori");
@@ -754,7 +754,7 @@ describe("desktop opens on SAP GUI", () => {
   const open = (client: Client) => client.callTool({ name: "sap_act", arguments: { session: source, newSession: "VA03" } });
 
   test("a desktop open in another process blocks /o until the first process releases it", async () => {
-    const module = new URL("../../src/sapgui/open-lock.ts", import.meta.url).href;
+    const module = new URL("../../src/surfaces/sapgui/open-lock.ts", import.meta.url).href;
     const holder = spawn(process.execPath, ["-e", `
       import { lockDesktopOpen } from ${JSON.stringify(module)};
       const release = await lockDesktopOpen();

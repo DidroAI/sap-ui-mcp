@@ -3,11 +3,11 @@
 // debugger where the keys are the same; its own fields for the place, the source and the variables. It is never
 // exclusive: a step or Enter may commit the program's database work, so with writes off the agent only reads it.
 import { describe, expect, setSystemTime, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import { assessDebugger, debuggerPosition, isDebugger, sourceAround } from "../../src/sapgui/debugger.js";
-import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { holdingDebugger, OWN_MS, sapguiSurface } from "../../src/sapgui/index.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import { assessDebugger, debuggerPosition, isDebugger, sourceAround } from "../../../src/surfaces/sapgui/debugger.js";
+import type { Control, Screen, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { holdingDebugger, OWN_MS, sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";

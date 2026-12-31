@@ -6,10 +6,10 @@
  * upper bounds (no wait for a route) hold on a loaded machine too.
  */
 import { describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { useFakeClock } from "../helpers/advancing-fake-clock.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import type { SessionInfo } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { useFakeClock } from "../../helpers/advancing-fake-clock.js";
 
 const INFO: SessionInfo = { id: "chrome:T1", surface: "fiori", where: "tab", transaction: "PurchaseOrder-manage" };
 const LIST = "https://host/sap/bc/ui2/flp#PurchaseOrder-manage";

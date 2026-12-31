@@ -5,10 +5,10 @@
  * ME23N's help pane; the screens are synthetic, built with build.ts, and their names, texts and keys are invented.
  */
 import { describe, expect, test } from "bun:test";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import { htmlText } from "../../src/diag/controls.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
-import { diagView } from "../../src/diag/view.js";
+import { DiagDecoder } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import { htmlText } from "../../../../src/surfaces/diag/decoder/controls.js";
+import type { DiagScreen } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
 import { areaLevel, areaName, areaSize, END, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, title, windowStart } from "./build.js";
 
 function decode(q: Queue): DiagScreen {

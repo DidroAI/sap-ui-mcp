@@ -6,10 +6,10 @@
  * that window, so Enter after Tab there is rated a write (the cursor may be in the control). Synthetic screens only.
  */
 import { describe, expect, test } from "bun:test";
-import { commandFieldRefusal } from "../../src/core/guard.js";
-import type { DiagControl, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, greyedRefusal, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { planToolbar } from "../../src/sapgui-diag/plan.js";
+import { commandFieldRefusal } from "../../../src/guard/guard.js";
+import type { DiagControl, DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, greyedRefusal, noTargetText, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { planToolbar } from "../../../src/surfaces/diag/plan.js";
 import { fakeDriver, screen as fakeScreen, win as fakeWin } from "./fake-driver.js";
 
 const win = (over: Partial<DiagWindow>): DiagWindow =>

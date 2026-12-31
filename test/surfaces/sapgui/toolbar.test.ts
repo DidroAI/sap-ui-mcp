@@ -13,25 +13,25 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { namedToolbarButton, ratedAgain, toolbarLines, toolbarPress } from "../../src/core/toolbars.js";
-import type { Action, Assessment } from "../../src/core/types.js";
-import { assess as sapguiAssess } from "../../src/sapgui/assess.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { fullView } from "../../src/sapgui/format.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { resolveStrict } from "../../src/sapgui/resolve.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { parseScreen } from "../../src/screen/screen.js";
-import { connect, findButton } from "../../src/sdk/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { FakeSurface } from "../helpers/fakes.js";
-import { on, one } from "../helpers/sapgui-one-screen.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { compact } from "../../../src/view/compact.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { namedToolbarButton, ratedAgain, toolbarLines, toolbarPress } from "../../../src/view/toolbars.js";
+import type { Action, Assessment } from "../../../src/core/types.js";
+import { assess as sapguiAssess } from "../../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { fullView } from "../../../src/surfaces/sapgui/format.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { resolveStrict } from "../../../src/surfaces/sapgui/resolve.js";
+import { assessAction as webAssess } from "../../../src/surfaces/webgui/assess.js";
+import { FORMAT, type SapTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { parseScreen } from "../../../src/view/screen.js";
+import { connect, findButton } from "../../../src/sdk/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { FakeSurface } from "../../helpers/fakes.js";
+import { on, one } from "../../helpers/sapgui-one-screen.js";
 
 const scopeWas = process.env.SAP_TEST_OPEN_LOCK_SCOPE;
 beforeAll(() => {
@@ -248,7 +248,7 @@ describe("the guard, both ways: judged as the toolbar button", () => {
   };
   function com(raw: Record<string, unknown>): [string, string, boolean] {
     const a = toolbarPress(normalizeAction(raw), compact(fullView(screen)));
-    // The driver's lookup of a handle (sapgui/index.ts target).
+    // The driver's lookup of a handle (surfaces/sapgui/index.ts target).
     const found = a.id ? resolveStrict(screen, a.id) : undefined;
     const r = sapguiAssess(screen, a, found && "control" in found ? found.control : undefined);
     return [a.do, r.risk, decide(off, a, r).run];
@@ -506,7 +506,7 @@ describe("sapgui: a toolbar button behind More", () => {
 });
 
 describe("host-lib.ps1: the buttons behind More are read", () => {
-  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
   const fn = lib.slice(lib.indexOf("function More-Buttons"), lib.indexOf("function Op-Screen"));
   test("a toolbar's walk ends with More-Buttons; the screen read gives it the session", () => {
     expect(lib).toContain("if ($t -eq 'GuiToolbar') { More-Buttons $id $list }");

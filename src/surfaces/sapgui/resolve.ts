@@ -12,7 +12,7 @@
  * When several controls match by name, one the user can change wins, and a field wins over its label.
  * A handle that names several controls is not guessed: `resolveStrict` says which they are.
  */
-import { endsWithId, resolveId, writtenLast } from "../core/ids.js";
+import { endsWithId, resolveId, writtenLast } from "../../core/ids.js";
 import type { Control, Screen } from "./facts.js";
 
 /** Controls of all windows; the content of a GuiShell (its inner containers) is left out of name matching. */

@@ -1,6 +1,6 @@
 /**
  * SAP_CHROME_INSPECT: the relay that lets the user's own Chrome show a
- * headless SAP window in chrome://inspect (src/browser/inspect.ts). It must
+ * headless SAP window in chrome://inspect (src/surfaces/browser/inspect.ts). It must
  * never open the window to another machine: 127.0.0.1 unless named, another
  * address only in a container with a network namespace of its own (never with
  * --network host), and there no direct connection from the container's own
@@ -10,9 +10,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createServer, connect, Server } from "node:net";
 import { networkInterfaces, type NetworkInterfaceInfo } from "node:os";
-import { chromeAddress, chromeTabs, headlessLogonCheck, noSessionHint } from "../../src/browser/chrome.js";
-import { bindRefusal, defaultGateways, inContainer, inspectAddress, inspectStatus, isLoopback, type NetworkProbe, ownNetwork, peerRefused, startInspect, stopInspect } from "../../src/browser/inspect.js";
-import { chromeArgs, chromeHeadless } from "../../src/browser/launch.js";
+import { chromeAddress, chromeTabs, headlessLogonCheck, noSessionHint } from "../../../src/surfaces/browser/chrome.js";
+import { bindRefusal, defaultGateways, inContainer, inspectAddress, inspectStatus, isLoopback, type NetworkProbe, ownNetwork, peerRefused, startInspect, stopInspect } from "../../../src/surfaces/browser/inspect.js";
+import { chromeArgs, chromeHeadless } from "../../../src/surfaces/browser/launch.js";
 
 afterEach(async () => {
   await stopInspect();

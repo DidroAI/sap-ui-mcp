@@ -3,18 +3,18 @@
  * GUI, not the verb of the action: synthetic screens, no SAP GUI.
  */
 import { describe, expect, spyOn, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import type { Action } from "../../src/core/types.js";
-import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { cellMetrics, cellPoint, type HostWindow, pickWindow } from "../../src/sapgui-diag/geometry.js";
-import { DiagDecoder } from "../../src/diag/index.js";
-import { assessDiag, DiagDriver, findTarget, noTargetText, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { DEFAULT_WAIT, Traffic, waitNote } from "../../src/sapgui-diag/traffic.js";
-import { idItem, message, windowStart } from "../diag/build.js";
-import { type Geometry, namedControl, planGrid, planPage, planPlain, planToolbar } from "../../src/sapgui-diag/plan.js";
-import { TYPED_VKEYS } from "../../src/sapgui/keys.js";
-import { Recorder } from "../../src/record/recorder.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { cellMetrics, cellPoint, type HostWindow, pickWindow } from "../../../src/surfaces/diag/geometry.js";
+import { DiagDecoder } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, DiagDriver, findTarget, noTargetText, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { DEFAULT_WAIT, Traffic, waitNote } from "../../../src/surfaces/diag/traffic.js";
+import { idItem, message, windowStart } from "./decoder/build.js";
+import { type Geometry, namedControl, planGrid, planPage, planPlain, planToolbar } from "../../../src/surfaces/diag/plan.js";
+import { TYPED_VKEYS } from "../../../src/core/sapgui-keys.js";
+import { Recorder } from "../../../src/record/recorder.js";
+import { tempDirs } from "../../helpers/tmp.js";
 // The fake driver runs on this file's screen(), which for a list of windows is the fake driver's screen.
 import { fakeDriver, sent, win } from "./fake-driver.js";
 

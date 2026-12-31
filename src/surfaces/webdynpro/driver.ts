@@ -15,14 +15,14 @@ import { stillOwned } from "../browser/chrome.js";
 import { isWebdynproUrl, tabWhere } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
 import { maskedScreenshotTab } from "../browser/mask.js";
-import { ROW_CAP } from "../core/reads.js";
-import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../core/types.js";
-import { LOGON_REFUSAL } from "../core/words.js";
+import { ROW_CAP } from "../../core/reads.js";
+import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo } from "../../core/types.js";
+import { LOGON_REFUSAL } from "../../guard/words.js";
 import { sessionCookies } from "../webgui/screen.js";
 import { errorPageRefusal, wdaActing, wdaActOn, wdaKey, wdaScrollTo } from "./act.js";
 import { frozenAt, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { loadingShown, wdaAnswer, wdaIdle, wdaInFlight, wdaMark } from "./idle.js";
-import { wdaAppUrl, wdaOfAddress } from "../core/action.js";
+import { wdaAppUrl, wdaOfAddress } from "../../guard/action.js";
 import { assessWda } from "./assess.js";
 import { extractWdaFacts, type WdaFacts } from "./facts.js";
 import { extractWda, wdaErrorPage, type WdaControl, type WdaPage, type WdaRow } from "./page.js";
@@ -69,7 +69,7 @@ export function focusChain(): { ids: string[]; press: boolean } {
 
 /**
  * The system and client a frame runs on. The client is the address's sap-client; the system is the one the page names
- * (WdaFacts.system), else the one session cookie that fits (webgui/screen.ts cookieIdentity). Every doubt leaves the
+ * (WdaFacts.system), else the one session cookie that fits (surfaces/webgui/screen.ts cookieIdentity). Every doubt leaves the
  * system unknown, never another: the host's cookies name logons, and none of them of the page's system and the
  * address's client means the address or the page is not this tab's logon (GitHub #183). Without an address client the
  * client comes from a cookie only when it is the host's one logon.
@@ -248,7 +248,7 @@ export async function webdynproAssessInFrame(frame: Frame, action: Action, optio
 /** How long an app opened in the tab may take to show its first screen. */
 const OPEN_MS = 60_000;
 
-export { wdaAppUrl } from "../core/action.js";
+export { wdaAppUrl } from "../../guard/action.js";
 
 /** Opens an application in the tab, on the host it is on, and waits until its first screen reads. */
 async function wdaOpen(page: Page, action: Action, client: string | undefined): Promise<string> {

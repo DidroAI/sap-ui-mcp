@@ -3,9 +3,9 @@
  * (SAP-138). The tree's nodes are read from the page (page/tree.ts treeRows),
  * drawn or not; each step is an action the reader runs as it runs any other.
  */
-import { pathSteps } from "../core/action.js";
-import { matchNamed } from "../core/match.js";
-import { ActionError, type Action } from "../core/types.js";
+import { pathSteps } from "../../guard/action.js";
+import { matchNamed } from "../../core/match.js";
+import { ActionError, type Action } from "../../core/types.js";
 import { evalLs } from "./controls.js";
 import { scrollTo } from "./lists.js";
 import type { WebGuiSession } from "./session.js";

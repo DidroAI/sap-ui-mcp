@@ -7,14 +7,14 @@
  * - 0.8.2 release check (Fable OE-wda-tm-fo-compare): after a failed Web GUI start the launchpad opened no app,
  *   whatever the address, and showed its home page or the app before. notOpened tells that from an app that did open.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/app-not-shown-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/app-not-shown-chrome.test.ts
  */
 import { describe, expect, test } from "bun:test";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { blankPageNote, notOpened } from "../../src/fiori/open.js";
-import { FRAME_NOT_LOADED, framePointers } from "../../src/fiori/frames.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { blankPageNote, notOpened } from "../../../src/surfaces/fiori/open.js";
+import { FRAME_NOT_LOADED, framePointers } from "../../../src/surfaces/fiori/frames.js";
 
 const NOTE = "NOTE the page shows nothing yet: the app may still be loading, or it did not load. Look again in a few seconds; if it stays empty, ask the user to reload the tab.";
 

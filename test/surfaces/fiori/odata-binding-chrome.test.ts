@@ -1,16 +1,16 @@
 /**
- * SAP-245 in Chromium: where a Fiori control's value comes from (FioriDriver.odataBinding, fiori/binding.ts), on a
+ * SAP-245 in Chromium: where a Fiori control's value comes from (FioriDriver.odataBinding, surfaces/fiori/binding.ts), on a
  * synthetic page with a stand-in for UI5's control registry: a V2 SmartField and its inner field, a V4 field whose
  * inner control is bound to its own model, and the bindings that name no object of an OData model. A read only: the
  * page is not changed and nothing is sent. Synthetic service and data.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/odata-binding-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/odata-binding-chrome.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
 
 const PAGE = `<!doctype html><title>Order</title><body>
 <div id="app--Note" data-sap-ui="app--Note"><input id="app--Note-input" data-sap-ui="app--Note-input"></div>

@@ -1,31 +1,31 @@
 /**
- * Web Dynpro in the SDK, the recorder and the replay (SAP-61 stage 5): the view read back (screen/screen.ts),
+ * Web Dynpro in the SDK, the recorder and the replay (SAP-61 stage 5): the view read back (view/screen.ts),
  * locators, grids and the status, a flow recorded through the MCP server and replayed, the exports, and `open`
  * with its guard. A Web Dynpro app in memory (webdynpro-record-fakes.ts) with the real view and the real judge.
  */
-import { placeMoved } from "../../src/act/batch.js";
+import { placeMoved } from "../../../src/act/batch.js";
 import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, leavesTransaction, policyFromEnv, sessionRefusal, tcodeOf } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { exportSapTs, exportTest } from "../../src/record/export/index.js";
-import { parseTest, type SapTest } from "../../src/screen/format.js";
-import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
-import { replay } from "../../src/record/replay.js";
-import { locate, parseScreen } from "../../src/screen/screen.js";
-import { callOf } from "../../src/screen/code.js";
-import { connect, expect, Refused } from "../../src/sdk/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import { wdaAppUrl } from "../../src/webdynpro/driver.js";
-import { APP, FakeWda, SID } from "../helpers/webdynpro-record-fakes.js";
-import { tempDirs } from "../helpers/tmp.js";
-import { findButton } from "../../src/screen/buttons.js";
-import { parseGrid } from "../../src/screen/grid.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, leavesTransaction, policyFromEnv, sessionRefusal, tcodeOf } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { exportSapTs, exportTest } from "../../../src/record/export/index.js";
+import { parseTest, type SapTest } from "../../../src/view/format.js";
+import { recorderOptionsFromEnv } from "../../../src/record/recorder.js";
+import { replay } from "../../../src/record/replay.js";
+import { locate, parseScreen } from "../../../src/view/screen.js";
+import { callOf } from "../../../src/view/code.js";
+import { connect, expect, Refused } from "../../../src/sdk/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { assessWda } from "../../../src/surfaces/webdynpro/assess.js";
+import { wdaAppUrl } from "../../../src/surfaces/webdynpro/driver.js";
+import { APP, FakeWda, SID } from "../../helpers/webdynpro-record-fakes.js";
+import { tempDirs } from "../../helpers/tmp.js";
+import { findButton } from "../../../src/view/buttons.js";
+import { parseGrid } from "../../../src/view/grid.js";
 
 const tmp = tempDirs();
 

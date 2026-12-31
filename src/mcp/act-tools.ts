@@ -3,15 +3,15 @@
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { oneSlashName, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "../core/action.js";
+import { oneSlashName, transactionOf, WDA_NAME, wdaOfAddress, wdaPath, opensWdaInWebgui, writtenTransactionOf, writtenWdaNameOf } from "../guard/action.js";
 import { isLook, MAX_BATCH, popupPart } from "../act/batch.js";
 import { type BatchContext, batchRefusal as batchRefusalIn, type CallContext, runBatch as runBatchIn } from "./batch-runner.js";
 import { isReadTable, type ReadTable, readTableArgs, readTableCall, runReadTable, runReadTables, tablesOf } from "./read-table.js";
 import { fail, text, answer } from "./answers.js";
-import { currentTcode, mayDestroy, sameTransaction, sessionRefusal, tcodeRefusal } from "../core/guard.js";
+import { currentTcode, mayDestroy, sameTransaction, sessionRefusal, tcodeRefusal } from "../guard/guard.js";
 import { readArgsOf } from "../core/reads.js";
 import { ActionError, messageOf } from "../core/types.js";
-import { intentOf } from "../fiori/risk.js";
+import { intentOf } from "../surfaces/fiori/risk.js";
 import { type ActOutput, actOutput, withData } from "./structured.js";
 import { actionFields, stepSchema, CALL_KEYS, sameAction, ALWAYS_LOAD } from "./schema.js";
 import type { ServerState } from "./server-state.js";

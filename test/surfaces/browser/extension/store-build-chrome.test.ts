@@ -16,10 +16,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
-import { ExtensionRelay, type PanelRecordRequest } from "../../../src/browser/extension/relay.js";
-import { CODE } from "../../helpers/extension-fake.js";
+import { ExtensionRelay, type PanelRecordRequest } from "../../../../src/surfaces/browser/extension/relay.js";
+import { CODE } from "../../../helpers/extension-fake.js";
 
-const root = resolve(import.meta.dir, "../../..");
+const root = resolve(import.meta.dir, "../../../..");
 const WEBGUI = "/sap/bc/gui/sap/its/webgui";
 const APP = `<!doctype html><html><head><title>SAP Easy Access</title></head><body><input id="ToolbarOkCode"></body></html>`;
 

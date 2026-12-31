@@ -6,13 +6,13 @@
  * and the checks and captures marked on that result. Values that change
  * from run to run are variables, written `${name}` wherever they occur.
  */
-import { isVariable, MASKED, holdsPlaceholder, masker } from "../core/mask.js";
+import { isVariable, MASKED, holdsPlaceholder, masker } from "../mask/mask.js";
 import { z } from "zod";
-import { normalizeAction, type NormalizedAction } from "../core/action.js";
-import { sapName } from "../core/assess-helpers.js";
+import { normalizeAction, type NormalizedAction } from "../guard/action.js";
+import { sapName } from "../guard/assess-helpers.js";
 import type { Action } from "../core/types.js";
 import { locate, type ParsedScreen } from "./screen.js";
-import { namesSid } from "../webdynpro/ids.js";
+import { namesSid } from "../core/webdynpro-ids.js";
 
 export const FORMAT = "sap-gui-test/1";
 export const FILE_SUFFIX = ".saptest.json";
@@ -199,7 +199,7 @@ export function parseTest(json: string): SapTest {
     // Every action must be one the server accepts today.
     if (s.action)
       try {
-        // A trace may hold "[masked]" (core/mask.ts): it can be read, and a replay refuses it before its first step.
+        // A trace may hold "[masked]" (mask/mask.ts): it can be read, and a replay refuses it before its first step.
         normalizeAction(holdsPlaceholder(s.action) ? (JSON.parse(JSON.stringify(s.action).replaceAll(MASKED, "masked")) as unknown) : s.action);
       } catch (e) {
         throw new Error(`step ${n + 1}: ${(e as Error).message}`);
@@ -238,7 +238,7 @@ export function checkProblem(c: Check): string | undefined {
 /** A screen of one control: what locate() finds on it is that control. */
 const only = (id: string): ParsedScreen => ({ windows: [], controls: [{ id, type: "", rest: "", label: "", value: "", window: "" }], logon: false, text: "" });
 
-/** A Web Dynpro stable id and a handle of it (webdynpro/ids.ts), either way round: never a SAP GUI path. */
+/** A Web Dynpro stable id and a handle of it (core/webdynpro-ids.ts), either way round: never a SAP GUI path. */
 const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.startsWith("wnd[") && (namesSid(a, b) || namesSid(b, a));
 
 /**
@@ -247,7 +247,7 @@ const wdaPair = (a: string, b: string): boolean => !a.startsWith("wnd[") && !b.s
  * named segment, or the same field name. A numbered control (btn[3]) only by
  * the same id or a tail. A Web Dynpro stable id and its handle.
  */
-/** A Fiori handle (src/fiori/page/look.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
+/** A Fiori handle (src/surfaces/fiori/page/look.ts idsOf: a tail cut at "-", ":" or ".") and the whole id it named when recorded. */
 const fioriTail = (x: string, y: string): boolean => y.length >= 4 && x.length > y.length && !/[/[]/.test(x) && x.endsWith(y) && /[-:.]/.test(x.charAt(x.length - y.length - 1));
 export const sameControl = (a: string, b: string): boolean => !!locate(only(a), b) || !!locate(only(b), a) || wdaPair(a, b) || fioriTail(a, b) || fioriTail(b, a);
 
@@ -269,7 +269,7 @@ export const duration = (ms: number): string => (ms < 1000 ? `${Math.round(ms)} 
 export const serializeTest = (t: SapTest): string => `${JSON.stringify(maskTest(t), null, 2)}\n`;
 
 /**
- * A copy of the test without the values of fields in SAP_MASK_FIELDS (core/mask.ts), one that can still be replayed:
+ * A copy of the test without the values of fields in SAP_MASK_FIELDS (mask/mask.ts), one that can still be replayed:
  * a hidden value that is typed or checked becomes a secret variable, which a replay asks for, never "[masked]". So
  * does one that an earlier version wrote as "[masked]". An empty value typed (a field cleared) stays empty: it hides
  * nothing. Screens, titles and messages say [masked].

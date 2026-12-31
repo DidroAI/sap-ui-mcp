@@ -20,12 +20,12 @@
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { severalFit } from "../../src/webgui/trees.js";
-import { Masker } from "../../src/core/mask.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { severalFit } from "../../../src/surfaces/webgui/trees.js";
+import { Masker } from "../../../src/mask/mask.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 // The walks take up to 4 s alone and more on a CI runner: past Bun's 5 s, one test closed the page all of them share.
 setDefaultTimeout(30_000);

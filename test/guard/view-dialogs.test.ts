@@ -6,16 +6,16 @@
  * refusal with a popup open says to close it first.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { commandFieldRefusal, decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { commandFieldRefusal, decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Risk } from "../../src/core/types.js";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction } from "../../src/webgui/assess.js";
-import { alvTotals, optionDialog } from "../../src/core/words.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessDiag } from "../../src/surfaces/diag/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
+import { alvTotals, optionDialog } from "../../src/guard/words.js";
 import * as guardScreens from "../helpers/guard-screens.js";
 
 // Over-strict refusals with SAP_WRITE=off on dialogs that only change what a list shows (bench 2026-12-06,
@@ -475,7 +475,7 @@ describe("ALV's totals: only ALV's own function names, not a report's button on 
   test("only ALV's standard texts count, not a bare Total, Summe or Add Up a report may give its own button", () => {
     for (const text of ["Total", "Totals", "Summe", "Subtotal", "Add Up", "Total partiel", "Sum Up and Post"]) expect([text, alvTotals("SAPLSLVC_FULLSCREEN", text)]).toEqual([text, false]);
     for (const text of ["Add Up Values (Shift+F7)", "Subtotals...", "Zwischensummen..."]) expect([text, alvTotals("SAPLKKBL", text)]).toEqual([text, true]);
-    // ("Total", "Totals", "Summe", "Subtotal" are SAFE_WORDS on any screen, before and apart from this rule: core/words.ts.)
+    // ("Total", "Totals", "Summe", "Subtotal" are SAFE_WORDS on any screen, before and apart from this rule: guard/words.ts.)
   });
   test("Web GUI: a Z report's button Add Up on ALV's screen stays a write", () => {
     expect(web({ do: "press", id: "wnd[0]/tbar[1]/btn[19]" }, zList("Add Up (Shift+F7)")).risk).toBe("commit");

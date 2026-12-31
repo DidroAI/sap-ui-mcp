@@ -2,9 +2,9 @@
  * FB50 on the SAP GUI surface over a fake host, in a few controls (SAP-256): Post answers a warning first, the Enter
  * that acknowledges it posts. Synthetic values, no SAP data.
  */
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Control, Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 
 const ctl = (id: string, type: string, text = "", extra: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), text, tip: "", ...extra });
 export const SES = "/app/con[0]/ses[0]";

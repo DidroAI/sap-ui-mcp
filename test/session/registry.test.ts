@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { Registry } from "../../src/session/registry.js";
 import type { Driver, SessionInfo } from "../../src/core/types.js";
 import { FakeSurface } from "../helpers/fakes.js";
 

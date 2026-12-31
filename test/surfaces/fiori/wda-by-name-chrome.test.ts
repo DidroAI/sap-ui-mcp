@@ -6,18 +6,18 @@
  * configuration, opens the application at once. A synthetic launchpad in Chromium: Shell-startGUI starts a Web GUI
  * frame that raises SAP's alert for a code that is no transaction, Shell-startWDA a made-up Web Dynpro page.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/wda-by-name-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/wda-by-name-chrome.test.ts
  */
 import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { ActionError } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { FAKE_LS, WDA_MIN, WDA_POPUP } from "../helpers/webdynpro-fixtures.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { ActionError } from "../../../src/core/types.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { FAKE_LS, WDA_MIN, WDA_POPUP } from "../../helpers/webdynpro-fixtures.js";
 
 // The app's first screen with a field to type into; with a popup on top when asked.
 const FIELD = `<label id="WD19" ct="L" lsdata='{"1":"WD1A","3":"Note"}' for="WD1A">Note</label><input data-cust-sidztest_order.note="" id="WD1A" ct="I" lsdata='{"0":""}' type="text" value="" role="textbox">${FAKE_LS}</body>`;

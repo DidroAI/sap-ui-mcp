@@ -1,9 +1,9 @@
 // Each MCP workflow gets its own module registry and a host-owned deadline.
 // The worker drives the already selected session through the host's guarded SDK.
 import { Worker } from "node:worker_threads";
-import { type Policy, writesOn } from "../core/guard.js";
-import { masker } from "../core/mask.js";
-import type { Registry } from "../core/registry.js";
+import { type Policy, writesOn } from "../guard/guard.js";
+import { masker } from "../mask/mask.js";
+import type { Registry } from "../session/registry.js";
 import type { Action, LookOptions, SessionInfo } from "../core/types.js";
 import { writeLockEntry, type LockTest } from "../sdk/lock.js";
 import { Sap } from "../sdk/session.js";
@@ -36,7 +36,7 @@ const workerUrl = new URL(import.meta.url.endsWith(".ts") ? "./workflow-worker.t
  * SAP_PASSWORD, SAP_VAR_*, tokens and whatever the MCP client passed: workflow code reads its own process.env.
  */
 export function workflowEnv(policy: Policy): Record<string, string> {
-  // SAP_MASK_FIELDS: the worker's traces and reports hide what the server hides (core/mask.ts).
+  // SAP_MASK_FIELDS: the worker's traces and reports hide what the server hides (mask/mask.ts).
   const mask = masker().entries;
   return {
     ...(mask.length ? { SAP_MASK_FIELDS: mask.map((e) => `"${e}"`).join("\n") } : {}),

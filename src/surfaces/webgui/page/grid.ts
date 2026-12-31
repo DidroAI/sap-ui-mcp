@@ -1,5 +1,5 @@
 /** Rows, cells and columns of grids and table controls, and scrolling. Runs in the page. */
-import { carriesMatcher, matchNamed } from "../../core/match.js";
+import { carriesMatcher, matchNamed } from "../../../core/match.js";
 
 /**
  * A row of a smart table (grid, tree, value-help list) and one of its cells,

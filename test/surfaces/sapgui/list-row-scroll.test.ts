@@ -11,16 +11,16 @@
  * view or the read showed under that number. Synthetic lists (test/fixtures/lists.ts): no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { scrollAddition } from "../../src/core/reads.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import { listHint } from "../../src/core/views.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { FBL5N, type ListFixture, ME2L, stock } from "../fixtures/lists.js";
-import { listSurface } from "../helpers/sapgui-list.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { scrollAddition } from "../../../src/core/reads.js";
+import { FORMAT, type SapTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import { listHint } from "../../../src/view/views.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { FBL5N, type ListFixture, ME2L, stock } from "../../fixtures/lists.js";
+import { listSurface } from "../../helpers/sapgui-list.js";
 
 const OFF = policyFromEnv({ SAP_WRITE: "off" });
 const ON = policyFromEnv({ SAP_WRITE: "on" });
@@ -139,7 +139,7 @@ describe("SAP-253: a scrolled list keeps the numbers it has at its top", () => {
     expect(line).toContain("rows numbered as the screen shows them with the list at its top");
     expect(line).toContain("row N is usr/lbl[col,N-16] now");
     expect(line).not.toContain("rows here are screen rows");
-    // Said once, then short (core/views.ts).
+    // Said once, then short (view/views.ts).
     expect(listHint(line)?.parts).toEqual(["rows numbered as the screen shows them with the list at its top", "row N is usr/lbl[col,N-16]"]);
   });
 

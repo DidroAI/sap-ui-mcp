@@ -43,7 +43,7 @@ import { ClassicState, type SentCell } from "./classic.js";
 import { Controls } from "./controls.js";
 import { parseRfc } from "./rfc.js";
 import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagTableRow, DiagWindow } from "./screen.js";
-import { clean, decode, keep } from "./text.js";
+import { clean, decode, keep } from "../../../core/diag-text.js";
 import { type DiagItem, type FrameEvent, hasId, ID, NiFramer, parseItems, parseMessage } from "./wire.js";
 
 /**
@@ -466,7 +466,7 @@ export class DiagDecoder {
       // only what the server touched after the screen came: the document flow's tree, filled before its screen, was
       // never shown (O2C-08, 2026-12-06: "shell 117", "117", "html" tried before the screenshot). One with nothing
       // read says so (view.ts emptyControl). Never on a popup: a control there makes the guard read it as more than
-      // a message (sapgui-diag plainPopup, lossUnclear).
+      // a message (surfaces/diag plainPopup, lossUnclear).
       for (const c of controls) {
         if (w.modal || c.container !== undefined || c.dynpro || (c.kind !== "toolbar" && c.kind !== "html" && c.kind !== "grid" && c.kind !== "tree")) continue;
         let at = c.parent === undefined ? undefined : byId.get(c.parent);
@@ -514,7 +514,7 @@ export class DiagDecoder {
   }
 }
 
-/** Counts one more of `what`, a text of its own when it is new (text.ts keep). */
+/** Counts one more of `what`, a text of its own when it is new (core/diag-text.ts keep). */
 function count(map: Map<string, number>, what: string): void {
   const n = map.get(what);
   map.set(n === undefined ? keep(what) : what, (n ?? 0) + 1);

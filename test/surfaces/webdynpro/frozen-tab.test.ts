@@ -4,19 +4,19 @@
  * synchronous request the test answers late, or never. Every read and input of a Web Dynpro action has a time limit:
  * the call answers, says what was sent, and sends nothing more to the tab. In a tab of its own and in the launchpad.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webdynpro/frozen-tab.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webdynpro/frozen-tab.test.ts
  */
 import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { wdaAnswerLeft, wdaWait } from "../../src/webdynpro/idle.js";
-import { WebDynproDriver, webdynproActInFrame } from "../../src/webdynpro/driver.js";
-import { frozenAt } from "../../src/webgui/session.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { WDA_MIN } from "../helpers/webdynpro-fixtures.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { wdaAnswerLeft, wdaWait } from "../../../src/surfaces/webdynpro/idle.js";
+import { WebDynproDriver, webdynproActInFrame } from "../../../src/surfaces/webdynpro/driver.js";
+import { frozenAt } from "../../../src/surfaces/webgui/session.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { WDA_MIN } from "../../helpers/webdynpro-fixtures.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const WDA_PATH = "/sap/bc/webdynpro/ztest/order";

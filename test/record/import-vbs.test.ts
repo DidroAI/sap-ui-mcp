@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importCommand } from "../../src/cli/record.js";
 import { exportVbs } from "../../src/record/export/vbs.js";
-import { FORMAT, parseTest, type SapTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest, type SapTest } from "../../src/view/format.js";
 import { importVbs, VbsImportError } from "../../src/record/import-vbs.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -74,7 +74,7 @@ describe("import a SAP GUI recording (.vbs)", () => {
     expect(vbs).not.toMatch(/expandNode NodeAtPath/);
     expect(vbs).toContain(`session.findById("${TREE}").doubleClickNode NodeAtPath(session.findById("${TREE}"), "Sales > Orders > Create", False)`);
     // A node's text is its item's when its own is empty (SPRO); a step is a whole text, else the one start or part
-    // of a text (host-lib.ps1 Tree-Pick). test/sapgui/e2e.mjs runs these functions in cscript.
+    // of a text (host-lib.ps1 Tree-Pick). test/surfaces/sapgui/e2e.mjs runs these functions in cscript.
     expect(vbs).toContain("NodeText = Trim(tree.GetItemText(k, c))");
     expect(vbs).toContain("(m = 1 And Left(t, Len(want)) = want) Or (m = 2 And InStr(t, want) > 0)");
   });

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { diagColumns, diffViews } from "../../src/core/diff.js";
-import { type HintMemory, hintsOnce, legendsOf, Views } from "../../src/core/views.js";
+import { diagColumns, diffViews } from "../../src/view/diff.js";
+import { type HintMemory, hintsOnce, legendsOf, Views } from "../../src/view/views.js";
 import { va02After, va02Before } from "../fixtures/views.js";
 
 const legend = `columns: ${Array.from({ length: 20 }, (_, i) => `${i} Column ${i}=txtVBAP-F${i}`).join(", ")}`;

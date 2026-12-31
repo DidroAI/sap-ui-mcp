@@ -20,8 +20,8 @@
  * mark, and the answer says how to bring it into view in one action.
  */
 import { unquoted } from "./rowsearch.js";
-import { MAX_READ_ROWS } from "./reads.js";
-import { ActionError } from "./types.js";
+import { MAX_READ_ROWS } from "../core/reads.js";
+import { ActionError } from "../core/types.js";
 
 /**
  * The terms of a query: "a|b" is either; "a b" is a line that holds both, in any order (field test 2026-12-15: "DISMM
@@ -50,7 +50,7 @@ const PART_READ = /^(\S+) {2}(?:table|grid) {2}rows (\d+) \(visible (\d+)/;
 
 const indent = (l: string): number => /^ */.exec(l)?.[0].length ?? 0;
 
-/** The mark at the end of a line drawn outside the viewport (fiori/page/look.ts, a look with `page`): where it is. */
+/** The mark at the end of a line drawn outside the viewport (surfaces/fiori/page/look.ts, a look with `page`): where it is. */
 export const OFF_SCREEN = / \(off screen: (above|below|aside)\)$/;
 
 /** A line without its data binding at the end: `{ctx:/C_X(...)}`, `{value:Field ctx:...}`; nor the off-screen mark. */
@@ -182,7 +182,7 @@ export function searchView(view: string, query: string, opts: { full?: boolean; 
   return { found, text: `QUERY ${q}: ${found} of ${counted} lines match, shown with their containers; without "query", the whole view.${where}${unread}\n${shown.join("\n")}` };
 }
 
-/** A table whose object-page section has not loaded its rows (fiori/page/look.ts tableLoad). */
+/** A table whose object-page section has not loaded its rows (surfaces/fiori/page/look.ts tableLoad). */
 const UNLOADED = /\(rows not loaded yet\b/;
 
 /**

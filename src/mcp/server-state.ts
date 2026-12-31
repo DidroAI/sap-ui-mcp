@@ -7,23 +7,23 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import { actionText, type NormalizedAction } from "../core/action.js";
+import { actionText, type NormalizedAction } from "../guard/action.js";
 import { JudgeAgain } from "../act/batch.js";
 import { labelOn, statusTop, text, withStatus } from "./answers.js";
 import { SessionState } from "./session-state.js";
 import { dateFormatOf, type Notation, notationIn, notationLine, withNumbers } from "../core/notation.js";
-import { writesOn } from "../core/guard.js";
+import { writesOn } from "../guard/guard.js";
 import { type Turn, SessionQueue, waitedLine } from "../core/queue.js";
-import { LOGON_REFUSAL } from "../core/words.js";
-import { withMode } from "../core/mode.js";
-import { Registry } from "../core/registry.js";
-import { Stuck } from "../core/stuck.js";
+import { LOGON_REFUSAL } from "../guard/words.js";
+import { withMode } from "../guard/mode.js";
+import { Registry } from "../session/registry.js";
+import { Stuck } from "../session/stuck.js";
 import { type Driver, type SessionInfo } from "../core/types.js";
-import { Views } from "../core/views.js";
+import { Views } from "../view/views.js";
 import { Recorder, recorderOptionsFromEnv } from "../record/recorder.js";
 import { mask, refusedOn } from "../act/ledger.js";
-import { MASKED, maskResult, setMasker, useMasker } from "../core/mask.js";
-import { withRowTitles } from "../core/row-titles.js";
+import { MASKED, maskResult, setMasker, useMasker } from "../mask/mask.js";
+import { withRowTitles } from "../view/row-titles.js";
 import type { HistoryEntry } from "../record/history.js";
 import { recordToolsOn } from "./record-tools.js";
 import { type ActOutput, screenOf, structuredFromEnv, withData } from "./structured.js";
@@ -45,7 +45,7 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
   const registry = new Registry(surfaces, policy, ledger && ((d) => ledger.watch(d)));
   /** Each session's facts as the last call read them (attach): the write setting the mode line says is the session's (SAP_WRITE_SYSTEMS). */
   const factsOf = new Map<string, SessionInfo>();
-  // The change mode line (core/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
+  // The change mode line (guard/mode.ts); not on DIAG, whose view cannot tell a greyed-out Save (VA03 offers one there).
   const views = new Views(view, hints, (v, session) => {
     const info = factsOf.get(session) ?? registry.resolve(session);
     return info?.method === "diag" ? v : withMode(v, writesOn(policy, info ?? {}) === "off");
@@ -62,8 +62,8 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
     },
     { instructions: instructions(policy, !!systems, logon, recordTools) });
   // Every answer goes through the masker once the tool is done: the guard decided on what SAP showed, the agent reads
-  // the listed values as [masked] (SAP_MASK_FIELDS, core/mask.ts). Without a list this changes nothing.
-  // Then, as the last step, each ALV grid gets its titles under its line (core/row-titles.ts): after the masker,
+  // the listed values as [masked] (SAP_MASK_FIELDS, mask/mask.ts). Without a list this changes nothing.
+  // Then, as the last step, each ALV grid gets its titles under its line (view/row-titles.ts): after the masker,
   // which takes a grid's rows right under its line.
   {
     const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
@@ -94,7 +94,7 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
     const shown = action.do === "key" ? String(action.key ?? "") : action.do === "combo" ? String(action.key ?? action.value ?? "") : action.do === "set" || action.do === "okcode" || action.do === "open" ? String(action.value ?? action.app ?? "") : "";
     const blind = state === "refused" && !risk;
     const value = shown && (ledger ? ledger.maskValue(action, shown, blind) : String(mask({ action: { ...action, value: shown } }, process.env, [], { blind }).action.value)).slice(0, 80);
-    // SAP_MASK_FIELDS: a listed field's value, label or title text as the answers say it (core/mask.ts).
+    // SAP_MASK_FIELDS: a listed field's value, label or title text as the answers say it (mask/mask.ts).
     const listed = shown && masked.on && masked.action({ ...action, value: shown }).value !== shown;
     systems.activity(masked.json({ state, do: action.do, label, value: listed ? MASKED : value, transaction: info.transaction ?? "", title: (info.title ?? "").slice(0, 120), system: info.system ?? "", client: info.client ?? "", agent: agent(), at: Date.now() }));
   };
@@ -159,7 +159,7 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
         remember(session, action, { error: message.split("\n")[0]!.slice(0, 500) });
       throw error;
     }
-    // The next diff tells apart what SAP set by itself from what the agent entered (core/views.ts `ran`).
+    // The next diff tells apart what SAP set by itself from what the agent entered (view/views.ts `ran`).
     views.ran(session, action);
     return { note, entry: remember(session, action, { note: "Landing screen unavailable." }) };
   }
@@ -212,12 +212,12 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
     return out;
   }
 
-  /** The answers of each session that said it does not answer, in a row (core/stuck.ts). */
+  /** The answers of each session that said it does not answer, in a row (session/stuck.ts). */
   const stuck = new Stuck(Date.now, stuckMinMs);
   /** The session each call runs on, as the call itself found it when it queued (`targetOf`): kept per call, since calls overlap. */
   const callOn = new AsyncLocalStorage<{ session?: SessionInfo; found: Map<string, SessionInfo> }>();
   /**
-   * The answer of a call on a session, which starts with the line of core/stuck.ts once the session's answers have
+   * The answer of a call on a session, which starts with the line of session/stuck.ts once the session's answers have
    * said for long enough that it does not answer. Told from the answer's first words, and from the screen the call
    * read for it when it read one (a diff shows no NOTE). Text only: what the call judged, ran or refused is done,
    * and nothing here can fail it. Counted on the session the call ran on, not on what its reference names by now:
@@ -273,7 +273,7 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
   }
   /**
    * Only reads, sending SAP nothing: a person recording goes on recording what the person does meanwhile
-   * (webgui/observe.ts). Never a call that may send SAP a request, such as a look that scrolls a table.
+   * (surfaces/webgui/observe.ts). Never a call that may send SAP a request, such as a look that scrolls a table.
    */
   const READS = { reads: true };
 
@@ -292,7 +292,7 @@ export function serverState({ policy, surfaces, view = "diff", record, ledger, c
   /**
    * The write setting, said once, before anything else of the first answer that is not an error (SAP-165): the
    * agent knows before the work whether a save will run or be left for the user, also in a client that does not
-   * show the instructions (only with `sayWrites`). SAP_WRITE=confirm, removed and read as off (core/guard.ts
+   * show the instructions (only with `sayWrites`). SAP_WRITE=confirm, removed and read as off (guard/guard.ts
    * CONFIRM_REMOVED), says so in its place, always (stdio.ts also says it in the server's log).
    */
   let noticed = false;

@@ -12,18 +12,18 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { type AgentContext, agentCommand } from "../../src/cli/agent.js";
 import { type Daemon, startDaemon } from "../../src/cli/daemon.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Driver, ObservedStep, SessionInfo, Surface } from "../../src/core/types.js";
 import { Ledger, type LedgerEntry } from "../../src/act/ledger.js";
-import { FORMAT, parseTest, type Proposal, type SapTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest, type Proposal, type SapTest } from "../../src/view/format.js";
 import { Recorder, recorderOptionsFromEnv, rowLabel, secretField } from "../../src/record/recorder.js";
-import type { ParsedScreen } from "../../src/screen/screen.js";
+import type { ParsedScreen } from "../../src/view/screen.js";
 import { hideSecrets, junit, replay, replayAll, resultText } from "../../src/record/replay.js";
 import { exportSapTs, exportTest, TARGET_NAMES } from "../../src/record/export/index.js";
 import { SessionQueue } from "../../src/core/queue.js";
-import { normalizeAction } from "../../src/core/action.js";
+import { normalizeAction } from "../../src/guard/action.js";
 import { createServer } from "../../src/mcp/server.js";
-import { filledFields, parseBatch, PersonWatch, type Post, postsOf } from "../../src/webgui/observe.js";
+import { filledFields, parseBatch, PersonWatch, type Post, postsOf } from "../../src/surfaces/webgui/observe.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
 
@@ -388,7 +388,7 @@ describe("a person recording", () => {
     const sap = new FakeSap("fiori");
     await expect(recorder.watch(sap.driver(), sap.info, "x", { busy: () => false })).rejects.toThrow("this session is Fiori. Not yet supported there.");
     expect(recorder.recording).toBe(false);
-    const { FioriDriver } = await import("../../src/fiori/driver.js");
+    const { FioriDriver } = await import("../../src/surfaces/fiori/driver.js");
     expect(typeof FioriDriver.prototype.watchPerson).toBe("function");
   });
 
@@ -1102,7 +1102,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
 
   test("a field checked keeps the label its screen shows; the proposal names the field too (defect Q)", async () => {
     const { propose, proposalText } = await import("../../src/record/propose.js");
-    const { parseScreen } = await import("../../src/screen/screen.js");
+    const { parseScreen } = await import("../../src/view/screen.js");
     const fields = propose(oneStep(), parseScreen(borrowed)).filter((p) => p.expect?.check === "field");
     expect(fields.map((p) => [p.expect?.label, p.expect?.value])).toEqual([
       ["Order", "4711"],
@@ -1126,7 +1126,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
 
   test("a field that shows the label of another field on its screen gets no proposal: SAP GUI's currency reads \"Net value\" (SAP-67)", async () => {
     const { propose, proposalText } = await import("../../src/record/propose.js");
-    const { parseScreen } = await import("../../src/screen/screen.js");
+    const { parseScreen } = await import("../../src/view/screen.js");
     // As SAP GUI scripting shows VA03's header: each label is a control named after the field it belongs to, and a
     // field with no label of its own (and no tooltip) takes the one left of it on its row.
     const S = "wnd[0]/usr/sub:SAPMZA03:4021";
@@ -1155,7 +1155,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
       'field "Note" (ZORD-NOTE) is "rush" after step 1',
       'field "Purch. Order No." (ZORD-BSTKD) is "PO-1" after step 1',
     ]);
-    // A label of the screen around a subscreen still names a field there (sapgui/format.ts ownLabels): an item's plant.
+    // A label of the screen around a subscreen still names a field there (surfaces/sapgui/format.ts ownLabels): an item's plant.
     const around = [
       "TRANSACTION ZA03  PROGRAM SAPMZA03  SCREEN 4003",
       'WINDOW wnd[0]  "Display Order 4711: Item"',
@@ -1171,7 +1171,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
 
   test("a date or time SAP fills from the day is proposed by its shape and says why; one typed or far from the day stays as it is (defect R)", async () => {
     const { propose, proposalText, acceptProposals } = await import("../../src/record/propose.js");
-    const { parseScreen } = await import("../../src/screen/screen.js");
+    const { parseScreen } = await import("../../src/view/screen.js");
     const { evaluate } = await import("../../src/record/checks.js");
     const today = new Date("2026-12-22T12:00:00Z");
     const view = (deliv: string, created: string, time: string) =>
@@ -1225,7 +1225,7 @@ describe("checks proposed at Stop (SAP-225)", () => {
 
   test("a date typed into one field keeps by value that field only: another field SAP fills with the day is checked by its shape (defect R)", async () => {
     const { propose, acceptProposals } = await import("../../src/record/propose.js");
-    const { parseScreen } = await import("../../src/screen/screen.js");
+    const { parseScreen } = await import("../../src/view/screen.js");
     const { evaluate } = await import("../../src/record/checks.js");
     const view = (doc: string) =>
       ["TRANSACTION ZA01  PROGRAM SAPMZA01  SCREEN 4001", 'WINDOW wnd[0]  "Create Order: Overview"', `wnd[0]/usr/ctxtZORD-AUDAT  field  Doc. date = "${doc}"  (read-only)`, 'wnd[0]/usr/ctxtZORD-BSTDK  field  PO date = "22.12.2026"'].join("\n");
@@ -1256,9 +1256,9 @@ describe("checks proposed at Stop (SAP-225)", () => {
 
   test("SAP_MASK_FIELDS set after the recording: a field under a listed label is in no file or export (defect Q)", async () => {
     const { propose, acceptProposals } = await import("../../src/record/propose.js");
-    const { parseScreen } = await import("../../src/screen/screen.js");
-    const { serializeTest } = await import("../../src/screen/format.js");
-    const { resetMasker, useMasker } = await import("../../src/core/mask.js");
+    const { parseScreen } = await import("../../src/view/screen.js");
+    const { serializeTest } = await import("../../src/view/format.js");
+    const { resetMasker, useMasker } = await import("../../src/mask/mask.js");
     const values = ["CUST-01", "Example Trading Ltd"];
     try {
       // Recorded without the list; the list names the label both fields show on the screen.

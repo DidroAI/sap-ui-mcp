@@ -1,12 +1,12 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../browser/chrome.js";
-import { CONFIRM_REMOVED, policyFromEnv } from "../core/guard.js";
+import { disconnectChrome, extensionMode, headlessLogon, sapWindowHeadless, wantInspect } from "../surfaces/browser/chrome.js";
+import { CONFIRM_REMOVED, policyFromEnv } from "../guard/guard.js";
 import { messageOf } from "../core/types.js";
-import { viewModeFromEnv } from "../core/views.js";
+import { viewModeFromEnv } from "../view/views.js";
 import { createServer } from "./server.js";
 import { ledgerFromEnv, stateHome } from "../act/ledger.js";
-import { surfacesFromEnv } from "../surfaces.js";
+import { surfacesFromEnv } from "../surfaces/index.js";
 import { SERVER_NAME } from "../core/version.js";
 
 /**
@@ -23,7 +23,7 @@ export function confirmRemovedLogNote(env: Record<string, string | undefined>): 
  */
 export async function startServer(env: Record<string, string | undefined>): Promise<{ server: McpServer; close: () => Promise<void> }> {
   // SAP_BROWSER=extension: the systems registered in the extension, for sap_systems and sap_logon.
-  const systems = extensionMode(env) ? (await import("../browser/extension/index.js")).systemsAccess : undefined;
+  const systems = extensionMode(env) ? (await import("../surfaces/browser/extension/index.js")).systemsAccess : undefined;
   const surfaces = surfacesFromEnv(env);
   // SAP_CHROME_INSPECT: while the server runs, the user can log on in a headless SAP window through chrome://inspect.
   wantInspect();
@@ -60,7 +60,7 @@ export async function startServer(env: Record<string, string | undefined>): Prom
   // SAP_BROWSER=extension: the relay listens from the start, so the extension has paired before the first tool call.
   // The side panel's Start/Stop recording button records a person in this process.
   if (extensionMode(env))
-    void import("../browser/extension/index.js")
+    void import("../surfaces/browser/extension/index.js")
       .then((m) => {
         m.panelRecording(panelRecord, recorder);
         return m.extensionRelay(env);

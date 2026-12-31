@@ -7,17 +7,17 @@
  * 0100, SA38 SAPMS38M 0101, SE24 SAPLSEOD 2000, SE38's editor SAPLS38E 0500).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { codeRun } from "../../src/core/code-runner.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { codeRun } from "../../src/guard/code-runner.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessAction, assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 import { judgeMenu as webMenu, mainScreen as gui, menuAt as at, riskOf as risk, runsOff, topMenus as tops } from "../helpers/guard-screens.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const on = policyFromEnv({ SAP_WRITE: "on" });

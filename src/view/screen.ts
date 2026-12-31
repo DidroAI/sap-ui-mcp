@@ -19,11 +19,11 @@
  * The DIAG method (SAP_GUI_METHOD=diag) has its own too, read in diag-screen.ts.
  */
 
-import { resolveWda, wdaHandles } from "../webdynpro/ids.js";
+import { resolveWda, wdaHandles } from "../core/webdynpro-ids.js";
 import { isDiagView, parseDiagView } from "./diag-screen.js";
 import { locateFiori, readFiori } from "./fiori-screen.js";
 import { endsWithId, isTableCell, lastSegment, parentId, tailHandle } from "../core/ids.js";
-import { saysSaved } from "../core/words.js";
+import { saysSaved } from "../guard/words.js";
 
 export interface ScreenRef {
   /** Transaction code, or on Fiori the app's intent. */
@@ -55,7 +55,7 @@ export function newMessage(before: StatusMessage | undefined, after: StatusMessa
 }
 
 /**
- * That message, when it says SAP saved (core/words.ts saysSaved): the step may have written, whatever the guard rated
+ * That message, when it says SAP saved (guard/words.ts saysSaved): the step may have written, whatever the guard rated
  * it (the Enter that acknowledges a Save's warning posts). The batch stops there, and the ledger, the SDK's
  * `mayHaveWritten` and a replay count it as a write (SAP-256).
  */
@@ -409,7 +409,7 @@ export function locate(screen: ParsedScreen, id: string): Located | undefined {
 
 /**
  * A control of a Web Dynpro screen: by its id as the view writes it (a stable id whole, a handle, a place id such
- * as popup1/btn[0]), else by a handle of its stable id (webdynpro/ids.ts), as the driver resolves it. Several: none.
+ * as popup1/btn[0]), else by a handle of its stable id (core/webdynpro-ids.ts), as the driver resolves it. Several: none.
  */
 function locateWda(screen: ParsedScreen, id: string): Located | undefined {
   const want = id.trim();

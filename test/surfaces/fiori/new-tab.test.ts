@@ -3,14 +3,14 @@
  * launchpad) says so, with the new tab's session and address (GitHub #137: it answered "NO CHANGE"). The driver in
  * the contract's fake tab, and the tabs Chromium opens for synthetic pages.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/new-tab.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/new-tab.test.ts
  */
 import { describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { newTabsNote, tabsOpenedBy } from "../../src/fiori/tabs.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { newTabsNote, tabsOpenedBy } from "../../../src/surfaces/fiori/tabs.js";
 
 describe("the answer of an action that opened a tab", () => {
   test("names the new tab and its address without the query; an action that opened none says nothing of it", async () => {

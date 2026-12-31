@@ -1,7 +1,7 @@
 /**
  * Code runners (SAP-163): screens whose Execute runs an ABAP program, function module or method the user names
  * there. What that code does is not on the screen, and it may write, so with writes off it is the user's step: the
- * guard hands it over (core/guard.ts decide) and names the control. Reading the screen, filling in its fields (a
+ * guard hands it over (guard/guard.ts decide) and names the control. Reading the screen, filling in its fields (a
  * program's name, a function module's parameters), value help and leaving still run.
  *
  * Live check 2026-12-16 (Web GUI, ECC 800 and S/4 300, judged only): with writes off the guard ran Execute on SE37's
@@ -23,7 +23,7 @@
  * "Test": it starts a transaction, as /n does, and that transaction's screens are judged on their own.
  * Only the main window: a popup over these screens (Program Attributes, Register Developer) is judged as any popup.
  */
-import type { Action, Assessment } from "./types.js";
+import type { Action, Assessment } from "../core/types.js";
 import { okcodeStart, visible } from "./words.js";
 
 /** Programs that run code, and whether their F8 with no words is Execute (not on SE24's and SE80's, where it may only open a test screen). */
@@ -87,7 +87,7 @@ const RUNS =
 /** Words of a function that only opens a test screen or the test environment, where the user then runs the code (refused there). */
 const OPENS_TEST =
   /test\s*\/\s*(?:execute|ausführen|exécuter|ejecutar)|test environment|testumgebung|environnement de test|entorno de (?:test|prueba)/iu;
-/** Function codes SAP processes as Enter (core/words.ts SAFE_CODES), and PICK (F2), which SA38 may take as Enter too. */
+/** Function codes SAP processes as Enter (guard/words.ts SAFE_CODES), and PICK (F2), which SA38 may take as Enter too. */
 const ENTER_CODES: ReadonlySet<string> = new Set(["ENTR", "ENTE", "ENTER", "E", "PICK"]);
 
 /** What an action invokes on the screen: its virtual key (a key, a toolbar button's btn[N]), the words of its button, key or menu entry. */

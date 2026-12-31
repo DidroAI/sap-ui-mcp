@@ -1,7 +1,7 @@
 /**
  * Synthetic DIAG traffic for whole screens, in place of captures: the screens
  * the decoder tests (screens.test.ts) and the agent flows
- * (test/sapgui-diag/flows.ts) replay. Written from scratch with the builders
+ * (test/surfaces/diag/flows.ts) replay. Written from scratch with the builders
  * of build.ts; no bytes, names or data from any SAP system. The transaction
  * codes and SAP field names are those the screens have in SAP, since agents
  * read and write them; every value (orders, customers, materials, amounts)

@@ -1,11 +1,11 @@
 /** What createServer takes, and what it tells the extension's side panel. */
-import { type Policy } from "../core/guard.js";
-import type { ExtensionSystem, LogonOptions, LogonResult } from "../browser/extension/relay.js";
+import { type Policy } from "../guard/guard.js";
+import type { ExtensionSystem, LogonOptions, LogonResult } from "../surfaces/browser/extension/relay.js";
 import { type Surface } from "../core/types.js";
-import { type ViewMode } from "../core/views.js";
+import { type ViewMode } from "../view/views.js";
 import { type RecorderOptions } from "../record/recorder.js";
 import { type Ledger } from "../act/ledger.js";
-import { type Masker } from "../core/mask.js";
+import { type Masker } from "../mask/mask.js";
 
 export interface ServerOptions {
   policy: Policy;
@@ -37,7 +37,7 @@ export interface ServerOptions {
    */
   headless?: boolean;
   /**
-   * Hints said once per visit to a screen (core/views.ts hintsOnce): default on. The CLI turns them off: it
+   * Hints said once per visit to a screen (view/views.ts hintsOnce): default on. The CLI turns them off: it
    * saves each screen to a file the agent opens only when it needs it, so nothing is known to have been read.
    */
   hints?: boolean;
@@ -47,7 +47,7 @@ export interface ServerOptions {
   clock?: () => number;
   /** How long a screen SAP is still working on is waited for (settled), in ms (tests; the answers still say 15 s). Default: 15 s. */
   busyWaitMs?: number;
-  /** The least time a session's answers say it does not answer before one starts with the line of core/stuck.ts, in ms (tests). Default: 15 s. */
+  /** The least time a session's answers say it does not answer before one starts with the line of session/stuck.ts, in ms (tests). Default: 15 s. */
   stuckMinMs?: number;
   /** The state folder where sap_replay saves each recording's last result (record/receipts.ts); the entry points pass stateHome. Default: none. */
   state?: string | undefined;
@@ -60,7 +60,7 @@ export interface ServerOptions {
    */
   sayWrites?: boolean;
   /**
-   * SAP_MASK_FIELDS (core/mask.ts): the masker every answer goes through, after the guard decided. Default: the one
+   * SAP_MASK_FIELDS (mask/mask.ts): the masker every answer goes through, after the guard decided. Default: the one
    * of this process's environment, which then also masks the ledger, recordings, traces and reports.
    */
   mask?: Masker;
@@ -75,7 +75,7 @@ export interface ServerOptions {
 /** The `_meta` key of a call's agent (ServerOptions `agents`). */
 export const AGENT_META = "sap-ui-automation/agent";
 
-/** The extension's systems, as the server reaches them (src/browser/extension/index.ts, extensionSystems). */
+/** The extension's systems, as the server reaches them (src/surfaces/browser/extension/index.ts, extensionSystems). */
 export interface SystemsAccess {
   list(): Promise<ExtensionSystem[]>;
   logon(system: string, options?: LogonOptions): Promise<LogonResult>;

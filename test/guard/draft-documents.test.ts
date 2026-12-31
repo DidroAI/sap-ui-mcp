@@ -4,14 +4,14 @@
  * refused, and so does a line edit on a saved document. Item navigation runs in any mode.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Risk } from "../../src/core/types.js";
-import { deletesLines, draftDocument, draftEdit, itemViewButton } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { deletesLines, draftDocument, draftEdit, itemViewButton } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
 
 // Live run of 2026-11-23 (NOTES P7): ME21N / VA01 item buttons refused with writes off.
 

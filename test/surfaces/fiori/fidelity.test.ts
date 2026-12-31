@@ -3,17 +3,17 @@
  * or wrong. Synthetic controls (test/helpers/fiori-fixtures.ts): no SAP data.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { extractWdaFacts, type WdaFacts } from "../../src/webdynpro/facts.js";
-import type { WdaPage } from "../../src/webdynpro/page.js";
-import { decide, policyFromEnv, sessionRefusal } from "../../src/core/guard.js";
-import { FakeControl, FakeEl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Idle } from "../../src/fiori/page/idle.js";
-import { ui5Logon } from "../../src/fiori/page/shell.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { extractWdaFacts, type WdaFacts } from "../../../src/surfaces/webdynpro/facts.js";
+import type { WdaPage } from "../../../src/surfaces/webdynpro/page.js";
+import { decide, policyFromEnv, sessionRefusal } from "../../../src/guard/guard.js";
+import { FakeControl, FakeEl, installPage, marked, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Idle } from "../../../src/surfaces/fiori/page/idle.js";
+import { ui5Logon } from "../../../src/surfaces/fiori/page/shell.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterAll(removePage);
 
@@ -320,7 +320,7 @@ describe("the driver: a Web Dynpro frame is not taken for SAP GUI for HTML", () 
 });
 
 describe("the driver: a key goes to the first Web GUI frame wherever the focus is (SAP-10)", () => {
-  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/fiori/launchpad-frames-chrome.test.ts
+  // Web GUI focuses its own frame before it presses a key (WebGuiSession.pressKey; test/surfaces/fiori/launchpad-frames-chrome.test.ts
   // shows it in Chromium), so the key is judged and pressed in the same frame: the first Web GUI frame, whether the
   // focus was in another Web GUI frame or in none. A Web Dynpro frame with the focus is the Web Dynpro driver's. Each
   // fake frame names itself when it is read or acted on.

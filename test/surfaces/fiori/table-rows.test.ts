@@ -5,14 +5,14 @@
  * runs the in-page functions.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, FakeEl, installPage, namedModelTreeTable, removePage } from "../helpers/fiori-fixtures.js";
-import { withTexts } from "../helpers/shown-text.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { FakeControl, FakeEl, installPage, namedModelTreeTable, removePage } from "../../helpers/fiori-fixtures.js";
+import { withTexts } from "../../helpers/shown-text.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 

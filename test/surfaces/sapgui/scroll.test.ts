@@ -7,18 +7,18 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { controlLines } from "../../src/sapgui/format.js";
-import { resolveStrict } from "../../src/sapgui/resolve.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { controlLines } from "../../../src/surfaces/sapgui/format.js";
+import { resolveStrict } from "../../../src/surfaces/sapgui/resolve.js";
 
 const GRID = "wnd[0]/usr/cntlGRID1/shellcont/shell";
 const TREE = "wnd[0]/usr/cntlSPLIT/shellcont/shell/shellcont[0]/shell";
 const EDITOR = "wnd[0]/usr/cntlSPLIT/shellcont/shell/shellcont[1]/shell";
 const TABLE = "wnd[0]/usr/tblZPROGTC_ITEMS";
 const COMBO = "wnd[0]/usr/cmbZHDR-COUNTRY";
-const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
 
 /** A host whose grid has 120 rows and shows 20, and whose tree has 700 nodes and gives 300 at a time, as ps/host-lib.ps1 does. */
 function world() {

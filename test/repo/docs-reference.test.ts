@@ -12,8 +12,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { VERBS } from "../../src/core/action.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { VERBS } from "../../src/guard/action.js";
 import { AGENT_COMMANDS } from "../../src/cli/agent.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { createServer } from "../../src/mcp/server.js";
@@ -186,7 +186,7 @@ describe("docs/reference/actions.md and the verbs", () => {
 
 describe("docs/reference/actions.md against normalizeAction", () => {
   const actions = flat(read("docs/reference/actions.md"));
-  const code = read("src/core/action.ts");
+  const code = read("src/guard/action.ts");
 
   test("SAP's names for function keys are listed", () => {
     const names = /SAP_FUNCTION_KEYS: Record<string, number> = \{([^}]+)\}/.exec(code)?.[1] ?? "";
@@ -327,7 +327,7 @@ describe("links between pages", () => {
 });
 
 describe("docs/faq.md: the SAP GUI symptoms are what doctor prints", () => {
-  const code = readFileSync(resolve(import.meta.dir, "../../src/sapgui/index.ts"), "utf8");
+  const code = readFileSync(resolve(import.meta.dir, "../../src/surfaces/sapgui/index.ts"), "utf8");
   const section = sections(page("faq.md"), 2).get("Troubleshooting: SAP GUI for Windows (scripting)") ?? "";
   /** Every `✗ <check>: <detail>` the section quotes, its line breaks undone. */
   const quoted = [...section.replace(/\s*\n\s*/g, " ").matchAll(/`✗ ([^:`]+): ([^`]+)`/g)].map((m) => ({ check: m[1] ?? "", detail: m[2] ?? "" }));
@@ -374,7 +374,7 @@ describe("the surfaces", () => {
 
   test("each surface's folder is in AGENTS.md and CONTRIBUTING.md, with the DIAG reader's", () => {
     for (const p of ["AGENTS.md", "CONTRIBUTING.md"])
-      for (const dir of [...SURFACES.map((s) => `src/${s}`), "src/sapgui-diag", "src/diag"]) expect([p, dir, read(p).includes(dir)]).toEqual([p, dir, true]);
+      for (const dir of [...SURFACES.map((s) => `src/surfaces/${s}`), "src/surfaces/diag", "src/surfaces/diag/decoder"]) expect([p, dir, read(p).includes(dir)]).toEqual([p, dir, true]);
   });
 
   test("the comparison counts four surfaces, and the ledger is no longer something others have", () => {

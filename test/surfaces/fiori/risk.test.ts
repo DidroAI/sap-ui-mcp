@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction, assessControl } from "../../src/fiori/risk.js";
-import { keyOf } from "../../src/core/web-keys.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction, assessControl } from "../../../src/surfaces/fiori/risk.js";
+import { keyOf } from "../../../src/core/web-keys.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
 
 const button = (text: string, more: Partial<ControlFacts> = {}): ControlFacts => ({ type: "sap.m.Button", id: `__button${text.length}`, text, buttonType: "Default", ...more });
 const V4 = "my.app::SalesOrderObjectPage--fe::";
@@ -806,7 +806,7 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
       expect([href, a.risk, a.closes]).toEqual([href, "commit", true]);
     }
     expect(assessAction(P, { type: "sap.m.Link", id: "z--l", text: "Supplier", href: "https://supplier.example/100" }, EN).closes).toBeUndefined();
-    // "You will be signed out" needs "signed out" in endsLogon (core/words.ts).
+    // "You will be signed out" needs "signed out" in endsLogon (guard/words.ts).
     for (const text of ["You are about to sign out.", "You are about to sign out"]) {
       const ok = button("OK", box("", text, { buttons: ["OK"] }, "sap.m.Popover"));
       expect(assessAction(P, ok, EN)).toMatchObject({ risk: "commit", closes: true });

@@ -1,6 +1,6 @@
 /** SAP GUI's driver says which control has the cursor (Driver `focused`, for `sap-ui-automation pick`): the id its full view writes. */
 import { describe, expect, test } from "bun:test";
-import { on, one } from "../helpers/sapgui-one-screen.js";
+import { on, one } from "../../helpers/sapgui-one-screen.js";
 
 const FIELD = { id: "wnd[0]/usr/ctxtZSEL-KUNNR", type: "GuiCTextField", name: "ZSEL-KUNNR", text: "2200", changeable: true };
 const BOX = { id: "wnd[0]/usr/chkZSEL-RUSH", type: "GuiCheckBox", name: "ZSEL-RUSH", text: "Rush order", selected: true, changeable: true };

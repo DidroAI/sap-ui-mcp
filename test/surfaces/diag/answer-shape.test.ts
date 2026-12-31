@@ -9,9 +9,9 @@
  * examples.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { passedMessages } from "../../src/sapgui-diag/index.js";
+import { passedMessages } from "../../../src/surfaces/diag/index.js";
 import { FLOWS, type Measured, runFlow } from "./flows.js";
-import { UNCHANGED } from "../../src/mcp/look-tools.js";
+import { UNCHANGED } from "../../../src/mcp/look-tools.js";
 
 const answers = new Map<string, Measured[]>();
 beforeAll(async () => {
@@ -79,7 +79,7 @@ describe("DIAG flows: what the agent entered is its own", () => {
 
 describe("DIAG flows: what the answers cost", () => {
   test("no more than measured (characters of every answer of every flow)", () => {
-    // 23,597 when last measured, on the synthetic screens of test/diag/scenarios.ts: the compact view in the grammar of
+    // 23,597 when last measured, on the synthetic screens of test/surfaces/diag/decoder/scenarios.ts: the compact view in the grammar of
     // the other surfaces, one control per line with its scripting id and state, and the standard toolbar (22,478 with
     // DIAG's row lines). A change that adds to the answers raises it: run bun scripts/dev/diag-tokens.ts --show to see
     // where, and raise the bound only when the text is worth its tokens.
@@ -112,7 +112,7 @@ describe("messages of the screens a step went through", () => {
 
 describe("the success message of the screen an action ended on", () => {
   test("is said in the action's line; an error or warning is not (the batch stops on those), nor an unmoved step", async () => {
-    const { successNote } = await import("../../src/sapgui-diag/index.js");
+    const { successNote } = await import("../../../src/surfaces/diag/index.js");
     const at = (type: string, text: string) => ({ mode: 0, step: 1, session: {}, windows: [], message: { type, text, id: "F5", number: "312" } }) as never;
     expect(successNote(true, at("S", "Document 100000012 was posted in company code 1000"))).toBe("SAP: S: Document 100000012 was posted in company code 1000  (F5 312)");
     expect(successNote(true, at("E", "Enter valid date"))).toBeUndefined();

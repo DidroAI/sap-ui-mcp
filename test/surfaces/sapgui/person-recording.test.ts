@@ -8,22 +8,22 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { resetMasker, useMasker } from "../../src/core/mask.js";
-import { RecordingLost } from "../../src/core/types.js";
-import { Ledger, type LedgerEntry } from "../../src/act/ledger.js";
-import { parseTest } from "../../src/screen/format.js";
-import { importVbs } from "../../src/record/import-vbs.js";
-import { Recorder } from "../../src/record/recorder.js";
-import { checkCode } from "../../src/mcp/code-tools.js";
-import { replay } from "../../src/record/replay.js";
-import { tidy } from "../../src/record/tidy.js";
-import { refuseUnmapped } from "../../src/record/export/words.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { RECORDING_REFUSAL, sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import { resetMasker, useMasker } from "../../../src/mask/mask.js";
+import { RecordingLost } from "../../../src/core/types.js";
+import { Ledger, type LedgerEntry } from "../../../src/act/ledger.js";
+import { parseTest } from "../../../src/view/format.js";
+import { importVbs } from "../../../src/record/import-vbs.js";
+import { Recorder } from "../../../src/record/recorder.js";
+import { checkCode } from "../../../src/mcp/code-tools.js";
+import { replay } from "../../../src/record/replay.js";
+import { tidy } from "../../../src/record/tidy.js";
+import { refuseUnmapped } from "../../../src/record/export/words.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../../src/surfaces/sapgui/host.js";
+import { RECORDING_REFUSAL, sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 const off = policyFromEnv({ SAP_WRITE: "off" });
@@ -676,7 +676,7 @@ describe("a person recording in SAP GUI", () => {
 });
 
 describe("host-lib.ps1: the recorder", () => {
-  const lib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+  const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
   const fn = (name: string) => {
     const at = lib.indexOf(`function ${name}`);
     expect(at).toBeGreaterThan(0);
@@ -694,7 +694,7 @@ describe("host-lib.ps1: the recorder", () => {
     const act = fn("Op-Act");
     expect(act.indexOf("RECORDING:")).toBeGreaterThan(0);
     expect(act.indexOf("RECORDING:")).toBeLessThan(act.indexOf("'SendVKey'"));
-    // The same words as the server's own refusal (sapgui/index.ts), which comes first.
+    // The same words as the server's own refusal (surfaces/sapgui/index.ts), which comes first.
     expect(act).toContain(`'RECORDING: ${RECORDING_REFUSAL}'`);
   });
   test("also a recording another process started: by the session's own Record flag, which any host reads", () => {

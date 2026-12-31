@@ -6,10 +6,10 @@
  * Synthetic controls.
  */
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { FakeControl, installPage, item, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, installPage, item, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
 
 let mcb: FakeControl;
 let selected: ReturnType<typeof item>[];

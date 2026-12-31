@@ -17,7 +17,7 @@ import { startDaemon } from "../../src/cli/daemon.js";
 import { setup } from "../../src/cli/setup.js";
 import { agentSkills, packageRoot, shippedSkills, skillOfAgent } from "../../src/cli/skills.js";
 import { AGENT_MARKER, installAgents, shippedAgents } from "../../src/cli/subagents.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { NO_WORKAROUND } from "../../src/runner/error-context.js";

@@ -4,14 +4,14 @@
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { BrowserContext } from "playwright-core";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { Masker, setMasker } from "../../src/core/mask.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { drawsItsOwn, plainPart } from "../../src/fiori/plain.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { assessAction } from "../../src/fiori/risk.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { Masker, setMasker } from "../../../src/mask/mask.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { drawsItsOwn, plainPart } from "../../../src/surfaces/fiori/plain.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { assessAction } from "../../../src/surfaces/fiori/risk.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 
@@ -26,7 +26,7 @@ describe("Fiori: which page draws its own content", () => {
     expect(drawsItsOwn("[frame error] the frame did not answer", "https://sac.test/x")).toBe(false);
   });
 
-  test("nothing to read is said, and is no blank app (core/stuck.ts)", () => {
+  test("nothing to read is said, and is no blank app (session/stuck.ts)", () => {
     const none = plainPart({ lines: [], more: 0, pictures: 1, w: 900, h: 600 }, false);
     expect(none).toStartWith("NOTE this page shows no SAPUI5 control and no text");
     expect(none).toContain("as a picture");

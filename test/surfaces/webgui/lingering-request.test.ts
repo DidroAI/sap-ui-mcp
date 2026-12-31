@@ -15,14 +15,14 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { BrowserContext, Frame, Route } from "playwright-core";
-import { isLaunchpadUrl, isWebdynproUrl, isWebguiUrl } from "../../src/browser/classify.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiSessionOf } from "../../src/webgui/index.js";
-import { act } from "../../src/webgui/reader.js";
-import { GAVE_UP } from "../../src/webgui/running.js";
-import type { WebGuiSession } from "../../src/webgui/session.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { isLaunchpadUrl, isWebdynproUrl, isWebguiUrl } from "../../../src/surfaces/browser/classify.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { act } from "../../../src/surfaces/webgui/reader.js";
+import { GAVE_UP } from "../../../src/surfaces/webgui/running.js";
+import type { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

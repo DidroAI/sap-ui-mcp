@@ -8,7 +8,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseTest } from "../../src/screen/format.js";
+import { parseTest } from "../../src/view/format.js";
 import { configFor, explainTypeScriptLoad, globToRegExp, resolveConfig } from "../../src/runner/config.js";
 import { parseTestArgs, testCommand } from "../../src/runner/cli.js";
 import { failedAt, htmlReport, junitReport, listLine, stackPlace } from "../../src/runner/reporters.js";

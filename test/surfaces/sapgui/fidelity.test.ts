@@ -6,14 +6,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { compact } from "../../src/core/compact.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { forAgent, fullView, GREYED_BUTTON, HTML_UNREAD } from "../../src/sapgui/format.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import { compact } from "../../../src/view/compact.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { assess } from "../../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { forAgent, fullView, GREYED_BUTTON, HTML_UNREAD } from "../../../src/surfaces/sapgui/format.js";
+import { resolve } from "../../../src/surfaces/sapgui/resolve.js";
 
 const c = (id: string, type: string, more: Partial<Control> = {}): Control => ({ id, type, name: id.slice(id.lastIndexOf("/") + 1), ...more });
 
@@ -87,8 +87,8 @@ describe("greyed out", () => {
   });
 });
 
-/** The host's source: it runs on Windows only (test/sapgui/e2e.mjs drives it there against the fake SAP GUI). */
-const hostLib = readFileSync(join(import.meta.dir, "../../src/sapgui/ps/host-lib.ps1"), "utf8");
+/** The host's source: it runs on Windows only (test/surfaces/sapgui/e2e.mjs drives it there against the fake SAP GUI). */
+const hostLib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
 const walk = hostLib.slice(hostLib.indexOf("function Walk("), hostLib.indexOf("function Op-Screen("));
 
 describe("tabs", () => {

@@ -1,7 +1,7 @@
 /**
  * The Web GUI surface: SAP GUI for HTML tabs in the user's Chrome.
  *
- * Which tabs are Web GUI is decided in one place, browser/classify.ts: the
+ * Which tabs are Web GUI is decided in one place, surfaces/browser/classify.ts: the
  * URL path contains /sap/bc/gui/sap/its/webgui, or the main frame holds Web
  * GUI's controls (`lsdata`) with its system information items or command
  * field. Web GUI inside a Fiori launchpad (an iframe) belongs to the Fiori
@@ -13,8 +13,8 @@ import { isWebguiUrl, tabWhere, WEBGUI_PATH } from "../browser/classify.js";
 import { odataGetInTab } from "../browser/odata.js";
 import { within } from "../browser/tab.js";
 import { maskedScreenshotTab } from "../browser/mask.js";
-import { compact } from "../core/compact.js";
-import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type PersonWatcher, type SessionInfo, type Surface } from "../core/types.js";
+import { compact } from "../../view/compact.js";
+import { type Action, ActionError, type Assessment, type DiscoverOptions, type Driver, type LookOptions, type ObservedStep, type ODataAnswer, type PersonWatcher, type SessionInfo, type Surface } from "../../core/types.js";
 import { assessAction } from "./assess.js";
 import { PersonWatch } from "./observe.js";
 import { evalLs } from "./controls.js";
@@ -22,7 +22,7 @@ import { act, assess, look, view } from "./reader.js";
 import { runningSince, sentBeforeEnd } from "./running.js";
 import { cookieIdentity, lookRead, pageShows } from "./screen.js";
 import { endedText, fromWebGui, frozenAt, SessionEnded, tabAnswers, WebGuiSession } from "./session.js";
-import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../core/action.js";
+import { transactionOf, wdaAppUrl, wdaOfAddress, wdaPath, writtenWdaNameOf } from "../../guard/action.js";
 import { extractFacts, focusedControl, type PageFacts } from "./page/control.js";
 
 type Env = Record<string, string | undefined>;
@@ -143,7 +143,7 @@ export const STILL_WORKING =
  * The NOTE of a view read while Web GUI keeps its page locked and no SAP screen is on it: blank, or `shows`, what the
  * page says instead. While a step runs, Web GUI leaves the screen before it on the page; in 14 benchmark runs where the
  * screen was gone (S/4HANA, mostly after net::ERR_NETWORK_CHANGED) it never came back (SAP-246). It stays a NOTE that
- * SAP is still working (screen/screen.ts stillWorking): nothing is judged or done on such a page, as before.
+ * SAP is still working (view/screen.ts stillWorking): nothing is judged or done on such a page, as before.
  */
 export function noScreenNote(shows: string): string {
   return `NOTE SAP is still working on a step, Web GUI says (it has locked the page), but no SAP screen is on the page${shows ? `, only: "${shows.replace(/"/g, "'")}"` : ": it is blank"}. While a step runs, the screen before it stays on the page, so this one may not come back.`;
@@ -365,7 +365,7 @@ class WebGuiDriver implements Driver {
     return maskedScreenshotTab(this.page, () => this.look({ compact: false, keep: true }));
   }
 
-  /** An OData read from this tab, after the guard (act/odata.ts, browser/odata.ts). */
+  /** An OData read from this tab, after the guard (act/odata.ts, surfaces/browser/odata.ts). */
   odataGet(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer> {
     return odataGetInTab(this.page, url, as, ms);
   }

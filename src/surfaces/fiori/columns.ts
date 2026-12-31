@@ -1,5 +1,5 @@
 /** An action that shows columns of a table through the table's own settings. */
-import { type Action } from "../core/types.js";
+import { type Action } from "../../core/types.js";
 import { type ColumnSettings } from "./page/types.js";
 
 /**

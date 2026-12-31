@@ -6,9 +6,9 @@
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import type { PanelRecordRequest, PanelRecordResult } from "../browser/extension/relay.js";
-import { masker } from "../core/mask.js";
-import type { Registry } from "../core/registry.js";
+import type { PanelRecordRequest, PanelRecordResult } from "../surfaces/browser/extension/relay.js";
+import { masker } from "../mask/mask.js";
+import type { Registry } from "../session/registry.js";
 import { proposalText } from "../record/propose.js";
 import type { Recorder } from "../record/recorder.js";
 import type { RecordControls } from "./record-tools.js";
@@ -64,7 +64,7 @@ export function panelRecorder(registry: Pick<Registry, "target">, recorder: Reco
     const how = info.surface === "fiori" ? "Work in this tab as usual: open the app from the launchpad, or start in it." : "Do the transaction in this tab, starting with /n and the transaction code.";
     return { state: "on", name: t?.name ?? req.name ?? "", steps: t?.steps.length ?? 0, message: `Recording. ${how} Press Stop when you are done.` };
   };
-  // SAP_MASK_FIELDS: the panel shows what the answers show (core/mask.ts); the library's link stays.
+  // SAP_MASK_FIELDS: the panel shows what the answers show (mask/mask.ts); the library's link stays.
   return async (req) => {
     const r = await answer(req);
     return masker().on ? { ...masker().json(r), ...(r.library ? { library: r.library } : {}) } : r;

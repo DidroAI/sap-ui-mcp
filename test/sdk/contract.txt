@@ -310,7 +310,7 @@ class ValueAssertions  [src/sdk/expect.ts, not exported]
   toEqual(want: unknown): void
   toMatch(re: RegExp): void
 
-interface RowsFound  [src/screen/grid.ts, not exported]
+interface RowsFound  [src/view/grid.ts, not exported]
   complete: boolean
   found: boolean
   loaded?: false

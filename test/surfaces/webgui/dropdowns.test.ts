@@ -3,16 +3,16 @@
  * a dropdown cell of a table control, and the list a dropdown draws over the page. The pages are made up, with Web
  * GUI's markup, and no SAP data. The browser part needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/dropdowns.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/dropdowns.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { compact } from "../../src/core/compact.js";
-import { cssId, entryFor } from "../../src/webgui/controls.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { entryIndex } from "../../src/webgui/lists.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
-import { focusListOwner } from "../../src/webgui/page/menus.js";
+import { compact } from "../../../src/view/compact.js";
+import { cssId, entryFor } from "../../../src/surfaces/webgui/controls.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { entryIndex } from "../../../src/surfaces/webgui/lists.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
+import { focusListOwner } from "../../../src/surfaces/webgui/page/menus.js";
 
 // The entry an action names. A silent wrong choice found by the Haiku benchmark of 2026-11-23 (its item 4), and
 // in the review before 0.7.0.

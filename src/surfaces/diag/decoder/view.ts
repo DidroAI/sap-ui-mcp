@@ -39,7 +39,7 @@
  * many rows are left out.
  *
  * The compact view is in the grammar of SAP GUI scripting and Web GUI
- * (src/core/compact.ts), one control per line, `<id>  <kind>  <label> =
+ * (src/view/compact.ts), one control per line, `<id>  <kind>  <label> =
  * "<value>"  (edit|read-only)  required  (f4)`, with scripting's ids
  * (`elementId`): `WINDOW wnd[N]`, `mbar  menubar`, the standard toolbar as
  * `tbar[0]  toolbar  Back {btn[3]} (F3), ...`, application toolbar keys as
@@ -54,15 +54,15 @@
  * toolbar).
  */
 import type { DiagControl, DiagElement, DiagGridColumn, DiagKey, DiagList, DiagMenuEntry, DiagScreen, DiagStatus, DiagTable, DiagTabstrip, DiagWindow } from "./screen.js";
-import { keyName } from "./text.js";
-import { foldWideGrids, GRID_COLUMNS, trimBehindPopups } from "../core/compact.js";
-import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "../core/reads.js";
+import { keyName } from "../../../core/diag-text.js";
+import { DAMAGED_NOTE, foldWideGrids, GRID_COLUMNS, trimBehindPopups } from "../../../view/compact.js";
+import { lookCall, ROW_CAP, STUB_ROWS, VIEW_BUDGET } from "../../../core/reads.js";
 
 export interface DiagViewOptions {
   /**
    * A table, list or grid with this many rows or fewer shows them all; a longer one shows `stubRows` (a tree
    * shows 4 times as many nodes). Default: ROW_CAP, then STUB_ROWS when the view would be longer than
-   * VIEW_BUDGET characters, as core/compact.ts does for the other classic views.
+   * VIEW_BUDGET characters, as view/compact.ts does for the other classic views.
    */
   maxRows?: number;
   /** The rows a control longer than `maxRows` shows (default `maxRows`). */
@@ -101,7 +101,7 @@ const selectionText = (e: DiagElement): boolean => e.kind === "field" && !e.inpu
 
 /** What marks something SAP shows greyed out: it takes no click on this screen. */
 export const GREYED = "(greyed out)";
-/** How a button line of the compact view says SAP greys it out: the words of the other surfaces (sapgui/format.ts). */
+/** How a button line of the compact view says SAP greys it out: the words of the other surfaces (surfaces/sapgui/format.ts). */
 const GREYED_BUTTON = "  (greyed out: SAP does not offer it now)";
 /** What marks a field SAP gives a value help (F4) to: {"do":"f4"} opens it. */
 export const F4 = "(f4)";
@@ -111,7 +111,7 @@ export const TYPED = "(typed, sent with the next Enter)";
 /**
  * The status bar line: `sbar  status  E: text  (V1 302)`, the form the
  * scripting and Web GUI views write, which the server reads (statusTop,
- * withStatus) and screen/screen.ts parses. A termination (A) or exit (X)
+ * withStatus) and view/screen.ts parses. A termination (A) or exit (X)
  * message is marked: SAP ends the transaction.
  */
 export function statusLine(m: DiagStatus): string {
@@ -423,7 +423,7 @@ function windowLines(w: DiagWindow, top: boolean, o: Required<DiagViewOptions>):
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The compact view: the line grammar of SAP GUI scripting and Web GUI (src/core/compact.ts), one control per line.
+// The compact view: the line grammar of SAP GUI scripting and Web GUI (src/view/compact.ts), one control per line.
 
 /** The scripting type prefix of an element's id, as SAP GUI scripting names its kind. */
 const PREFIX: Partial<Record<DiagElement["kind"], string>> = { checkbox: "chk", radio: "rad", button: "btn", dropdown: "cmb", group: "box", label: "lbl" };
@@ -451,7 +451,7 @@ const dropdownKey = (e: DiagElement): string => {
  * The id the compact view writes for an element, as SAP GUI scripting names it: its kind's prefix and its SAP
  * name (`ctxtVBAK-VBELN` for a field with a value help, `txtVBAK-NETWR`, `chkVBAK-AUTLF`, `btnBT_HEAD`); its
  * place `@row,col` when it has no name, or one that another element of the window has too. Every form resolves
- * to the element (src/sapgui-diag findTarget), and so do the names of the full view.
+ * to the element (src/surfaces/diag findTarget), and so do the names of the full view.
  */
 export function elementId(w: DiagWindow, e: DiagElement): string {
   const at = `@${e.row},${e.col}`;
@@ -668,9 +668,6 @@ function compactElement(w: DiagWindow, e: DiagElement, label: string, drop: bool
 
 /** The view of a screen: see the top of this file for the format. */
 /** One short line each when bytes were lost before the screen, or when the decoder met parts it could not read. */
-/** The start of the line a view ends with when bytes were lost: the recorder and the replay look for it. */
-export const DAMAGED_NOTE = "note  bytes were lost on the connection";
-
 function decoderNotes(s: DiagScreen): string[] {
   const out: string[] = [];
   if (s.damaged) out.push(`${DAMAGED_NOTE} while SAP sent this screen or earlier: parts of it may be missing or old. A control SAP sends again is read afresh.`);
@@ -695,7 +692,7 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   const maxRows = options.maxRows ?? ROW_CAP;
   const o: Required<DiagViewOptions> = { maxRows, stubRows: options.stubRows ?? maxRows, chrome: options.chrome ?? true, compact: options.compact ?? false };
   const main = s.windows[0];
-  // The compact header is every surface's (src/core/compact.ts); the full one also says the mode (the session of the connection).
+  // The compact header is every surface's (src/view/compact.ts); the full one also says the mode (the session of the connection).
   const head = [`TRANSACTION ${s.session.tcode ?? ""}`, `PROGRAM ${main?.program ?? ""}`, `SCREEN ${main?.dynpro.replace(/^0+(?=\d)/, "") ?? ""}`, `SYSTEM ${s.session.system ?? ""}${s.session.client ? ` (${s.session.client})` : ""}`, ...(s.session.user ? [`USER ${s.session.user}`] : []), ...(o.compact ? [] : [`MODE ${s.mode}`])];
   const out = [head.join("  ")];
   if (s.message?.text) out.push(statusLine(s.message));
@@ -703,7 +700,7 @@ function render(s: DiagScreen, options: DiagViewOptions): string {
   s.windows.forEach((w, i) => {
     const top = i === s.windows.length - 1;
     // Compact: every window with its chrome, then the windows behind the popup in front shortened as on the other
-    // surfaces (src/core/compact.ts trimBehindPopups): the main window keeps its status, values and ticked boxes; a
+    // surfaces (src/view/compact.ts trimBehindPopups): the main window keeps its status, values and ticked boxes; a
     // popup behind another keeps its elements, not its keys. The rest is counted: actions go to the window in front.
     body.push(...(o.compact ? compactWindowLines(w, true, o, !top && i === 0) : windowLines(w, top, o)));
   });

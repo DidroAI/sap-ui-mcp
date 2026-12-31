@@ -10,23 +10,23 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { idOn } from "../../src/act/batch.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { sameControl } from "../../src/core/diff.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { parseTest } from "../../src/screen/format.js";
-import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
-import { createServer } from "../../src/mcp/server.js";
-import { surfaceOf } from "../contract/contract.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { soListAfterTile } from "../fixtures/fiori-views.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { tempDirs } from "../helpers/tmp.js";
-import { ui5RowOf } from "../../src/fiori/page/rows.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { idOn } from "../../../src/act/batch.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { sameControl } from "../../../src/view/diff.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { parseTest } from "../../../src/view/format.js";
+import { recorderOptionsFromEnv } from "../../../src/record/recorder.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { surfaceOf } from "../../contract/contract.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { soListAfterTile } from "../../fixtures/fiori-views.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { tempDirs } from "../../helpers/tmp.js";
+import { ui5RowOf } from "../../../src/surfaces/fiori/page/rows.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const tmp = tempDirs();
 
@@ -119,9 +119,9 @@ describe("the compact view writes the shortest tail that names the control", () 
         .map((l) => l.trim())
         .join("\n");
     };
-    const look = block("../../src/fiori/page/look.ts", "ui5Look");
-    expect(block("../../src/fiori/page/control.ts", "ui5Control")).toBe(look);
-    expect(block("../../src/fiori/page/rows.ts", "ui5RowOf")).toBe(look);
+    const look = block("../../../src/surfaces/fiori/page/look.ts", "ui5Look");
+    expect(block("../../../src/surfaces/fiori/page/control.ts", "ui5Control")).toBe(look);
+    expect(block("../../../src/surfaces/fiori/page/rows.ts", "ui5RowOf")).toBe(look);
   });
 });
 

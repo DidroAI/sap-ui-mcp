@@ -890,7 +890,7 @@ export function safeWord(language: string | undefined | null, ...texts: (string 
 /**
  * The safe word a text holds, before any act word in it is weighed: for a
  * caller that weighs act words itself and says which one outweighed the safe
- * word (core/safe-text.ts, Web GUI). Anyone else uses safeWord.
+ * word (guard/safe-text.ts, Web GUI). Anyone else uses safeWord.
  */
 export function safeMeaning(language: string | undefined | null, ...texts: (string | undefined)[]): string | undefined {
   if (!languageCovered(language)) return undefined;
@@ -1553,7 +1553,7 @@ export interface RunScreen {
  * - its title names what it does ("Deletion of Jobs") and not that it lists something, read in a covered language,
  *   where the title names the report and the screen does not ask how the list is to look (listChoice).
  * A report that updates without either sign is not caught: SAP_BLOCK_TCODES is the tool for known update programs.
- * Both GUIs (webgui/assess.ts, sapgui/assess.ts updateRun).
+ * Both GUIs (surfaces/webgui/assess.ts, surfaces/sapgui/assess.ts updateRun).
  */
 export function updateRunReason(s: RunScreen): string | undefined {
   const quote = (t: string) => `"${t.replace(/\s+/g, " ").slice(0, 80)}"`;
@@ -1651,7 +1651,7 @@ export function commitBesides(skip: readonly string[], ...texts: (string | undef
 
 /**
  * Does a text mean logging off (Log Off, Abmelden...)? That ends the user's
- * SAP sessions: the guard treats it on its own (core/guard.ts, SAP_ALLOW_LOGOFF),
+ * SAP sessions: the guard treats it on its own (guard/guard.ts, SAP_ALLOW_LOGOFF),
  * whatever SAP_WRITE says.
  */
 export function endsLogon(...texts: (string | undefined)[]): boolean {
@@ -1780,7 +1780,7 @@ export const SAVE_VKEYS: ReadonlySet<number> = new Set([11]);
  * the README says so, and SAP_BLOCK_TCODES is the tool for known update
  * programs. F8 and F2 are the program's own keys, though: they decide only
  * where the words of their button say no more than their own names, and F8
- * with no words only on a selection screen (core/safe-text.ts ownKeyDecides).
+ * with no words only on a selection screen (guard/safe-text.ts ownKeyDecides).
  */
 export const SAFE_VKEYS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 8, 12, 15, 71, 80, 81, 82, 83, 84]);
 

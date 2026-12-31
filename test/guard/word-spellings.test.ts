@@ -4,18 +4,18 @@
  * stands for its word: a write so written could pass as an unknown or safe text. Each is read as the word it shows.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, listRefusal, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, listRefusal, policyFromEnv } from "../../src/guard/guard.js";
 import type { Assessment } from "../../src/core/types.js";
-import { actWord, commitCode, commitWord, okcodeKind, safeWord, visible } from "../../src/core/words.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control } from "../../src/sapgui/facts.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import { screen } from "../sapgui/fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
+import { actWord, commitCode, commitWord, okcodeKind, safeWord, visible } from "../../src/guard/words.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import { screen } from "../surfaces/sapgui/fixtures.js";
+import type { ControlFacts } from "../../src/surfaces/fiori/page/types.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const defaults = policyFromEnv({});
@@ -52,7 +52,7 @@ function ratings(text: string): [string, Assessment][] {
 
 // SAP-10: soft hyphens (U+00AD) and zero-width characters (U+200B-U+200D, U+2060, U+FEFF) in a button's text split a
 // commit word for the word tables ("Sa­ve" is no "save" to a regex), so a write could pass as an unknown or safe text.
-// They are taken out before any word is matched (core/words.ts visible), on every surface.
+// They are taken out before any word is matched (guard/words.ts visible), on every surface.
 
 const SHY = "­";
 
@@ -84,7 +84,7 @@ describe("characters that show nothing do not hide a word", () => {
 
 // SAP-10: fullwidth and compatibility letters ("Ｓａｖｅ", the ligature "ﬁ") show as the letters they stand for, but a
 // regex reads them as other characters: a commit word written so was no word for the tables, and a write could pass
-// as an unknown or safe text. Every text is folded (NFKC) before any word is matched (core/words.ts visible), on
+// as an unknown or safe text. Every text is folded (NFKC) before any word is matched (guard/words.ts visible), on
 // every surface.
 
 describe("fullwidth and compatibility letters do not hide a word", () => {

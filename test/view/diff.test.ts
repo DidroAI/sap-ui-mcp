@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { diffViews, popupOver, sameScreen, whereLine } from "../../src/core/diff.js";
-import { Views, viewModeFromEnv, WHOLE_SCREEN } from "../../src/core/views.js";
+import { diffViews, popupOver, sameScreen, whereLine } from "../../src/view/diff.js";
+import { Views, viewModeFromEnv, WHOLE_SCREEN } from "../../src/view/views.js";
 
 // A synthetic compact view: no SAP data.
 const view = (over: { type?: string; status?: string; rows?: string[]; extra?: string[]; title?: string; screen?: string } = {}) =>

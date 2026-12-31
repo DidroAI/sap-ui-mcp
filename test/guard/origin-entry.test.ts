@@ -9,13 +9,13 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { originEntry, policyFromEnv, systemAllowed, systemRefusal } from "../../src/core/guard.js";
-import { hiddenLines, Registry } from "../../src/core/registry.js";
+import { originEntry, policyFromEnv, systemAllowed, systemRefusal } from "../../src/guard/guard.js";
+import { hiddenLines, Registry } from "../../src/session/registry.js";
 import type { SessionInfo } from "../../src/core/types.js";
 import { Ledger } from "../../src/act/ledger.js";
 import { policyOf } from "../../src/sdk/index.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import { sessionOf } from "../../src/fiori/session.js";
+import { sessionOf } from "../../src/surfaces/fiori/session.js";
 
 const FLP = "https://flp.example.com";
 const tab = (over: Partial<SessionInfo> = {}): SessionInfo => ({ id: "chrome:1", surface: "fiori", where: "browser tab", url: `${FLP}/cp.portal/site`, ...over });

@@ -4,22 +4,22 @@
  * the browser part runs on synthetic pages in Web GUI's markup (no SAP data: the pages are made up) and needs a
  * Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/lists.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/lists.test.ts
  *
  * Without SAP_TEST_CHROME the browser tests are skipped.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { compact } from "../../src/core/compact.js";
-import { decimalOf, numbersLine } from "../../src/core/notation.js";
-import { pageOf, readRows, titleRowsOf } from "../../src/core/rows.js";
-import type { Driver } from "../../src/core/types.js";
-import { aTypeName, isListInput, setRefusal } from "../../src/webgui/controls.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../src/webgui/index.js";
-import { view } from "../../src/webgui/reader.js";
-import { FBL5N, listSource, listView, ME2L } from "../fixtures/lists.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
-import type { MarkedControl } from "../../src/webgui/page/control.js";
+import { compact } from "../../../src/view/compact.js";
+import { decimalOf, numbersLine } from "../../../src/core/notation.js";
+import { pageOf, readRows, titleRowsOf } from "../../../src/view/rows.js";
+import type { Driver } from "../../../src/core/types.js";
+import { aTypeName, isListInput, setRefusal } from "../../../src/surfaces/webgui/controls.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { FBL5N, listSource, listView, ME2L } from "../../fixtures/lists.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
+import type { MarkedControl } from "../../../src/surfaces/webgui/page/control.js";
 
 // Screen-reading bugs found by the Haiku benchmark of 2026-11-23 (its items 1, 3 and 5), each of which gave a
 // silent wrong answer, on lists rebuilt from the runs' tool outputs (test/fixtures/lists.ts).

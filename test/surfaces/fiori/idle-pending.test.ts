@@ -6,9 +6,9 @@
  * are those the wait took by its own timers, so the upper bounds hold on a loaded machine too.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { useFakeClock } from "../helpers/advancing-fake-clock.js";
-import { installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Idle } from "../../src/fiori/page/idle.js";
+import { useFakeClock } from "../../helpers/advancing-fake-clock.js";
+import { installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Idle } from "../../../src/surfaces/fiori/page/idle.js";
 
 afterEach(removePage);
 useFakeClock();

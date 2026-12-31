@@ -19,7 +19,7 @@
 # An act answers {done:true}; a scroll adds where the control was and is (from, first, visible, total).
 # A screen, an act and a session add boxes (with connectionString) while SAP GUI shows a Windows dialog box (Box-Facts).
 # The host returns raw facts (ids, types, texts, state, grids, trees); the text
-# view is formatted in TypeScript (src/sapgui/format.ts).
+# view is formatted in TypeScript (src/surfaces/sapgui/format.ts).
 #
 # The host reaches SAP GUI in one way only: the object named "SAPGUI" in the
 # running object table (Get-SapGui). No setting or environment variable can
@@ -137,7 +137,7 @@ function Sap-Processes {
 
 # The object SAP GUI registers for scripting, and no other: the name is fixed.
 # (The Windows tests replace this one function with a fake SAP GUI, in
-# test/sapgui/fake-host.ps1; nothing in the shipped host can change it.)
+# test/surfaces/sapgui/fake-host.ps1; nothing in the shipped host can change it.)
 #
 # "SAPGUI" is the display name of an entry in the running object table, not a
 # class name, so it is bound as a moniker, as VBScript's GetObject("SAPGUI")
@@ -171,7 +171,7 @@ $script:engCookie = 0
 $script:shareWhy = ''
 # Reads in a row whose thread could not take the engine from the table (End-Read).
 $script:takeFailures = 0
-# The read threads take the engine from that table. (test/sapgui/fake-host.ps1 turns it off where each thread binds a
+# The read threads take the engine from that table. (test/surfaces/sapgui/fake-host.ps1 turns it off where each thread binds a
 # fake of its own: the fake lives in this thread, so a proxy to it would call back here.)
 $script:gitOn = $true
 
@@ -261,7 +261,7 @@ function Engine-Facts {
 # such a session waits forever, and this host answers one request at a time: so a session is first read on
 # a thread of its own, with a time limit, and one that does not answer is never called on this thread.
 
-# The name the threads bind, as Get-SapGui does. (test/sapgui/fake-host.ps1 replaces it with its fake.)
+# The name the threads bind, as Get-SapGui does. (test/surfaces/sapgui/fake-host.ps1 replaces it with its fake.)
 $script:moniker = 'SAPGUI'
 $script:pool = $null
 # Reads still waiting on a session that does not answer, by key: that key is not read again until it ends.
@@ -484,7 +484,7 @@ function Rel([string]$id) {
 # ---- Windows message boxes, and the engine for the read threads ------------------------
 # SAP GUI says that SAP dropped the connection ("connection to partner '...' broken") only in a Windows dialog box:
 # scripting still answers with the screen from before and takes keys that reach nothing (live, 2026-12-08). The
-# dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/sapgui/dropped.ts judges them.
+# dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/surfaces/sapgui/dropped.ts judges them.
 # The same C# puts the engine in COM's Global Interface Table for the read threads (Share-Engine).
 $script:boxApi = $null
 $script:boxError = ''
@@ -527,7 +527,7 @@ public static class SapUiBoxes {
     EnumWindows((h, l) => {
       if (!IsWindowVisible(h) || Cls(h) != "#32770") return true;
       if (own != null && own.Contains((long)h)) return true;
-      // SAP GUI keeps some dialogs alive far off the screen (sapgui-diag/ps/input-lib.ps1 Sap-Windows): they are not open.
+      // SAP GUI keeps some dialogs alive far off the screen (surfaces/diag/ps/input-lib.ps1 Sap-Windows): they are not open.
       RECT rc; if (!GetWindowRect(h, out rc) || rc.L <= -4000 || rc.R - rc.L <= 0) return true;
       GetWindowThreadProcessId(h, out p);
       if (!pids.Contains(p)) return true;
@@ -611,7 +611,7 @@ function Box-Facts($ses) {
 
 # SAP GUI's amodal windows (class "DialogBox Container Class": the Performance Assistant, where F1 help goes with
 # SAP's default setting) are top-level windows of its process that scripting does not reach: the session keeps wnd[0]
-# alone (live, ECC and S/4, M5 checks 2026-12-25). The help (src/core/help.ts) names the one its F1 opened and closes
+# alone (live, ECC and S/4, M5 checks 2026-12-25). The help (src/session/help.ts) names the one its F1 opened and closes
 # it again, as a person's x does; any other is left open. Compiled apart from Box-Api: a failure here leaves the dialog
 # boxes read.
 $script:amodalApi = $null
@@ -632,7 +632,7 @@ public static class SapUiAmodal {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, StringBuilder l, uint f, uint ms, out IntPtr r);
   const string Amodal = "DialogBox Container Class";
-  // The Performance Assistant's title, as src/core/help.ts ASSISTANT: the only one of them Close sends the x to.
+  // The Performance Assistant's title, as src/session/help.ts ASSISTANT: the only one of them Close sends the x to.
   static readonly Regex Assistant = new Regex(@"\bperformance[ -]?assist(?:ant|ent)\b", RegexOptions.IgnoreCase);
   static string Cls(IntPtr h) { var s = new StringBuilder(64); GetClassName(h, s, 64); return s.ToString(); }
   static string Txt(IntPtr h) { var s = new StringBuilder(512); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)512, s, 2, 300, out r); return s.ToString(); }
@@ -994,7 +994,7 @@ function Tree-Path($ses, [string]$id, [string]$path, [bool]$expandLast) {
 }
 
 # The nodes that fit a step, each with its key as a path step takes it (and its text, when that is not the step's own),
-# then what to write: the whole text only when the texts differ (GitHub #273; webgui/trees.ts severalFit).
+# then what to write: the whole text only when the texts differ (GitHub #273; surfaces/webgui/trees.ts severalFit).
 function Tree-Several($o, $hits, [string]$want) {
   $texts = New-List
   $same = $true
@@ -1593,7 +1593,7 @@ function Read-Windows($ses, $res) {
 function Op-Screen($req) {
   $ses = Get-Session (Get-Engine) ([string]$req['session'])
   Wait-Ready $ses
-  # The classic views' row cap (core/compact.ts ROW_CAP): a grid of up to 120 rows is read whole.
+  # The classic views' row cap (view/compact.ts ROW_CAP): a grid of up to 120 rows is read whole.
   $script:maxGridRows = 120
   $script:maxTreeNodes = 300
   if ($req.ContainsKey('gridRows')) { $script:maxGridRows = [int]$req['gridRows'] }
@@ -1675,7 +1675,7 @@ function Scroll-Target($to, [int]$pos, [int]$page, [int]$max) {
 }
 
 function Op-Act($req) {
-  # SAP GUI's recorder takes a step made through scripting for the person's: none is made (src/sapgui/person.ts).
+  # SAP GUI's recorder takes a step made through scripting for the person's: none is made (src/surfaces/sapgui/person.ts).
   foreach ($r in $script:recs.Values) {
     if ($r.sid -eq [string]$req['session']) { throw 'RECORDING: Not sent: SAP GUI is recording a person in this session, and would record this step as theirs. Stop the recording first (sap_record {"op":"stop"}, or: sap-ui-automation record stop), or act in another session.' }
   }
@@ -1941,7 +1941,7 @@ function Toolbar-Act($o, $a) {
     }
   }
   if (-not $want) { return @{ done = $true; menu = $entries } }
-  # The guard judged the value as the host reads it (sapgui/assess.ts entryCode): no lower case and no space is a
+  # The guard judged the value as the host reads it (surfaces/sapgui/assess.ts entryCode): no lower case and no space is a
   # function code, matched as it is; anything else is an entry's text. Never one taken for the other.
   $isCode = $want -cmatch '^[A-Z0-9&%_+\-=./*]+$'
   $code = $null
@@ -1959,7 +1959,7 @@ function Toolbar-Act($o, $a) {
 
 # ---- screenshot -----------------------------------------------------------------
 
-# What a screenshot may box, with where it is on screen (src/sapgui/mask.ts picks and draws the boxes): every
+# What a screenshot may box, with where it is on screen (src/surfaces/sapgui/mask.ts picks and draws the boxes): every
 # password field; with a list (SAP_MASK_FIELDS, mask "all"), every field and text with its name, tooltip, label and
 # text, and each grid's and tree's column names and titles. A password's content is never read.
 $MASK_TYPES = @{ GuiTextField = 1; GuiCTextField = 1; GuiPasswordField = 1; GuiComboBox = 1; GuiLabel = 1; GuiTitlebar = 1; GuiStatusbar = 1; GuiButton = 1; GuiCheckBox = 1; GuiRadioButton = 1; GuiBox = 1 }
@@ -2004,7 +2004,7 @@ function Screen-Rect($o) {
 }
 
 # The window as a screenshot's boxes need it: where it is, its title bar, its user area and other parts (menu bar,
-# toolbars, status bar), and its controls (Mask-Walk). src/sapgui/mask.ts drops a field's box outside the user area
+# toolbars, status bar), and its controls (Mask-Walk). src/surfaces/sapgui/mask.ts drops a field's box outside the user area
 # only when the area checks out against the window and its parts, so the area is sent only when each part has a place.
 function Shot-Mask($w, [bool]$all) {
   $controls = New-List
@@ -2082,7 +2082,7 @@ $script:recs = @{}
 # The host's process id is in the name: what is left of a host that is gone can be told from a recording that runs.
 $REC_NAME = '^SAPUI(\d{1,9})X[0-9A-F]{8}\.VBS$'
 
-# (The Windows tests replace this function, in test/sapgui/fake-host.ps1.)
+# (The Windows tests replace this function, in test/surfaces/sapgui/fake-host.ps1.)
 function Rec-Folder { [System.IO.Path]::Combine([Environment]::GetFolderPath('ApplicationData'), 'SAP\SAP GUI\Scripts') }
 
 # $true once the file is gone, or empty when it cannot be deleted (SAP GUI may hold it a moment longer).

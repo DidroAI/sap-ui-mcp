@@ -3,12 +3,12 @@
  * entry of an open menu. Synthetic controls (test/helpers/fiori-fixtures.ts) in the in-page reader, no SAP data.
  */
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction, draftChange } from "../../src/fiori/risk.js";
-import { FakeControl, installPage, marked, removePage } from "../helpers/fiori-fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { assessAction, draftChange } from "../../../src/surfaces/fiori/risk.js";
+import { FakeControl, installPage, marked, removePage } from "../../helpers/fiori-fixtures.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 const V = "app.demo::ObjectPage--";
 const EN = { language: "en" };

@@ -5,14 +5,14 @@
  * guard with writes off before it runs, as the server judges it. Needs a Chrome: SAP_TEST_CHROME=/path/to/chrome.
  */
 import { describe, expect } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
-import { fieldHelp, type HelpSteps } from "../../src/core/help.js";
-import { messageOf } from "../../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { behindPopup } from "../../src/webgui/popups.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { asJudged, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { fieldHelp, type HelpSteps } from "../../../src/session/help.js";
+import { messageOf } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { behindPopup } from "../../../src/surfaces/webgui/popups.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const OFF = policyFromEnv({ SAP_WRITE: "off" });

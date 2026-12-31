@@ -1,15 +1,15 @@
 /**
  * A long read of a Web GUI grid whose rows are drawn a moment after the scroll's request (live, ME2N, bench
  * 2026-12-05: rows 22 to 74 read as 22 to 65). A synthetic grid of 30 rows that shows 5, with a stand-in for
- * Web GUI's scrollbar object (see webgui/table-rows.test.ts). Needs a Chrome:
+ * Web GUI's scrollbar object (see surfaces/webgui/table-rows.test.ts). Needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/grid-late-rows.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/grid-late-rows.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiSessionOf } from "../../src/webgui/index.js";
-import { view } from "../../src/webgui/reader.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiSessionOf } from "../../../src/surfaces/webgui/index.js";
+import { view } from "../../../src/surfaces/webgui/reader.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

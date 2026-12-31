@@ -2,7 +2,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { Assessment, Driver, SessionInfo, Surface } from "../core/types.js";
 import type { HostCall, WorkerMessage, WorkflowJob } from "./isolated-workflow.js";
 import { runTests } from "./run.js";
-import { withoutUser } from "../screen/screen.js";
+import { withoutUser } from "../view/screen.js";
 
 const port = parentPort!;
 const job = workerData as WorkflowJob;

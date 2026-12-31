@@ -6,9 +6,9 @@
  * fixtures; the browser tests (controls-late.test.ts) check what the page gets. Synthetic screens, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { ActionError, type Action } from "../../src/core/types.js";
-import { type AssessContext, assessAction, meantAction } from "../../src/webgui/assess.js";
-import { closestTo, resolveIn } from "../../src/webgui/screen.js";
+import { ActionError, type Action } from "../../../src/core/types.js";
+import { type AssessContext, assessAction, meantAction } from "../../../src/surfaces/webgui/assess.js";
+import { closestTo, resolveIn } from "../../../src/surfaces/webgui/screen.js";
 
 const T = "wnd[0]/usr/subSUBSCREEN_TC:SAPMV45A:4900/tblSAPMV45ATCTRL_U_ERF_AUFTRAG";
 const V = "wnd[1]/usr/tblSAPLMGMMTC_VIEW";

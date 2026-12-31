@@ -1,17 +1,17 @@
 /**
  * Logging off ends the user's SAP sessions: the DIAG method flags it `closes`, as the scripting surface does
- * (sapgui/assess.ts endsLogon), so the guard refuses it on its own rule (SAP_ALLOW_LOGOFF) whatever SAP_WRITE
+ * (surfaces/sapgui/assess.ts endsLogon), so the guard refuses it on its own rule (SAP_ALLOW_LOGOFF) whatever SAP_WRITE
  * says. Before, only /nex-style okcodes were flagged: a Log Off button, a key labelled "Log off" and Yes or
  * Enter on the "Log Off" popup were plain writes, and ran with SAP_WRITE=on (review of v0.6.1, S6(d)).
  * A log-off question is read in the popup's whole text, whatever its title; an action that would also save is
  * refused under every policy, as the guard judges writing and logging off by separate rules.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import type { DiagElement, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, DiagDriver, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { Traffic } from "../../src/sapgui-diag/traffic.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, DiagDriver, resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { Traffic } from "../../../src/surfaces/diag/traffic.js";
 
 const on = policyFromEnv({ SAP_WRITE: "on" });
 const off = policyFromEnv({ SAP_WRITE: "off" });

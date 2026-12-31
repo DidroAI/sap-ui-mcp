@@ -26,8 +26,8 @@
  * ids do (SAP-143).
  */
 import { compact, inHeadingColumns } from "./compact.js";
-import { allColumns, type Column, legendColumns, pickColumns } from "./reads.js";
-import { ActionError } from "./types.js";
+import { allColumns, type Column, legendColumns, pickColumns } from "../core/reads.js";
+import { ActionError } from "../core/types.js";
 
 export interface RowSource {
   /**
@@ -55,7 +55,7 @@ export interface RowSource {
   sideways?(names: string[]): Promise<Sideways>;
   /**
    * The title rows a read of a list measured, where its reader does not say them (SAP GUI): the driver numbers the
-   * list's later views and "row" in its actions with them (sapgui/list.ts ListTitles).
+   * list's later views and "row" in its actions with them (surfaces/sapgui/list.ts ListTitles).
    */
   titles?(n: number): void;
 }
@@ -78,7 +78,7 @@ export interface Row {
   text: string;
   /** The row its cell ids name (table control, list), when the control counts rows on the screen. */
   cell?: number;
-  /** A list's line as a read wrote it in its heading's columns, when `text` is it with each cell's column put back (core/rowsearch.ts). */
+  /** A list's line as a read wrote it in its heading's columns, when `text` is it with each cell's column put back (view/rowsearch.ts). */
   plain?: string;
   /** The columns of the read's lines written without braces ("1,3,9"), on each row of a read that has them. */
   plainCols?: string;
@@ -181,7 +181,7 @@ export function pageOf(block: string, screen?: string, fixedRows?: number): Read
     else if ((kind === "table" || kind === "list") && m) {
       const cell = Number(m[2]);
       // A list whose reader does not say its title rows (SAP GUI) numbers its rows as the screen does with the list at
-      // its top, title rows included: the numbers its view prints (core/rows.ts readList).
+      // its top, title rows included: the numbers its view prints (view/rows.ts readList).
       const n = first + cell - (kind === "list" && !said ? 0 : fixed);
       rows.push({ n, text: rowText(n, m[3] ?? "", body), cell });
     } else if (kind === "tree") rows.push({ n: first + i++, text: l });
@@ -275,7 +275,7 @@ function inOrder(rows: Row[], cols: string[]): Row[] {
 
 /** The most sideways passes one read of a table control makes for columns out of view (one page each). */
 const MAX_SIDEWAYS = 4;
-/** The same for a read of every column ("*"): a page of columns each, as many as a scroll sideways goes (webgui/lists.ts). */
+/** The same for a read of every column ("*"): a page of columns each, as many as a scroll sideways goes (surfaces/webgui/lists.ts). */
 const MAX_SIDEWAYS_ALL = 12;
 
 /** The columns a table control's line in the full view names ("...; columns: Item | Material | Qty"), by number. */
@@ -505,7 +505,7 @@ function listOnly(page: Page, cols: string[], want: string[]): Page {
 }
 
 /**
- * A page of a list with its heading line and the lines under it in the heading's columns (core/compact.ts
+ * A page of a list with its heading line and the lines under it in the heading's columns (view/compact.ts
  * inHeadingColumns); undefined when the list has no heading line. Title lines are keyed by their screen row,
  * rows after them. `top`: the page starts at the list's first line, so a row may be its heading; else only a
  * title line is (a read from row 7 of a list with no title rows took its first line of values for one).
@@ -637,7 +637,7 @@ export async function listTitleRows(source: RowSource): Promise<number | undefin
 
 /**
  * What a read's note says when it could not put the control back where the screen had it: the rows on the screen
- * are others than before the read (core/report-rows.ts does not take such a read into an action's answer).
+ * are others than before the read (view/report-rows.ts does not take such a read into an action's answer).
  */
 export const LEFT_SCROLLED = "the control is now scrolled there.";
 

@@ -13,7 +13,7 @@
  * The tools are in files of their own. `shared` is what they have in common (server-state.ts); the way of an action is
  * act-tools.ts, then act-engine.ts: normalise, assess, guard, act.
  */
-import { userSees } from "../core/guard.js";
+import { userSees } from "../guard/guard.js";
 import { RECORD_TOOLS, registerRecordTools } from "./record-tools.js";
 import { libraryWriter, panelRecorder } from "./record-panel.js";
 import { registerCodeTools } from "./code-tools.js";

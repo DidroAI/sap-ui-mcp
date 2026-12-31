@@ -3,14 +3,14 @@
  * characteristic, {"do":"select","id":"radRCTMS-SEL01[0,0]","row":10} selected row 0 and said nothing. "row"
  * counts in the whole table, a cell id on the screen: the table is scrolled to the row, and the same column's
  * cell there is acted on; a button in another row is refused with what to do. A synthetic table of 40 rows that
- * shows 10, with Web GUI's markup and a stand-in for its scrollbar (see webgui/table-rows.test.ts). Needs a Chrome:
+ * shows 10, with Web GUI's markup and a stand-in for its scrollbar (see surfaces/webgui/table-rows.test.ts). Needs a Chrome:
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/table-cell-row.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/table-cell-row.test.ts
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { webguiActInFrame, webguiLookInFrame } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { webguiActInFrame, webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;

@@ -2,7 +2,7 @@
  * The Fiori surface: Chrome tabs where SAPUI5 runs (a Fiori launchpad or a
  * stand-alone UI5 app), read through the UI5 control tree.
  *
- * Which tabs is decided in one place, browser/classify.ts: SAPUI5 runs in the
+ * Which tabs is decided in one place, surfaces/browser/classify.ts: SAPUI5 runs in the
  * page (`sap.ui.getCore`), and the page is SAP's: a launchpad URL under /sap/
  * (`/sap/bc/ui2/flp`, the FioriLaunchpad.html shell) or `sap.ushell` in the
  * page. A tab whose own page is SAP GUI for HTML belongs to the Web GUI
@@ -52,7 +52,7 @@
  */
 import { chromeAttached, chromeDoctor, chromeTabs, noSessionHint, sapTabs, stillOwned } from "../browser/chrome.js";
 import { classify, tabSigns, tabWhere } from "../browser/classify.js";
-import type { DiscoverOptions, Driver, SessionInfo, Surface } from "../core/types.js";
+import type { DiscoverOptions, Driver, SessionInfo, Surface } from "../../core/types.js";
 import { FioriDriver } from "./driver.js";
 import { isPendingUrl, PendingTab, pendingSession, readPending } from "./pending.js";
 import { frozenAt } from "../webgui/session.js";

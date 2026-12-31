@@ -8,7 +8,7 @@
  * its framework functions fixed names; an app's own toolbar ids,
  * `fpm_ca_toolbar_element_id_2`, mean nothing and are never trusted), the
  * text, the design (emphasized, accept, reject), the window (a popup, a value
- * help), and the page's language for the safe words of core/words.ts.
+ * help), and the page's language for the safe words of guard/words.ts.
  *
  * In order:
  * - words that write (Save, Delete, Create...), Edit (it takes a lock other
@@ -37,12 +37,12 @@
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
  *   word table covers: navigate.
  */
-import { VALUE_TEXT, yesText } from "../core/assess-helpers.js";
-import { actsIn, safeTexts, withoutShortcut } from "../core/safe-text.js";
-import { type Assessment, ActionError, type Risk } from "../core/types.js";
-import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, languageCovered, logoffAnswerWrites, removesViewCriterion, safeWord } from "../core/words.js";
+import { VALUE_TEXT, yesText } from "../../guard/assess-helpers.js";
+import { actsIn, safeTexts, withoutShortcut } from "../../guard/safe-text.js";
+import { type Assessment, ActionError, type Risk } from "../../core/types.js";
+import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, languageCovered, logoffAnswerWrites, removesViewCriterion, safeWord } from "../../guard/words.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
-import { closesView } from "../core/closes-view.js";
+import { closesView } from "../../guard/closes-view.js";
 
 /** What the judge knows of the page beyond the control: the logon language ("EN"), the application, the main window's title. */
 export interface WdaContext {
@@ -141,7 +141,7 @@ const exportAsExport = (p: WdaPress) => {
   const ids = p.win.controls.filter((c) => c.sid);
   return ids.length > 0 && ids.every((c) => EXPORT_AS_SID.test(c.sid));
 };
-/** "Yes", in the languages of the word table (core/assess-helpers.ts yesText): it agrees to what a popup asks. */
+/** "Yes", in the languages of the word table (guard/assess-helpers.ts yesText): it agrees to what a popup asks. */
 const YES = yesText();
 
 const plain = (s: string) => withoutShortcut(s).replace(/\s+/g, " ").trim();
@@ -155,7 +155,7 @@ const declines = (p: WdaPress) => {
 const agrees = (p: WdaPress) => /^ok$/i.test(plain(p.text)) || YES.test(plain(p.text)) || meaning(p) === "enter";
 /** Safe words that only move or show, not "Continue"/"OK" (they agree), "Select" (it may apply) or "New Entries". */
 const AGREEING = new Set(["enter", "choose or select", "new entries", "open an object"]);
-/** As on every surface (core/safe-text.ts safeTexts): nothing beside the safe word acts or joins another function ("Refresh and Settle"). */
+/** As on every surface (guard/safe-text.ts safeTexts): nothing beside the safe word acts or joins another function ("Refresh and Settle"). */
 const safeText = (p: WdaPress) => {
   const m = meaning(p);
   if (!m || AGREEING.has(m) || safeTexts(p.ctx.language, p.text) !== true) return false;
@@ -345,7 +345,7 @@ export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: W
     return { risk: "commit", reason: `${label(p)}: ends the logon`, closes: true, rule: "ends the logon" };
   }
   // A popup that asks to log off, whatever its title ("Voulez-vous vous déconnecter ?"): every answer but No, Cancel,
-  // Back ends the logon (core/words.ts asksLogoff, every surface's rule); one that also saves is refused.
+  // Back ends the logon (guard/words.ts asksLogoff, every surface's rule); one that also saves is refused.
   const off = popup(p) && entry === undefined ? logoffAsked(win) : undefined;
   if (off) {
     const on = `${label(p)} on the popup "${off.slice(0, 80)}"`;

@@ -5,12 +5,12 @@
  * take "cols"; an empty list cell keeps its place; a cell printed twice is
  * printed once; a cell of a table control is found by row and column.
  */
-import { Views } from "../../src/core/views.js";
-import { hintsOnce } from "../../src/core/views.js";
+import { Views } from "../../src/view/views.js";
+import { hintsOnce } from "../../src/view/views.js";
 import { describe, expect, test } from "bun:test";
-import { compact } from "../../src/core/compact.js";
-import { readRows, type RowSource } from "../../src/core/rows.js";
-import { gridColumnId, listCellId, listScreenRow, tableAt, tableCellId, tableColumn } from "../../src/webgui/lists.js";
+import { compact } from "../../src/view/compact.js";
+import { readRows, type RowSource } from "../../src/view/rows.js";
+import { gridColumnId, listCellId, listScreenRow, tableAt, tableCellId, tableColumn } from "../../src/surfaces/webgui/lists.js";
 import { FBL5N, listSource, listView, ME2L } from "../fixtures/lists.js";
 
 const FRAME = ["TRANSACTION MM03  PROGRAM SAPLMGMM  SCREEN 70", 'WINDOW wnd[1]  "Select View(s)"'];

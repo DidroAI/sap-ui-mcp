@@ -5,9 +5,9 @@ import type { Frame, Page } from "playwright-core";
 import { type ChromeTab } from "../browser/chrome.js";
 import { isWebdynproUrl, isWebguiUrl } from "../browser/classify.js";
 import { within } from "../browser/tab.js";
-import { ActionError, type Assessment, type SessionInfo } from "../core/types.js";
-import { originOf, startGuiTcodes } from "../core/guard.js";
-import { Phases } from "../core/phases.js";
+import { ActionError, type Assessment, type SessionInfo } from "../../core/types.js";
+import { originOf, startGuiTcodes } from "../../guard/guard.js";
+import { Phases } from "../../core/phases.js";
 import { webguiSystemInFrame, webguiTransactionInFrame } from "../webgui/index.js";
 import { answerWithin, FROZEN_NEXT, frozenAt, frozenFor, frozenText, inputNotPerformed, inputReached, markFrozen, MIN_ANSWER_MS, notFrozen, SentAnswer, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { webdynproAppInFrame, webdynproSystemInFrame } from "../webdynpro/index.js";
@@ -242,14 +242,14 @@ export abstract class FioriPage {
   /**
    * SAP_ALLOW_SYSTEMS once more, right before an action goes to an app's frame, in a launchpad that names no system: the
    * app may have come since the session was checked (one opened on another system just before). Set by the registry
-   * while a list is set (core/registry.ts); undefined otherwise.
+   * while a list is set (session/registry.ts); undefined otherwise.
    */
   systemCheck: ((info: SessionInfo) => string | undefined) | undefined = undefined;
 
   /**
    * SAP_WRITE_SYSTEMS is set: the session's facts name the systems of the apps in the launchpad's frames (`inner`) also
    * when the launchpad names its own, so the write list judges the system a write in a frame goes to (a hub launchpad
-   * runs its Web GUI apps on a back end). Set by the registry (core/registry.ts).
+   * runs its Web GUI apps on a back end). Set by the registry (session/registry.ts).
    */
   readsInner = false;
 

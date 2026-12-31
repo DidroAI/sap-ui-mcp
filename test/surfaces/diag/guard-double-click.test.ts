@@ -4,16 +4,16 @@
  * the double-click is that write, as {"do":"key","key":2} is (G3 trust-boundary audit). Synthetic screens: no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { parseTest } from "../../src/screen/format.js";
-import { replay } from "../../src/record/replay.js";
-import { assessDiag, resolveTarget, tableCell } from "../../src/sapgui-diag/index.js";
-import { type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";
-import { FakeDiagSap } from "../helpers/diag-record-fakes.js";
-import { DiagDecoder } from "../../src/diag/decoder.js";
-import { END, message, Queue, rfcItem, screenHead } from "../diag/build.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagControl, DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { parseTest } from "../../../src/view/format.js";
+import { replay } from "../../../src/record/replay.js";
+import { assessDiag, resolveTarget, tableCell } from "../../../src/surfaces/diag/index.js";
+import { type Geometry, planPlain } from "../../../src/surfaces/diag/plan.js";
+import { FakeDiagSap } from "../../helpers/diag-record-fakes.js";
+import { DiagDecoder } from "../../../src/surfaces/diag/decoder/decoder.js";
+import { END, message, Queue, rfcItem, screenHead } from "./decoder/build.js";
 
 const key = (vkey: number, k: string, text: string): DiagKey => ({ vkey, key: k, text, tooltip: "", icon: "", enabled: true });
 const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: false, hidden: false, path: [], etype: 130, ...e });

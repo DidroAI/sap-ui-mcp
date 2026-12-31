@@ -4,16 +4,16 @@
  * transition. Then the driver end to end: a look on an unchanged page is not read again, and a change made after the
  * read (by the page itself, by a script, by a request) is read. Synthetic pages in Chromium, a minimal UI5 stand-in.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/speed-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/speed-chrome.test.ts
  */
 import { describe, expect } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { pageWatch, ui5Settle } from "../../src/fiori/watch.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { TARGET_ATTR } from "../../src/fiori/page/types.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { pageWatch, ui5Settle } from "../../../src/surfaces/fiori/watch.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { TARGET_ATTR } from "../../../src/surfaces/fiori/page/types.js";
 
 /** A page with one UI5 Text control whose text is the DOM's; each read of it is counted (window.reads). */
 const PAGE = `<!doctype html><title>Order</title>

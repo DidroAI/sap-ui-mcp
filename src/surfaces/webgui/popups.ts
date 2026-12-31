@@ -3,7 +3,7 @@
  * control, what its buttons are, and whether it is a termination message.
  * Pure (text in, text out), so the reader and the tests share it.
  */
-import { shortIds } from "../core/ids.js";
+import { shortIds } from "../../core/ids.js";
 
 export interface Popup {
   /** Its window number: 1 and up. */

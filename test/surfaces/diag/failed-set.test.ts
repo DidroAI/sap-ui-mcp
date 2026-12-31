@@ -14,13 +14,13 @@
  *   itself, and the Enter after it is judged as after the agent's own Tab.
  */
 import { describe, expect, test } from "bun:test";
-import { commandFieldRefusal, decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { cellMetrics, cellPoint } from "../../src/sapgui-diag/geometry.js";
-import { resolveTarget } from "../../src/sapgui-diag/index.js";
-import { farReach, type Geometry, planPlain } from "../../src/sapgui-diag/plan.js";
+import { commandFieldRefusal, decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { cellMetrics, cellPoint } from "../../../src/surfaces/diag/geometry.js";
+import { resolveTarget } from "../../../src/surfaces/diag/index.js";
+import { farReach, type Geometry, planPlain } from "../../../src/surfaces/diag/plan.js";
 import { AREA, cell, type Fake, fakeDriver, screen, sent, win } from "./fake-driver.js";
 
 const el = (e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement => ({ kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
@@ -121,7 +121,7 @@ describe("a dropdown entry chosen without a function code", () => {
 // From the review of 75cc736 (DIAG P2 items), on synthetic screens with a fake input host.
 describe("the input host's POPUP error", () => {
   test("is told as a popup SAP GUI drew itself, by its code", async () => {
-    const { HostError } = await import("../../src/sapgui/host.js");
+    const { HostError } = await import("../../../src/surfaces/sapgui/host.js");
     const f = fakeDriver(screen([win({ elements: [{ kind: "field", name: "ZHDR-NOTE", text: "", row: 1, col: 20, width: 10, input: true, hidden: false, path: [], etype: 130 } as never] })]), [], undefined, {
       act: () => {
         throw new HostError("POPUP: SAP GUI shows another window first");

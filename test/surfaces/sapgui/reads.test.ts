@@ -6,14 +6,14 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
-import { connect } from "../../src/sdk/index.js";
-import type { Surface } from "../../src/core/types.js";
-import { tempDirs } from "../helpers/tmp.js";
+import { policyFromEnv } from "../../../src/guard/guard.js";
+import type { Control, Screen, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { connect } from "../../../src/sdk/index.js";
+import type { Surface } from "../../../src/core/types.js";
+import { tempDirs } from "../../helpers/tmp.js";
 
 const tmp = tempDirs();
 
@@ -354,7 +354,7 @@ describe("a read the server just took serves the next look, when nothing was sen
 });
 
 /**
- * A report's selection screen (ZRUNPOST 1000): F8 with "Test Run" ticked writes nothing (core/words.ts
+ * A report's selection screen (ZRUNPOST 1000): F8 with "Test Run" ticked writes nothing (guard/words.ts
  * updateRunReason). `w.after` runs once after the next screen read; `w.onEnter` after the next read once Enter was
  * sent. Info answers as the host's Session-Facts does: it reads no control, so it cannot say a tick or a button.
  */

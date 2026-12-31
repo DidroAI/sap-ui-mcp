@@ -5,7 +5,7 @@
  * An agent may name the key instead ("Enter", "Shift+F3", "Control+s"):
  * this gives the number, the same one for the guard and for the action.
  */
-import { functionKeyNumber, NAMED_VKEYS } from "../core/vkeys.js";
+import { functionKeyNumber, NAMED_VKEYS } from "./vkeys.js";
 
 /**
  * The keys beyond Enter and the function keys that SAP GUI takes by name (core/vkeys.ts NAMED_VKEYS): Ctrl+E,
@@ -22,7 +22,7 @@ const NAMED: Record<string, number> = {
 
 /**
  * The virtual keys the DIAG method's input host can type (Send-VKey in
- * src/sapgui-diag/ps/input-lib.ps1): Enter, the 48 function keys, Ctrl+E,
+ * src/surfaces/diag/ps/input-lib.ps1): Enter, the 48 function keys, Ctrl+E,
  * Ctrl+F, the page keys, Ctrl+G and Ctrl+P. Scripting sends any key.
  * Keep it in step with Send-VKey.
  */

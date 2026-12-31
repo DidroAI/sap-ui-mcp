@@ -3,13 +3,13 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { type Action, ActionError } from "../../src/core/types.js";
-import { assessDebugger, debuggerPosition, sourceAround } from "../../src/sapgui/debugger.js";
-import type { Control, Screen, SessionsFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError, HostTimeout } from "../../src/sapgui/host.js";
-import { OWN_MS, sapguiSurface, stoppedAt } from "../../src/sapgui/index.js";
-import { createServer } from "../../src/mcp/server.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { type Action, ActionError } from "../../../src/core/types.js";
+import { assessDebugger, debuggerPosition, sourceAround } from "../../../src/surfaces/sapgui/debugger.js";
+import type { Control, Screen, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError, HostTimeout } from "../../../src/surfaces/sapgui/host.js";
+import { OWN_MS, sapguiSurface, stoppedAt } from "../../../src/surfaces/sapgui/index.js";
+import { createServer } from "../../../src/mcp/server.js";
 import { screen as fixture } from "./fixtures.js";
 
 const VA03 = "/app/con[0]/ses[0]";

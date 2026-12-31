@@ -1,10 +1,10 @@
 /** Checks and captures, evaluated on a parsed screen. Used when a check is marked (it must hold then) and at replay. */
-import { masker } from "../core/mask.js";
-import { type Capture, type Check, fill, YES_NO_CHECKS } from "../screen/format.js";
-import { checkedControl, type FioriTarget } from "../screen/fiori-screen.js";
+import { masker } from "../mask/mask.js";
+import { type Capture, type Check, fill, YES_NO_CHECKS } from "../view/format.js";
+import { checkedControl, type FioriTarget } from "../view/fiori-screen.js";
 import { findRow, type RowLook } from "./rows.js";
-import { editableOf, locate, type ParsedScreen } from "../screen/screen.js";
-import { columnOf, notLoadedTodo, parseGrid, keyText } from "../screen/grid.js";
+import { editableOf, locate, type ParsedScreen } from "../view/screen.js";
+import { columnOf, notLoadedTodo, parseGrid, keyText } from "../view/grid.js";
 
 export interface Verdict {
   ok: boolean;

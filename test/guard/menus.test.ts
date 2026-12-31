@@ -4,17 +4,17 @@
  * on SAP GUI's query menu is data. Synthetic screens; the entries' texts as SAP shows them.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { actWord, commitWord } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control } from "../../src/sapgui/facts.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import type { WdaControl, WdaPage } from "../../src/webdynpro/page.js";
-import { assessAction } from "../../src/webgui/assess.js";
+import { actWord, commitWord } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control } from "../../src/surfaces/sapgui/facts.js";
+import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
+import type { WdaControl, WdaPage } from "../../src/surfaces/webdynpro/page.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
 import { btn, displayView as display, judgeMenu as webMenu, menuAt as at, off, on, runsOff, screen, topMenus as tops, win } from "../helpers/guard-screens.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 // ---- Web GUI: entries that write, on a screen that only displays (SAP-10, SAP-9) -------------------------------------
 

@@ -12,7 +12,7 @@
  *   ALV lists such as sort, filter, find, details);
  * - its text or tooltip, when the session's logon language is covered by the
  *   word table (SAFE_WORDS: Display, Find, Refresh, Next...) and nothing in
- *   it does more (core/safe-text.ts: "Print Overview", "Close Order").
+ *   it does more (guard/safe-text.ts: "Print Overview", "Close Order").
  * A text that holds a commit word (COMMIT_WORDS: Save, Post, Delete...) is a
  * commit even when the rest of it is safe. A popup that asks whether to
  * save, post, delete... makes every answer but No and Cancel a commit; one
@@ -20,27 +20,27 @@
  * logging off in one action is refused (ending). A toolbar menu's entry is
  * judged by its own code or words, never by its button's.
  * A double-click reaches SAP as F2, so it is a commit where F2 is (sendsF2).
- * The same popup rules as Web GUI's (webgui/assess.ts): the Enter button of a
+ * The same popup rules as Web GUI's (surfaces/webgui/assess.ts): the Enter button of a
  * message popup only acknowledges it ("Confirm"); a "data will be lost"
  * question is not a commit question; logging off is flagged `closes`; on a
  * screen that only displays, the transaction's own buttons navigate, and so
  * does a popup's button that repeats one of them (isDisplayScreen).
  *
- * The tables are in core/words.ts, shared with the other surfaces.
+ * The tables are in guard/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../core/assess-helpers.js";
-import { ActionError, type Action, type Assessment } from "../core/types.js";
-import { codeRun, type Invoked } from "../core/code-runner.js";
-import { addressSearch } from "../core/value-help.js";
-import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut, searchLabel } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, besidesLogoff, spaced as clean } from "../core/words.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../../guard/assess-helpers.js";
+import { ActionError, type Action, type Assessment } from "../../core/types.js";
+import { codeRun, type Invoked } from "../../guard/code-runner.js";
+import { addressSearch } from "../../guard/value-help.js";
+import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut, searchLabel } from "../../guard/safe-text.js";
+import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, besidesLogoff, spaced as clean } from "../../guard/words.js";
 import type { Control, Screen } from "./facts.js";
-import { noSuchKey, vkeyNumber } from "./keys.js";
-import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../core/ids.js";
+import { noSuchKey, vkeyNumber } from "../../core/sapgui-keys.js";
+import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../../core/ids.js";
 import { allControls, controlLabels } from "./resolve.js";
 import { cellHint, cellParts, gridColumn, gridColumnList } from "./table.js";
 
-export { commitCode, commitWord } from "../core/words.js";
+export { commitCode, commitWord } from "../../guard/words.js";
 
 /** Types that hold input or show something: acting on one changes unsaved input at most. */
 const INERT_TYPES = new Set([
@@ -66,7 +66,7 @@ const INPUT_TYPES = new Set(["GuiTextField", "GuiCTextField", "GuiPasswordField"
 
 /**
  * The function key a button's tooltip or text names at its end: "Cancel   (F12)" -> 12, "Save   (Ctrl+S)" -> 11,
- * "Anzeigen Strg+S" -> 11 (core/safe-text.ts labelKey, the parser that takes the key off the words). Both are read:
+ * "Anzeigen Strg+S" -> 11 (guard/safe-text.ts labelKey, the parser that takes the key off the words). Both are read:
  * a Save key in either wins.
  */
 function tooltipKey(b: Control): number | undefined {
@@ -83,7 +83,7 @@ function hitList(w: Screen["windows"][number]): boolean {
 
 /**
  * Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list, the choice of a
- * selection option, a popup whose title says it displays (SE09's "Display..." takes the request to display: core/words.ts
+ * selection option, a popup whose title says it displays (SE09's "Display..." takes the request to display: guard/words.ts
  * displayPopupTitle), or the address search a value help opened (valueHelpAddressSearch).
  */
 function enterNamesHold(screen: Screen, win: string): boolean {
@@ -92,7 +92,7 @@ function enterNamesHold(screen: Screen, win: string): boolean {
 }
 
 /**
- * The address search a value help opened before its hit list (core/value-help.ts, SAP-208): the active popup, opened by
+ * The address search a value help opened before its hit list (guard/value-help.ts, SAP-208): the active popup, opened by
  * F4 (the driver's trail: `valueHelpPopup`), a title that searches, only address search fields as its input (a text field
  * that takes no input is a label) and no button in its body. Its Enter runs the search.
  */
@@ -213,7 +213,7 @@ function unreadCancelEntry(screen: Screen): boolean {
 
 /**
  * Yes in the body of the active popup that says another session locked the data, so it can be displayed only, and asks
- * only whether to display it (core/words.ts locksDisplayOnly: view maintenance's "Locked Data"), as Web GUI's rule. Only
+ * only whether to display it (guard/words.ts locksDisplayOnly: view maintenance's "Locked Data"), as Web GUI's rule. Only
  * where the question was read: SAP GUI scripting does not read the HTML viewer POPUP_TO_CONFIRM may write it in, and an
  * unread question stays refused. The popup's title names nothing that writes or acts, and it offers no Save.
  */
@@ -285,7 +285,7 @@ function declines(screen: Screen, b: Control): boolean {
 }
 
 /**
- * A screen that only displays an object, as Web GUI's rule (webgui/assess.ts
+ * A screen that only displays an object, as Web GUI's rule (surfaces/webgui/assess.ts
  * isDisplayScreen): the main window's title says so ("Display Material
  * (Initial Screen)", "Material anzeigen") in a covered language, or the
  * transaction is one that displays (DISPLAY_TCODES: ME23N titles its screen
@@ -307,7 +307,7 @@ function isDisplayScreen(screen: Screen): boolean {
 }
 
 /**
- * The Enter button (btn[0]) of the active popup named "Continue/Confirm" (core/words.ts continuesOrConfirms) over a screen
+ * The Enter button (btn[0]) of the active popup named "Continue/Confirm" (guard/words.ts continuesOrConfirms) over a screen
  * that only displays (isDisplayScreen), as Web GUI's displayPopupEnter: FB03's "Document Header" (field test 2026-12-16).
  * The popup's title names nothing that writes, acts or changes, and it offers no Save.
  */
@@ -330,7 +330,7 @@ function displayPopupEnter(screen: Screen, b: Control): boolean {
 
 /**
  * The texts of a popup's body but the labels of its own fields, and its buttons: what it says or asks. A status line of
- * SAP's own (core/words.ts STATUS_FIELDS: FB03's "Posting Not in Leading Ledger") names the object and is left out.
+ * SAP's own (guard/words.ts STATUS_FIELDS: FB03's "Posting Not in Leading Ledger") names the object and is left out.
  */
 function popupSays(w: Screen["windows"][number], program: string | undefined): string[] {
   const fields = new Set(w.controls.filter((c) => c.type !== "GuiLabel").map((c) => sapName(c.id)));
@@ -362,7 +362,7 @@ function selectionScreen(screen: Screen, windowId: string): boolean {
 }
 
 /**
- * Why Execute on this window's selection screen may write, as Web GUI's rule (core/words.ts updateRunReason): F8 on
+ * Why Execute on this window's selection screen may write, as Web GUI's rule (guard/words.ts updateRunReason): F8 on
  * the main window's, Enter or F8 on a popup's ("Settlement Run Parameters"). Its switches are its checkboxes and radio
  * buttons, ticked when selected. Undefined where the window is no selection screen.
  */
@@ -387,7 +387,7 @@ function button(screen: Screen, windowId: string, n: number): Control | undefine
   return w?.controls.find((c) => c.type === "GuiButton" && ids.includes(c.id));
 }
 
-/** A new document that was never saved, as Web GUI's rule (webgui/assess.ts draftScreen, core/words.ts draftDocument). */
+/** A new document that was never saved, as Web GUI's rule (surfaces/webgui/assess.ts draftScreen, guard/words.ts draftDocument). */
 function draftScreen(screen: Screen): boolean {
   const main = screen.windows.find((w) => w.id === "wnd[0]");
   if (!main) return false;
@@ -447,10 +447,10 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
     return unreadCancelEntry(screen) ? { ...a, refusal: cancelEntryRefusal(screen, `"${shown(b)}" on the popup "${short(question)}"`) } : a;
   }
   // The transaction's display/change switch ("Switch Between Display and Change (F6)" in BP): it saves nothing, and
-  // with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+  // with unsaved input SAP asks first, a popup judged above (guard/safe-text.ts switchesMode).
   if (screen.activeWindow === "wnd[0]" && /^wnd\[0\]\/(tbar\[1\]|usr)\//.test(b.id) && !b.id.includes("/shell") && switchesMode(b.text, b.tip))
     return { risk: "navigate", reason: `${named} switches between display and change mode` };
-  // A safe word, unless the label says it does more ("Close Period", "Print Overview": core/safe-text.ts).
+  // A safe word, unless the label says it does more ("Close Period", "Print Overview": guard/safe-text.ts).
   // Said once, that holds on every path below: a key, a display screen or a twin does not excuse it.
   const safe = safeTexts(screen.language, b.text, b.tip);
   if (typeof safe === "string") return outweighed(named, safe);
@@ -461,18 +461,18 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   }
   if (key !== undefined && SAFE_VKEYS.has(key)) {
     // F8 is Execute, which runs the selection; any other word that acts beside a safe key ("Print" on F8, "Copy" on F2) is held back.
-    // Enter's own names ("Copy (Enter)", "Adopt (Enter)": core/safe-text.ts namesEnter) are no act in a list's view
+    // Enter's own names ("Copy (Enter)", "Adopt (Enter)": guard/safe-text.ts namesEnter) are no act in a list's view
     // dialog or a hit list (enterNamesHold); in SE38's "Copy Program" popup Enter copies. "Adopt" is no act word, but
     // as Enter's name it is Copy's twin: held back where Copy is.
     const names = key === 0 && onlyEnterNames(b.text, b.tip);
     const act = keyActs(b.text, b.tip) ?? (names ? withoutShortcut(b.text || b.tip).toLowerCase() : undefined);
     if (act && !(names && enterNamesHold(screen, win))) return outweighed(named, `"${act}" names a function that acts beyond the screen`);
     // F8 is the program's own key: it decides only where the words say no more than Execute, and with no words only
-    // on a selection screen (core/safe-text.ts ownKeyDecides). "Settle (F8)" is judged by its words below, as any button.
+    // on a selection screen (guard/safe-text.ts ownKeyDecides). "Settle (F8)" is judged by its words below, as any button.
     if (ownKeyDecides(key, selectionScreen(screen, win), b.text, b.tip)) return { risk: "navigate", reason: named };
   }
   if (safe === true) return { risk: "navigate", reason: named };
-  // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+  // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (guard/words.ts).
   const appBar = /^wnd\[0\]\/tbar\[1\]\//.test(b.id);
   if (appBar && [b.text, b.tip].some((t) => alvTotals(screen.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
   if (appBar && [b.text, b.tip].some((t) => documentKey(screen.transaction, t)) && !actWord(b.text, b.tip)) return { risk: "navigate", reason: `${named} displays the document of the chosen line` };
@@ -514,8 +514,8 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
 }
 
 /**
- * The display/change switch of the main window's application toolbar (core/safe-text.ts switchesMode), with no popup
- * open, on a screen in change mode: Save on offer and a title that names change (core/words.ts changeTitle).
+ * The display/change switch of the main window's application toolbar (guard/safe-text.ts switchesMode), with no popup
+ * open, on a screen in change mode: Save on offer and a title that names change (guard/words.ts changeTitle).
  */
 function modeSwitch(screen: Screen): Control | undefined {
   if (screen.activeWindow !== "wnd[0]") return undefined;
@@ -611,7 +611,7 @@ function queryMenu(target: Control | undefined, b: { id: string; text: string; t
 
 /**
  * An entry of a toolbar button's menu, by what the host chooses with it: a function code by the code (SAFE_CODES),
- * a text by its words (core/safe-text.ts). An entry known as neither is a write, whatever its button is.
+ * a text by its words (guard/safe-text.ts). An entry known as neither is a write, whatever its button is.
  */
 function assessEntry(screen: Screen, entry: string, id: string, label: string, query: boolean): Assessment {
   const named = `menu entry "${entry}" of toolbar button "${label}"`;
@@ -1002,21 +1002,21 @@ export function stripTab(screen: Screen, strip: Control, value: unknown): Contro
  * @param target the control the action's id means (resolve.ts), when it has one and it was found.
  */
 export function assess(screen: Screen, action: Action, target?: Control): Assessment {
-  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): guard/code-runner.ts.
   const inv = invoked(screen, action, target);
   const run = codeRun({ tcode: screen.transaction, program: screen.program, popupProgram: (screen.activeWindow ?? "wnd[0]") !== "wnd[0]" }, action, inv);
   if (run) return run;
   const a = judge(screen, action, target);
   if (a.risk !== "commit") return a;
-  // What the refusal says depends on whether a document is open for change here (core/guard.ts decide): text only.
+  // What the refusal says depends on whether a document is open for change here (guard/guard.ts decide): text only.
   const e = withEditing(a, editing(screen));
-  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (guard/guard.ts decide).
   const active = screen.activeWindow;
   if (!active || active === "wnd[0]") return e;
   return { ...e, popup: clean(screen.windows.find((w) => w.id === active)?.title) };
 }
 
-/** What an action invokes, for core/code-runner.ts: a key and its button, a button, a menu entry, a toolbar button and its entry. */
+/** What an action invokes, for guard/code-runner.ts: a key and its button, a button, a menu entry, a toolbar button and its entry. */
 function invoked(screen: Screen, action: Action, target?: Control): Invoked | undefined {
   const active = screen.activeWindow ?? "wnd[0]";
   const key = (n: number | undefined): Invoked | undefined => {
@@ -1155,10 +1155,10 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
       // Ending the logon, before its code and its words, as any button (assessButton): "Save and Log Off" is refused always.
       const said = b ? [b.text, b.tip] : [id];
       if (endsLogon(...said)) return ending(what, besidesLogoff(false, ...said) ?? (commitCode(id) ? `write (function code ${id})` : undefined));
-      // Its code, unless its words say it writes or acts, or the code may be the application's own (core/safe-text.ts codeDecides).
+      // Its code, unless its words say it writes or acts, or the code may be the application's own (guard/safe-text.ts codeDecides).
       if (codeDecides(screen.language, id, b?.text, b?.tip)) return { risk: "navigate", reason: what };
       if (commitWord(b?.text, b?.tip) || commitCode(id)) return commit(`toolbar button "${label}" {${id}}`);
-      // A button of SAP's own toolbar that opens an object to work on (core/words.ts OPEN_BUTTONS: CJ20N's Open).
+      // A button of SAP's own toolbar that opens an object to work on (guard/words.ts OPEN_BUTTONS: CJ20N's Open).
       if (b && entry === undefined && opensObject(screen.program, id, b.text, b.tip)) return { risk: "navigate", reason: `${what} opens an object to work on` };
       const safe = b ? safeTexts(screen.language, b.text, b.tip) : undefined;
       if (safe === true) return { risk: "navigate", reason: what };

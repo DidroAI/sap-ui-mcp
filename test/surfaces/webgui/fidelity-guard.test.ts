@@ -6,11 +6,11 @@
  * stays refused with writing off, display and input stay allowed.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { type AssessContext, assessAction } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { type AssessContext, assessAction } from "../../../src/surfaces/webgui/assess.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 const EN: AssessContext = { language: "EN" };
 const OFF = policyFromEnv({ SAP_WRITE: "off" });

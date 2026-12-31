@@ -3,8 +3,8 @@
  * `sap-ui-automation pick`. Synthetic controls (test/helpers/fiori-fixtures.ts).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
 
 afterEach(removePage);
 

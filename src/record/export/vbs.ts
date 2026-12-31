@@ -11,9 +11,9 @@
  * no error in the status bar, the recorded screen, and the marked checks.
  * It stops at the first failure with exit code 1.
  */
-import { vkeyNumber as sapguiVkey } from "../../sapgui/keys.js";
+import { vkeyNumber as sapguiVkey } from "../../core/sapgui-keys.js";
 import { tickOf } from "../../core/tick.js";
-import type { Capture, Check, SapTest, Step } from "../../screen/format.js";
+import type { Capture, Check, SapTest, Step } from "../../view/format.js";
 import { hiddenCells, hiddenCellsError } from "../rows.js";
 import { doing, human, oneLine, refuseUnmapped } from "./words.js";
 
@@ -48,7 +48,7 @@ const NONE: ReadonlySet<string> = new Set();
 const find = (id: string, known: ReadonlySet<string> = NONE) => `session.findById(${vbsString(id, known)})`;
 
 /**
- * A key as an SAP virtual key number: the number SAP GUI sends for it (sapgui/keys.ts, the key that was recorded),
+ * A key as an SAP virtual key number: the number SAP GUI sends for it (core/sapgui-keys.ts, the key that was recorded),
  * so every key a SAP GUI recording holds is sent again ("PageDown", "Control+f", "escape", "8").
  */
 export const vkeyNumber = sapguiVkey;
@@ -86,7 +86,7 @@ function actionLines(s: Step, known: ReadonlySet<string>, n = 0): string[] {
   }
   // "row" counts in the whole table and goes before the row in the id: that cell may not be on the screen.
   if (typeof a.row === "number" && /\[\d+,\d+\]$/.test(id0 ?? String(a.id ?? ""))) return [oneLine(`' TODO: ${human(doing(s))}: it is on row ${a.row} of the whole table, which this script does not scroll to. Replay the recording with sap-ui-automation, or write the step by hand`)];
-  // A classic list's line by "row": the server finds its cell, scrolling to it (sapgui/list.ts); a script has only cell ids.
+  // A classic list's line by "row": the server finds its cell, scrolling to it (surfaces/sapgui/list.ts); a script has only cell ids.
   if (typeof a.row === "number" && /\/usr$/.test(id0 ?? String(a.id ?? ""))) return [oneLine(`' TODO: ${human(doing(s))}: it is on row ${a.row} of the list, whose cell this script cannot name. Replay the recording with sap-ui-automation, or write the step by hand with the cell's id (lbl[col,row] on the screen)`)];
   if (s.row) return [oneLine(`' The recording names this row by its cells (${Object.entries(s.row.key).map(([k, v]) => `${k}=${v}`).join(", ")}); this script acts on the row where it was when recorded.`), ...actionLines({ ...s, row: undefined }, known, n)];
   if (a.do === "okcode") return [`${find("wnd[0]/tbar[0]/okcd")}.text = ${vbsString(String(a.value ?? ""), known)}`, `${find("wnd[0]")}.sendVKey 0`];

@@ -12,14 +12,14 @@
  * either edge first moves the table sideways by the pixels that show the whole cell. The table is built as
  * S/4HANA 2025 draws ME21N's items (a cell is a text box until clicked); values made up, no SAP data.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/webgui/table-sideways-clip.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/webgui/table-sideways-clip.test.ts
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import type { Action } from "../../src/core/types.js";
-import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiView } from "../../src/webgui/index.js";
-import { fastWebGuiFrame, openTestPage } from "../helpers/shared-chrome.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import type { Action } from "../../../src/core/types.js";
+import { webguiActInFrame, webguiAssessInFrame, webguiLookInFrame, webguiSessionOf, webguiView } from "../../../src/surfaces/webgui/index.js";
+import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const OFF = policyFromEnv({ SAP_WRITE: "off" });

@@ -3,7 +3,7 @@
  * actions: SAP GUI's requests, SAP's answers, and what SAP GUI tells the
  * server about its own window.
  *
- * The decoder (src/diag) reads the screens. This reads the other direction
+ * The decoder (src/surfaces/diag/decoder) reads the screens. This reads the other direction
  * on its own, lightly (client messages are small): a message from SAP GUI
  * either answers a call of the server's control framework (it carries an
  * RFC item, mid-step) or it is a request the user's input made (Enter, a
@@ -36,7 +36,7 @@
  * big-endian). On SAP GUI 8.00, Quartz, 100% it sent 27 and 8, which is
  * the cell measured on screen. Read here for the pixel mapping (geometry.ts).
  */
-import { ID, ITEM, NiFramer, parseMessage } from "../diag/wire.js";
+import { ID, ITEM, NiFramer, parseMessage } from "./decoder/wire.js";
 
 /** Cell size in pixels as SAP GUI reported it. */
 export interface FontCell {

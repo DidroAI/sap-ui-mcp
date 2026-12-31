@@ -8,12 +8,12 @@
 import { afterEach, describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resetMasker } from "../../src/core/mask.js";
+import { resetMasker } from "../../src/mask/mask.js";
 import type { Driver, ODataAnswer, SurfaceName } from "../../src/core/types.js";
 import { type LedgerEntry, ledgerLine, mayHaveWritten } from "../../src/act/ledger.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
 import { staticFacts } from "../../src/record/code-checks.js";
-import { WebDynproDriver } from "../../src/webdynpro/driver.js";
+import { WebDynproDriver } from "../../src/surfaces/webdynpro/driver.js";
 import { connect, expect, OData, Refused } from "../../src/sdk/index.js";
 import { ledgerWithTestSurfaces } from "../../src/sdk/session.js";
 import { FakeSap } from "../helpers/record-fakes.js";
@@ -163,7 +163,7 @@ describe("sap.odata reads from the tab (SAP-49)", () => {
     const moved = await so.get("SalesOrders").catch((x: unknown) => x as Error);
     bunExpect(moved).toBeInstanceOf(Refused);
     bunExpect((moved as Error).message).toMatch(/the tab is at https:\/\/idp\.example\.com now, not at the origin judged\. Nothing was sent/);
-    // SAP's answer to an expired logon: the tab gets it, as Chrome's password prompt is cancelled (browser/odata.ts).
+    // SAP's answer to an expired logon: the tab gets it, as Chrome's password prompt is cancelled (surfaces/browser/odata.ts).
     fake.instead = { status: 401, statusText: "Unauthorized", type: "text/html", body: "<html>Logon</html>" };
     await bunExpect(so.get("SalesOrders")).rejects.toThrow(/SAP answered 401 Unauthorized\. Log on in the tab, then call again/);
     fake.instead = { error: "no answer within 30000 ms" };
@@ -205,7 +205,7 @@ describe("sap.odata reads from the tab (SAP-49)", () => {
     await sap.close();
   });
 
-  test("the Fiori driver reads from its tab as Web GUI's does (test/browser/odata-chrome.test.ts); Web Dynpro's does not", () => {
+  test("the Fiori driver reads from its tab as Web GUI's does (test/surfaces/browser/odata-chrome.test.ts); Web Dynpro's does not", () => {
     bunExpect(typeof FioriDriver.prototype.odataGet).toBe("function");
     bunExpect((WebDynproDriver.prototype as { odataGet?: unknown }).odataGet).toBeUndefined();
   });

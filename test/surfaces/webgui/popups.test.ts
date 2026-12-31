@@ -1,5 +1,5 @@
 /**
- * What the reader says about the window in front (src/webgui/popups.ts), and
+ * What the reader says about the window in front (src/surfaces/webgui/popups.ts), and
  * actions on a control behind a popup, on a synthetic page with Web GUI's
  * markup (a popup window and the layer it draws over the windows behind it).
  *
@@ -7,14 +7,14 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { resolveId } from "../../src/core/ids.js";
-import { ActionError } from "../../src/core/types.js";
-import { webguiLookInFrame } from "../../src/webgui/index.js";
-import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup } from "../../src/webgui/popups.js";
-import { act } from "../../src/webgui/reader.js";
-import { WebGuiSession } from "../../src/webgui/session.js";
-import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
-import { markControl, normalizeLsdata } from "../../src/webgui/page/control.js";
+import { resolveId } from "../../../src/core/ids.js";
+import { ActionError } from "../../../src/core/types.js";
+import { webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
+import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup } from "../../../src/surfaces/webgui/popups.js";
+import { act } from "../../../src/surfaces/webgui/reader.js";
+import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
+import { fastWebGuiSession, openTestPage } from "../../helpers/shared-chrome.js";
+import { markControl, normalizeLsdata } from "../../../src/surfaces/webgui/page/control.js";
 
 const VIEW = [
   "TRANSACTION VL01N  PROGRAM SAPMV50A  SCREEN 1000",
@@ -230,7 +230,7 @@ describe.skipIf(!exe)("actions on a control behind a popup, in a browser", () =>
       expect(r.message).not.toContain("Timeout");
       expect(r.message).not.toContain("read-only");
       // Refused from the view, before any click: a click the popup's layer takes would wait for Playwright's whole
-      // action timeout (10 s, webgui/session.ts) and end in "Timeout" (checked above). The bound is generous for a
+      // action timeout (10 s, surfaces/webgui/session.ts) and end in "Timeout" (checked above). The bound is generous for a
       // busy machine and still below that wait.
       expect(r.ms).toBeLessThan(8000);
     }

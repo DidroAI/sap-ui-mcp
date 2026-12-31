@@ -1,10 +1,10 @@
 /**
- * A classic list (ABAP list) by its rows, as Web GUI takes them (webgui/reader.ts rowCellAction).
+ * A classic list (ABAP list) by its rows, as Web GUI takes them (surfaces/webgui/reader.ts rowCellAction).
  *
  * A list is the user area itself: its cells are controls named by their place only, "usr/lbl[col,row]",
  * "usr/chk[col,row]", with the row counted on the screen. A list keeps title rows at the top of its area and
  * scrolls the lines below them. A row has one number, the one the screen gives it with the list at its top (title
- * rows included; core/rows.ts): the view prints it ("row 27:"), a read of "rows" gives it, and "row" in an action
+ * rows included; view/rows.ts): the view prints it ("row 27:"), a read of "rows" gives it, and "row" in an action
  * takes it, also with the list scrolled (SAP-253). Scrolled to line `first`, row n below the title rows is on screen
  * row n - first. The view writes each cell's column in braces. An agent names a line by the list, "row" and "col"
  * (the number in braces; without it the line's first text): `listAction` turns that into the action on the cell, and
@@ -16,7 +16,7 @@
  * "dblclick usr row 3 col 1" reached SAP GUI as a grid call on the user area (DISP_E_UNKNOWNNAME); "click" and
  * "select" on lbl[1,27] were refused with hints that failed too. Every run ended with dblclick on the cell's id.
  */
-import { type Action, ActionError } from "../core/types.js";
+import { type Action, ActionError } from "../../core/types.js";
 import type { Control, Screen } from "./facts.js";
 import { allControls } from "./resolve.js";
 
@@ -82,7 +82,7 @@ export function screenRowOf(n: number, place: ListPlace | undefined): number | u
 }
 
 /**
- * The title rows a list's screen suggests: the rows on the screen past its page size. A guess (core/rows.ts measures
+ * The title rows a list's screen suggests: the rows on the screen past its page size. A guess (view/rows.ts measures
  * them): blank lines at the bottom of the screen make it too few, a page size one off one too many. Undefined for a
  * user area that is no list or does not scroll.
  */
@@ -93,7 +93,7 @@ export function titleGuess(screen: Screen, area: Control): number | undefined {
 }
 
 /**
- * The title rows measured for the lists of a session (core/rows.ts: a read of "rows", a scroll, an action on a row
+ * The title rows measured for the lists of a session (view/rows.ts: a read of "rows", a scroll, an action on a row
  * off the screen), by the list: its window and user area, the transaction, program and screen, and its window's
  * title. Taken while the list's title rows read as they did when measured: another list there (another report,
  * another customer's header) is measured again. A list whose title area reads otherwise on some pages (FBL5N shows

@@ -1,7 +1,7 @@
 /**
  * Synthetic screens for the guard's tests, and the verdict on an action there with SAP_WRITE=off. SAP GUI scripting's
- * facts are judged by src/sapgui/assess.ts, Web GUI's view text by src/webgui/assess.ts, then decided by
- * src/core/guard.ts. Synthetic: no SAP data.
+ * facts are judged by src/surfaces/sapgui/assess.ts, Web GUI's view text by src/surfaces/webgui/assess.ts, then decided by
+ * src/guard/guard.ts. Synthetic: no SAP data.
  *
  * Three ways the tests write a screen and read a verdict, each kept as the tests wrote it:
  * - btn (text, then tooltip), field, label, win, screen; com and web give [risk, runs]: RUNS or REFUSED.
@@ -9,14 +9,14 @@
  * - tipButton (tooltip, then text), SYSTEM_TOOLBAR and mainScreen build a main window; riskOf and webRisk give the risk.
  * And a Web GUI screen that only displays with its menus (displayView, topMenus, menuAt), judged by judgeMenu.
  */
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Risk } from "../../src/core/types.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 export const off = policyFromEnv({ SAP_WRITE: "off" });
 export const on = policyFromEnv({ SAP_WRITE: "on" });

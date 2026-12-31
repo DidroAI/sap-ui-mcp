@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { Action, Risk } from "../../src/core/types.js";
-import { assess, commitCode, commitWord } from "../../src/sapgui/assess.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { isLogonScreen } from "../../src/core/words.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { vkeyNumber } from "../../src/sapgui/keys.js";
-import { resolve } from "../../src/sapgui/resolve.js";
+import type { Action, Risk } from "../../../src/core/types.js";
+import { assess, commitCode, commitWord } from "../../../src/surfaces/sapgui/assess.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { isLogonScreen } from "../../../src/guard/words.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { vkeyNumber } from "../../../src/core/sapgui-keys.js";
+import { resolve } from "../../../src/surfaces/sapgui/resolve.js";
 import { type Name, screen } from "./fixtures.js";
 
 const TEXTS = "wnd[0]/usr/tabsTAXI_TABSTRIP_HEAD/tabpT\\08/cntlSPLITTER_CONTAINER/shellcont/shell";

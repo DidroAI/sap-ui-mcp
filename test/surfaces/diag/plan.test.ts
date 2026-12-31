@@ -4,11 +4,11 @@
  * SAP. No SAP GUI, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import type { Action } from "../../src/core/types.js";
-import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget, tableCell, withTyped } from "../../src/sapgui-diag/index.js";
-import { cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow } from "../../src/sapgui-diag/geometry.js";
-import { type Geometry, namedControl, planCombo, planGrid, planGridSet, planGridScroll, planPage, planPlain, planTableRow, planToolbar, planTree, position, scrollTarget, VK } from "../../src/sapgui-diag/plan.js";
+import type { Action } from "../../../src/core/types.js";
+import type { DiagControl, DiagElement, DiagScreen, DiagTable, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget, tableCell, withTyped } from "../../../src/surfaces/diag/index.js";
+import { cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow } from "../../../src/surfaces/diag/geometry.js";
+import { type Geometry, namedControl, planCombo, planGrid, planGridSet, planGridScroll, planPage, planPlain, planTableRow, planToolbar, planTree, position, scrollTarget, VK } from "../../../src/surfaces/diag/plan.js";
 
 function el(e: Partial<DiagElement> & { name: string; row: number; col: number }): DiagElement {
   return { kind: "field", text: "", width: 10, input: true, hidden: false, path: [], etype: 130, ...e } as DiagElement;

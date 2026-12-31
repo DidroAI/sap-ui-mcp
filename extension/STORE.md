@@ -104,7 +104,7 @@ local automation (such as Playwright's MCP bridge) follow the same model.
 
 - The unpacked id is `ojokfbbfoignpfeamomeappgfhapehma`, fixed by `key` in
   `manifest.json`. The native helper allows only the ids in `EXTENSION_IDS`
-  (`src/browser/extension/native.ts`).
+  (`src/surfaces/browser/extension/native.ts`).
 - The store's id is `geglpbkaklfpmnbidfcpflegmdkjodkn`, given at the first
   upload (2026-11-25; the private key behind the unpacked id is not kept, so
   the store could not keep that one). It is in `EXTENSION_IDS` too.

@@ -21,7 +21,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { loadTestFilesAsModules } from "../sdk/esm.js";
-import type { WriteMode } from "../core/guard.js";
+import type { WriteMode } from "../guard/guard.js";
 import type { SurfaceName } from "../core/types.js";
 
 /** How a test's `sap` is connected: the `connect()` options a config, project, describe or test may set. */

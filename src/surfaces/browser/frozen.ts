@@ -7,7 +7,7 @@
  * answer clears the mark.
  */
 import type { Frame, Page } from "playwright-core";
-import { type Action, ActionError } from "../core/types.js";
+import { type Action, ActionError } from "../../core/types.js";
 import { within } from "./tab.js";
 
 /**

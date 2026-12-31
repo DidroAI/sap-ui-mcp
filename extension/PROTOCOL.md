@@ -1,7 +1,7 @@
 # Extension ⇄ server protocol
 
 The extension (`extension/`, MV3) and sap-ui-automation talk over one
-WebSocket on 127.0.0.1. The server side is `src/browser/extension/`. This file
+WebSocket on 127.0.0.1. The server side is `src/surfaces/browser/extension/`. This file
 is the contract both sides implement; change both together.
 
 ## Roles

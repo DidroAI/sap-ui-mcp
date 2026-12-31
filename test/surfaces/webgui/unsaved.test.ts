@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Unsaved } from "../../src/webgui/unsaved.js";
+import { Unsaved } from "../../../src/surfaces/webgui/unsaved.js";
 
 const view = (transaction: string, status = "", save = "wnd[0]/tbar[0]/btn[11]  button  Save (Ctrl+S)", screen = "100") =>
   [`TRANSACTION ${transaction}  PROGRAM ZPROG  SCREEN ${screen}  SYSTEM XYZ (100) host`, 'WINDOW wnd[0]  "Synthetic"', save, ...(status ? [`wnd[0]/sbar  status  ${status}`] : [])].filter(Boolean).join("\n");

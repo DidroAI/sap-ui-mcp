@@ -4,7 +4,7 @@
  *
  * SAP GUI connects through a SAProuter on this machine (router.ts): the user
  * puts `/H/127.0.0.1/S/3298` in front of the connection entry's router string.
- * The router passes the traffic on and keeps a copy; src/diag decodes it into
+ * The router passes the traffic on and keeps a copy; src/surfaces/diag/decoder decodes it into
  * the screen SAP sent, with SAP's field names, every row of tables and grids,
  * tree nodes and lists. Nothing is loaded into SAP GUI and scripting may be
  * off. It cannot read a connection encrypted with SNC.
@@ -28,20 +28,20 @@
  * traffic (traffic.ts); pixels and windows are in geometry.ts.
  */
 import type { Server } from "node:net";
-import { ONE_LINE_NOTE, oneLine } from "../core/action.js";
-import { distance, writtenLast } from "../core/ids.js";
-import { containerOf } from "../core/reads.js";
-import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../core/assess-helpers.js";
-import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../core/types.js";
-import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, searchLabel } from "../core/safe-text.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, greyedOut, spaced as clean } from "../core/words.js";
-import { addressSearch, ValueHelpTrail } from "../core/value-help.js";
-import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "../diag/index.js";
-import { notationNote } from "../core/notation.js";
-import { codeRun, type Invoked } from "../core/code-runner.js";
+import { ONE_LINE_NOTE, oneLine } from "../../guard/action.js";
+import { distance, writtenLast } from "../../core/ids.js";
+import { containerOf } from "../../core/reads.js";
+import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../../guard/assess-helpers.js";
+import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../core/types.js";
+import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, searchLabel } from "../../guard/safe-text.js";
+import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, greyedOut, spaced as clean } from "../../guard/words.js";
+import { addressSearch, ValueHelpTrail } from "../../guard/value-help.js";
+import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "./decoder/index.js";
+import { notationNote } from "../../core/notation.js";
+import { codeRun, type Invoked } from "../../guard/code-runner.js";
 import { HostError, MAX_TIMEOUT_MS, powershellExe, PsHost, READ_TIMEOUT_MS } from "../sapgui/host.js";
 import type { Transport } from "../sapgui/facts.js";
-import { noSuchKey, tabKey, vkeyNumber } from "../sapgui/keys.js";
+import { noSuchKey, tabKey, vkeyNumber } from "../../core/sapgui-keys.js";
 import { type Cells, cellMetrics, cellPoint, cellsFromEnv, type HostWindow, pickWindow, type Rect } from "./geometry.js";
 import { type ComboEntry, type ComboHow, type Geometry, lastClickRow, movedAreaRefusal, type Named, namedControl, type Plan, plainMisuse, planCombo, planGrid, planGridScroll, planGridSet, planPage, planFieldTabOn, planPlain, planScreenScroll, planTabOn, planTableRow, planToolbar, planTree, position, sameArea, scrollables, scrolledRows, screenScrolls, scrollTarget, spotOf, type Step, type TreeChange, toolbarControl, toolbarControlOf, readOnlyToolbar, toolbarKey, typeHere, untypedKey, VK, activeWindow } from "./plan.js";
 import { CAPTURE_WARNING, type DecodeHealth, healthOf, type HubOpen, type HubSubscriber, mergeHealth, RouterHub } from "./hub.js";
@@ -51,7 +51,7 @@ import { askRouter, clientName, healthLine, routerAddress, routerChecks, routerI
 import { lookControl } from "./rows.js";
 import { MAYBE_REQUEST_MS, Traffic, type WaitOptions, waitNote, waitOptions } from "./traffic.js";
 import { fileURLToPath } from "node:url";
-import { masker } from "../core/mask.js";
+import { masker } from "../../mask/mask.js";
 
 /** With a list there is no picture: this method has no rectangles to box a listed field with. */
 export const DIAG_MASK_REFUSAL =
@@ -108,7 +108,7 @@ const SCREEN_CHANGED =
 /**
  * A value help's "Restrict Value Range" (F4's search criteria): the value help's program (SAPLSDH4) or its "Maximum No. of
  * Hits" field (DDSHF4CTRL-MAXRECORDS). It lists the search help's fields ("Deletion flag"), each with a "Multiple selection"
- * button: they name what to search by, they ask nothing. The scripting surface's rule (sapgui/assess.ts valueHelpCriteria).
+ * button: they name what to search by, they ask nothing. The scripting surface's rule (surfaces/sapgui/assess.ts valueHelpCriteria).
  */
 const valueHelpCriteria = (w: DiagWindow) => w.program === "SAPLSDH4" || w.elements.some((e) => e.name === "DDSHF4CTRL-MAXRECORDS");
 
@@ -156,7 +156,7 @@ export type DiagContext = {
   after?: "menu-leave";
   /** Tab or Shift+Tab was sent since SAP's last screen: SAP GUI's cursor may be on any Tab stop, a push button too. */
   tabbed?: boolean;
-  /** The top popup was opened by a value help (F4): the driver's trail says so (core/value-help.ts ValueHelpTrail). */
+  /** The top popup was opened by a value help (F4): the driver's trail says so (guard/value-help.ts ValueHelpTrail). */
   fromF4?: boolean;
 };
 
@@ -232,7 +232,7 @@ function offPopup(off: { text: string; taken?: true }): string {
 
 /**
  * The active popup asks only whether to throw unsaved input away ("Exit Editing" / "Data will be lost."): no answer
- * writes. The scripting surface's rule (sapgui/assess.ts discardQuestion): answer buttons in its body, and no question
+ * writes. The scripting surface's rule (surfaces/sapgui/assess.ts discardQuestion): answer buttons in its body, and no question
  * that saves, posts... or logs off.
  */
 function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
@@ -244,7 +244,7 @@ function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
 /**
  * A message popup (an error, warning or information in a popup): message lines and nothing to fill in or
  * press in its body, and no commit word. Its Enter only acknowledges the message, also when SAP GUI labels
- * it "Confirm": the rule of the scripting and Web GUI surfaces (sapgui/assess.ts isMessagePopup).
+ * it "Confirm": the rule of the scripting and Web GUI surfaces (surfaces/sapgui/assess.ts isMessagePopup).
  */
 function messagePopup(w: DiagWindow): boolean {
   if (!w.modal || w.tables.length || w.controls.length || w.tabstrips.length || w.list?.rows.length) return false;
@@ -286,7 +286,7 @@ function enterNamesHold(w: DiagWindow, language: string | undefined, ctx: DiagCo
 }
 
 /**
- * The address search a value help opened before its hit list (core/value-help.ts, SAP-208): opened by F4 (the driver's
+ * The address search a value help opened before its hit list (guard/value-help.ts, SAP-208): opened by F4 (the driver's
  * trail, `ctx.fromF4`), a title that searches, only address search fields as its input, and no button, table, list or
  * control in it. Its Enter runs the search.
  */
@@ -313,8 +313,8 @@ export function rowControl(s: DiagScreen, action: Action): Named | undefined {
 }
 
 /**
- * A main screen that only displays: its title says so (core/words.ts displayScreen) and it offers no Save. The
- * scripting surface's rule (sapgui/assess.ts isDisplayScreen): its buttons move to other views.
+ * A main screen that only displays: its title says so (guard/words.ts displayScreen) and it offers no Save. The
+ * scripting surface's rule (surfaces/sapgui/assess.ts isDisplayScreen): its buttons move to other views.
  */
 function displayOnly(s: DiagScreen): boolean {
   const main = s.windows[0];
@@ -341,7 +341,7 @@ function actedOn(s: DiagScreen, action: Action, found: Target | undefined): Targ
 /**
  * The ABAP Debugger (the new one, RSTPDAMAIN, or the classic one, SAPMSSY3, in the debugged session's window): read,
  * never driven, with writes on or off, as in Web GUI. Enter, F8, a value typed into a variable or the Script tab change
- * what the stopped step saves, and this method has no allow list for them (sapgui/debugger.ts is scripting's).
+ * what the stopped step saves, and this method has no allow list for them (surfaces/sapgui/debugger.ts is scripting's).
  */
 export const DIAG_IN_DEBUGGER =
   "This is the ABAP Debugger: on the DIAG method the agent only reads it (sap_look); the user steps it in SAP GUI. Tell them what you see; they continue (F8) or exit it.";
@@ -352,17 +352,17 @@ function inDebugger(s: DiagScreen): boolean {
 
 export function assessDiag(s: DiagScreen, action: Action, found?: Target, ctx: DiagContext = {}): Assessment {
   if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
-  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): core/code-runner.ts.
+  // Execute on a screen that runs the code the user names (SE38, SA38, SE37's test screen...): guard/code-runner.ts.
   const inv = invokedDiag(s, action, actedOn(s, action, found));
   const run = codeRun({ tcode: s.session.tcode, program: s.windows[0]?.program }, action, inv);
   if (run) return run;
   const a = withEditing(judgeDiag(s, action, found, ctx), editingDiag(s));
-  // A refusal on a popup says to close it first: SAP takes no command while it is open (core/guard.ts decide).
+  // A refusal on a popup says to close it first: SAP takes no command while it is open (guard/guard.ts decide).
   const w = activeWindow(s);
   return a.risk === "commit" && (w.modal || w.index > 0) ? { ...a, popup: clean(w.title) } : a;
 }
 
-/** What an action invokes, for core/code-runner.ts: a key (a menu entry runs with its key), a toolbar key, a button. */
+/** What an action invokes, for guard/code-runner.ts: a key (a menu entry runs with its key), a toolbar key, a button. */
 function invokedDiag(s: DiagScreen, action: Action, target: Target | undefined): Invoked | undefined {
   const w = activeWindow(s);
   const main = w.index === 0 && !w.modal;
@@ -397,7 +397,7 @@ function invokedDiag(s: DiagScreen, action: Action, target: Target | undefined):
 /**
  * Does the main window hold a document or input open for change (Assessment.editing)? Save is among its active keys,
  * on a screen that is no selection screen and runs no report (Execute, F8, in the application toolbar). The scripting
- * surface's rule (sapgui/assess.ts editing). Undefined when the keys were not read whole.
+ * surface's rule (surfaces/sapgui/assess.ts editing). Undefined when the keys were not read whole.
  */
 function editingDiag(s: DiagScreen): boolean | undefined {
   const main = s.windows[0];
@@ -425,7 +425,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     if (n === 15 && logoffMenu) return ending(`${named}: Log off (Shift+F3 on SAP Easy Access)`, k ? commitWord(k.text, k.tooltip) : undefined);
     if (SAVE_VKEYS.has(n)) return commit(`${how}: Save (Ctrl+S)`);
     // Enter presses the push button SAP put the cursor on (a popup's default answer): judged as pressing it when
-    // that writes, never as safer (the scripting surface's rule, sapgui/assess.ts assessFocus).
+    // that writes, never as safer (the scripting surface's rule, surfaces/sapgui/assess.ts assessFocus).
     const pushes = (e: DiagElement) => !e.hidden && (e.kind === "button" || (e.kind === "other" && !!e.fcode));
     const f = n === 0 && cursor ? w.elements.find((e) => pushes(e) && atFocus(w, e)) : undefined;
     const pressed = f ? assessButton(f, `${how} with SAP's cursor on the button `) : undefined;
@@ -458,10 +458,10 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
     // The transaction's display/change switch on the application toolbar ("Switch Between Display and Change (F6)" in
-    // BP): it saves nothing, and with unsaved input SAP asks first, a popup judged above (core/safe-text.ts switchesMode).
+    // BP): it saves nothing, and with unsaved input SAP asks first, a popup judged above (guard/safe-text.ts switchesMode).
     const toggle = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
     if (toggle && switchesMode(toggle.text, toggle.tooltip)) return { risk: "navigate", reason: `${named} switches between display and change mode` };
-    // A key's words decide before the key: "Close Period" on F8 is no Execute (core/safe-text.ts).
+    // A key's words decide before the key: "Close Period" on F8 is no Execute (guard/safe-text.ts).
     const outweighs = k ? safeTexts(lang, k.text, k.tooltip) : undefined;
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     // Enter whose words act ("Print (Enter)") is held back, as on SAP GUI; Enter's own names ("Copy", "Adopt") only in a
@@ -476,9 +476,9 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     // the budget or a damaged entry, or a screen read after a loss, proves nothing by a missing key.
     if (!k && n === 8 && w.keysRead && !s.damaged && !s.unread?.some((u) => u.startsWith("menu entries"))) return { risk: "navigate", reason: `${how}: F8 is not active on this screen` };
     // F8 and F2 are the program's own keys: they decide only where the words say no more than their own names, and F8
-    // with no words only on a selection screen (core/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
+    // with no words only on a selection screen (guard/safe-text.ts ownKeyDecides); "Process (F8)" is judged by its words.
     if (SAFE_VKEYS.has(n) && ownKeyDecides(n, selectionScreen(w), k?.text, k?.tooltip)) return { risk: "navigate", reason: named };
-    // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (core/words.ts).
+    // ALV's own totals on a screen of ALV's own program, and a document key of a list that only displays (guard/words.ts).
     // Only a key of the application toolbar (w.toolbar), as on the other surfaces (tbar[1]): not a function key alone.
     const bar = w.modal ? undefined : w.toolbar.find((x) => x.vkey === n);
     if (bar && [bar.text, bar.tooltip].some((t) => alvTotals(w.program, t))) return { risk: "navigate", reason: `${named} totals a column of ALV's list` };
@@ -502,16 +502,16 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitQuestion(s);
     if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
-    // A safe word outweighed: "Close Order", "Refresh and Settle" (core/safe-text.ts, as the other surfaces read it).
+    // A safe word outweighed: "Close Order", "Refresh and Settle" (guard/safe-text.ts, as the other surfaces read it).
     const outweighs = safeTexts(lang, e.text, e.tooltip);
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
     if (means || codeDecides(lang, e.fcode, e.text, e.tooltip)) return { risk: "navigate", reason: named };
     // A search button by its SAP name (BP's locator "Start", BUS_LOCA_SRCH01-GO), unless its text says it acts: the rule of
-    // the scripting and Web GUI surfaces (sapgui/assess.ts), on the id scripting would give it.
+    // the scripting and Web GUI surfaces (surfaces/sapgui/assess.ts), on the id scripting would give it.
     if (e.name && searchButton(`wnd[${w.index}]/usr/btn${e.name}`) && !actWord(...[e.text, e.tooltip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
     // A button of SAP's own that only loads or selects what is shown (SELECT_BUTTONS: MIGO's Execute, ST22's Start).
     if (e.name && !w.modal && selectButton(w.program, e.name, e.text, e.tooltip)) return { risk: "navigate", reason: `${named} loads or selects what the screen shows` };
-    // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (sapgui/assess.ts).
+    // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (surfaces/sapgui/assess.ts).
     if (discardQuestion(s, ctx)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
     if (shows && !actWord(e.text, e.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
@@ -796,7 +796,7 @@ export const otherWindow = (w: { index: number }, id: string): boolean => {
  * - a table cell with a column and a row (`RV45A-MABNR[3,0]`), as SAP GUI
  *   scripting names it: the field's name and the row say which cell it is,
  *   the column index does not. Scripting counts the row from the first row
- *   on show (src/sapgui: "cell ids still count from the first row on
+ *   on show (src/surfaces/sapgui: "cell ids still count from the first row on
  *   screen"), so the table's first row on show is added to it;
  * - a table's own name with a cell's place (`TC_ITEMS[1,0]`): the cell at
  *   that column (as the table shows them) and row on show; a grid's with
@@ -1456,7 +1456,7 @@ export class DiagDriver implements Driver {
   /** The step at which an input of the agent put SAP GUI's keyboard focus into a field (`judging`). */
   private cursorMoved: { step: number; mode: number } | undefined;
 
-  /** Which popups a value help (F4) opened: judged in `assess`, told each act (core/value-help.ts). */
+  /** Which popups a value help (F4) opened: judged in `assess`, told each act (guard/value-help.ts). */
   private readonly valueHelp = new ValueHelpTrail();
   /** The top popup at the last judgement was opened by a value help (DiagContext fromF4). */
   private fromF4 = false;
@@ -1464,7 +1464,7 @@ export class DiagDriver implements Driver {
   async assess(given: Action): Promise<Assessment> {
     const s = this.judging(this.screen());
     if (inDebugger(s)) throw new ActionError(DIAG_IN_DEBUGGER);
-    // The top popup a value help (F4) opened: its address search takes Enter as a search (core/value-help.ts, SAP-208).
+    // The top popup a value help (F4) opened: its address search takes Enter as a search (guard/value-help.ts, SAP-208).
     const w = activeWindow(s);
     this.fromF4 = this.valueHelp.look(w.modal || w.index > 0 ? { window: w.index, title: w.title } : undefined);
     this.judged = { action: JSON.stringify(given), step: this.conn.steps.get(this.mode) ?? 0 };

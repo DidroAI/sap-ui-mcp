@@ -8,8 +8,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createServer } from "node:http";
 import type { Page } from "playwright-core";
-import type { ExtensionRelay } from "../../../src/browser/extension/relay.js";
-import { ExtensionInChromium, GONE, PASSWORD, refusal, WEBGUI } from "../../helpers/extension-in-chromium.js";
+import type { ExtensionRelay } from "../../../../src/surfaces/browser/extension/relay.js";
+import { ExtensionInChromium, GONE, PASSWORD, refusal, WEBGUI } from "../../../helpers/extension-in-chromium.js";
 
 /** Chrome for Testing or Chromium: see test/helpers/extension-in-chromium.ts. */
 const exe = process.env.SAP_TEST_CHROME;

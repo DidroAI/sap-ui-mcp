@@ -4,10 +4,10 @@
  * page, or a tab that does not answer). Synthetic facts and tabs.
  */
 import { describe, expect, test } from "bun:test";
-import { isLaunchpadUrl, isWebguiUrl } from "../../src/browser/classify.js";
-import { pickEntry } from "../../src/fiori/driver.js";
-import { sessionOf } from "../../src/fiori/session.js";
-import type { Ui5Info } from "../../src/fiori/page/shell.js";
+import { isLaunchpadUrl, isWebguiUrl } from "../../../src/surfaces/browser/classify.js";
+import { pickEntry } from "../../../src/surfaces/fiori/driver.js";
+import { sessionOf } from "../../../src/surfaces/fiori/session.js";
+import type { Ui5Info } from "../../../src/surfaces/fiori/page/shell.js";
 
 const info = (more: Partial<Ui5Info> = {}): Ui5Info => ({ ui5: true, launchpad: true, title: "Manage Things", sources: {}, ...more });
 
@@ -77,8 +77,8 @@ describe("fiori sessions", () => {
 });
 
 describe("FIORI-12: a tab at a launchpad address that shows no launchpad", () => {
-  const { PendingTab, pendingSession } = require("../../src/fiori/pending.js") as typeof import("../../src/fiori/pending.js");
-  const { ActionError } = require("../../src/core/types.js") as typeof import("../../src/core/types.js");
+  const { PendingTab, pendingSession } = require("../../../src/surfaces/fiori/pending.js") as typeof import("../../../src/surfaces/fiori/pending.js");
+  const { ActionError } = require("../../../src/core/types.js") as typeof import("../../../src/core/types.js");
   /** A tab whose page answers `facts`, or never answers. */
   const tab = (facts: { title: string; password: boolean; text: string } | "never") =>
     ({

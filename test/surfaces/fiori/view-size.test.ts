@@ -7,20 +7,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { idOn } from "../../src/act/batch.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { diffViews } from "../../src/core/diff.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { searchView } from "../../src/core/query.js";
-import { cutFull, FULL_CAP } from "../../src/core/reads.js";
-import { viewHandles } from "../../src/fiori/risk.js";
-import { createServer } from "../../src/mcp/server.js";
-import { surfaceOf } from "../contract/contract.js";
-import { openFiori } from "../contract/methods/fiori.js";
-import { ORDER_EN } from "../contract/scenario.js";
-import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { idOn } from "../../../src/act/batch.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import { diffViews } from "../../../src/view/diff.js";
+import { decide, policyFromEnv } from "../../../src/guard/guard.js";
+import { searchView } from "../../../src/view/query.js";
+import { cutFull, FULL_CAP } from "../../../src/core/reads.js";
+import { viewHandles } from "../../../src/surfaces/fiori/risk.js";
+import { createServer } from "../../../src/mcp/server.js";
+import { surfaceOf } from "../../contract/contract.js";
+import { openFiori } from "../../contract/methods/fiori.js";
+import { ORDER_EN } from "../../contract/scenario.js";
+import { FakeControl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
+import { ui5Control } from "../../../src/surfaces/fiori/page/control.js";
+import { ui5Look } from "../../../src/surfaces/fiori/page/look.js";
 
 afterEach(removePage);
 

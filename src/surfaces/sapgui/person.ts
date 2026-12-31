@@ -12,9 +12,9 @@
  * SAP GUI records one window, the session it was started in: what is done in another (/o<transaction>, System >
  * Create Session) is in no script. Stop says so and names the window (SAP-67 S): nothing polls SAP GUI meanwhile.
  */
-import { type ObservedStep, type PersonWatcher, RecordingLost, type Risk } from "../core/types.js";
-import type { Step } from "../screen/format.js";
-import { masker } from "../core/mask.js";
+import { type ObservedStep, type PersonWatcher, RecordingLost, type Risk } from "../../core/types.js";
+import type { Step } from "../../view/format.js";
+import { masker } from "../../mask/mask.js";
 import type { RecordStart, RecordStop, SessionFacts, SessionsFacts } from "./facts.js";
 import { HostError } from "./host.js";
 
@@ -58,7 +58,7 @@ const leftText = (file: string) => `The raw script could not be deleted, and may
 /** `over`: SAP GUI's recorder is off, after a stop (its host may be closed then). */
 export async function watchSapGui(ask: Ask, explain: (e: unknown) => Error, look: () => Promise<string>, on: (step: ObservedStep) => void | Promise<void>, over: () => Promise<void> = async () => {}): Promise<PersonWatcher> {
   // Loaded here and not at the top: record/ imports this folder. Before the recorder is on, so that stop cannot fail on it.
-  const { importVbs, scriptText } = await import("../record/import-vbs.js");
+  const { importVbs, scriptText } = await import("../../record/import-vbs.js");
   // The windows open before: one opened since is one the recorder does not see.
   const before = await sessionsNow(ask);
   let file: string;

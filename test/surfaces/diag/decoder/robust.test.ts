@@ -1,17 +1,17 @@
 /**
  * The decoder on damaged and unusual traffic: lost and garbled bytes, joining
  * in the middle, odd chunking, several modes, large messages, and a fuzz run.
- * All streams are synthetic (test/diag/build.ts).
+ * All streams are synthetic (test/surfaces/diag/decoder/build.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { MAX_OBJECTS } from "../../src/diag/budget.js";
-import { MAX_DEPTH } from "../../src/diag/classic.js";
-import type { Controls } from "../../src/diag/controls.js";
-import { DiagDecoder, MAX_HELD } from "../../src/diag/decoder.js";
-import type { DiagScreen } from "../../src/diag/screen.js";
-import { diagView } from "../../src/diag/view.js";
-import { NiFramer } from "../../src/diag/wire.js";
-import { cpuMs } from "../helpers/cpu.js";
+import { MAX_OBJECTS } from "../../../../src/surfaces/diag/decoder/budget.js";
+import { MAX_DEPTH } from "../../../../src/surfaces/diag/decoder/classic.js";
+import type { Controls } from "../../../../src/surfaces/diag/decoder/controls.js";
+import { DiagDecoder, MAX_HELD } from "../../../../src/surfaces/diag/decoder/decoder.js";
+import type { DiagScreen } from "../../../../src/surfaces/diag/decoder/screen.js";
+import { diagView } from "../../../../src/surfaces/diag/decoder/view.js";
+import { NiFramer } from "../../../../src/surfaces/diag/decoder/wire.js";
+import { cpuMs } from "../../../helpers/cpu.js";
 import { areaLevel, areaName, END, elem, elementList, idItem, keys, menus, message, Queue, RESET, rfcCall, rfcItem, screenHead, sessionInfo, tableControl, title, windowStart } from "./build.js";
 
 type Rec = [0 | 1, Buffer];
@@ -634,7 +634,7 @@ describe("the NI framer", () => {
 });
 
 test("doctor counts what the decoders could not read", async () => {
-  const { decodingCheck } = await import("../../src/sapgui-diag/index.js");
+  const { decodingCheck } = await import("../../../../src/surfaces/diag/index.js");
   expect(decodingCheck([])).toBeUndefined();
   const fine = feed(SESSION).decoder;
   expect(decodingCheck([{ decoder: fine }])).toEqual({ ok: true, check: "DIAG decoding", detail: "no traffic lost; everything read" });

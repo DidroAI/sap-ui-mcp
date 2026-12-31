@@ -10,25 +10,25 @@
  * - Release holds the page in the click's own handler: the click does not come back (Playwright's 8 s);
  * - the note field is a draft's: Tab ends it, and its change holds the page (a draft's PATCH), so the Tab does not come back.
  *
- *   SAP_TEST_CHROME=/path/to/chrome bun test test/fiori/frozen-tab-chrome.test.ts
+ *   SAP_TEST_CHROME=/path/to/chrome bun test test/surfaces/fiori/frozen-tab-chrome.test.ts
  */
 import { describe, expect } from "bun:test";
 import { test as bunTest } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { BrowserContext, Frame, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import type { Driver, SessionInfo, Surface } from "../../src/core/types.js";
-import { actionLabel, inputNotPerformed, inputReached } from "../../src/browser/frozen.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import { connect } from "../../src/sdk/index.js";
-import { ledgerWithTestSurfaces } from "../../src/sdk/session.js";
-import { frozenAt } from "../../src/webgui/session.js";
-import { concurrentTests } from "../helpers/concurrent.js";
-import { openTestPage } from "../helpers/shared-chrome.js";
-import { tempDirs } from "../helpers/tmp.js";
-import { sapRequest } from "../../src/fiori/requests.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../../src/guard/action.js";
+import type { Driver, SessionInfo, Surface } from "../../../src/core/types.js";
+import { actionLabel, inputNotPerformed, inputReached } from "../../../src/surfaces/browser/frozen.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
+import { connect } from "../../../src/sdk/index.js";
+import { ledgerWithTestSurfaces } from "../../../src/sdk/session.js";
+import { frozenAt } from "../../../src/surfaces/webgui/session.js";
+import { concurrentTests } from "../../helpers/concurrent.js";
+import { openTestPage } from "../../helpers/shared-chrome.js";
+import { tempDirs } from "../../helpers/tmp.js";
+import { sapRequest } from "../../../src/surfaces/fiori/requests.js";
 
 const tmp = tempDirs();
 const exe = process.env.SAP_TEST_CHROME;

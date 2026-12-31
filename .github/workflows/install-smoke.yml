@@ -37,9 +37,9 @@ on:
       - native-host/**
       - src/cli.ts
       - src/cli/**
-      - src/browser/launch.ts
-      - src/browser/chrome.ts
-      - src/browser/extension/native.ts
+      - src/surfaces/browser/launch.ts
+      - src/surfaces/browser/chrome.ts
+      - src/surfaces/browser/extension/native.ts
       - src/mcp/http.ts
       - Dockerfile
       - docker/**
