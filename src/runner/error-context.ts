@@ -253,7 +253,7 @@ export interface ReplayRun {
  * (given, or captured before the failure, which a run resumed after it does not capture again). A secret is <value>.
  */
 function replayFlags(test: SapTest, r: ReplayResult, run: ReplayRun): string {
-  // The result has a secret as *** (replay.ts finish: a secret variable, or one whose name looks secret), "" when not given.
+  // The result has a secret as *** (replay/end.ts finish: a secret variable, or one whose name looks secret), "" when not given.
   const secret = (k: string, v: string) => test.variables[k]?.secret === true || v === "***";
   const vars = Object.entries(r.variables ?? {})
     .filter(([k, v]) => k in test.variables && (secret(k, v) ? v !== "" : v !== test.variables[k]?.value))

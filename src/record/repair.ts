@@ -182,7 +182,7 @@ const deedOf = (action: NormalizedAction, screen: ParsedScreen | undefined): str
 /** The driver's error says that nothing of the action was sent: its control is not there (surfaces/webgui/controls.ts noControlAct), SAP GUI has its key off, or the screen moved before it. */
 export const nothingWasSent = (e: unknown): boolean => e instanceof NotRun || (e instanceof ActionError && (/^no control\b/i.test(e.message) || /virtual key is not enabled/i.test(e.message)));
 
-/** What is kept of a step's write from one run to the next (replay.ts SentStep). */
+/** What is kept of a step's write from one run to the next (replay/result.ts SentStep). */
 export interface WriteState {
   waits?: string;
   saved?: true;

@@ -908,7 +908,7 @@ export class Sap {
 
   /**
    * Confirms the popup in front when it only informs (text and a Continue,
-   * no question, no input: the rule a replay uses, record/replay.ts `detour`).
+   * no question, no input: the rule a replay uses, record/replay/popups.ts `detour`).
    * True when it confirmed one; false, pressing nothing, when there is no
    * popup or it asks something.
    */

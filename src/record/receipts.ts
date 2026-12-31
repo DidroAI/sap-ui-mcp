@@ -133,7 +133,7 @@ export async function writeReceipt(state: string, file: string, test: SapTest, r
   const { path, file: full } = await receiptOf(state, file);
   const revision = revisionOf(test);
   const before = verify ? await readAt(path, full, revision) : undefined;
-  // The step the person did, not shown to be saved (replay.ts): the receipt stays PREPARED, to verify again.
+  // The step the person did, not shown to be saved (replay/checks.ts): the receipt stays PREPARED, to verify again.
   if (verify && (before?.latest.status !== "prepared" || before.latest.prepared !== asked.from || result.aborted || result.steps[0]?.outcome !== "pass")) return;
   // Nor by a run on another system: that says nothing of the PREPARED one.
   const [system, client] = result.system.split("/");

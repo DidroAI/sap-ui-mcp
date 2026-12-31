@@ -546,7 +546,8 @@ Not run:
 | [`src/view/screen.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/view/screen.ts) | reads a screen's facts from its text view; finds a control again |
 | [`src/record/checks.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/checks.ts) | evaluates checks and captures |
 | [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts) | the recorder |
-| [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts) | the replay, its text and JUnit output |
+| [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts) | the replay of one test, or of several in order |
+| [`src/record/replay/`](https://github.com/DidroAI/sap-ui-mcp/tree/main/src/record/replay) | its parts: `run.ts` (what they share), `start.ts`, `step.ts`, `send.ts` (the guard and the driver), `popups.ts`, `match.ts` (the screen against the recorded one), `checks.ts`, `end.ts`, `result.ts` and `report.ts` (its text and JUnit output) |
 | [`src/record/repair.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/repair.ts) | a repair of one step: its rules, the capture, the proposed test |
 | [`src/mcp/record-tools.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/mcp/record-tools.ts) | `sap_record`, `sap_replay` and `sap_history` |
 | [`src/record/tidy.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/tidy.ts) | tidy (the rules, the log, the TODO list) and `verifyTidy` |

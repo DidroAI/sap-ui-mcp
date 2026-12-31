@@ -107,7 +107,7 @@ const MOD = String.raw`(?:Ctrl|Control|Strg|Shift|Umsch|Alt|Cmd)\s*\+\s*`;
 const KEY = new RegExp(String.raw`\(\s*(?:(?:${MOD})*(?:F\d{1,2}|Enter|Escape|Esc)|(?:${MOD})+[A-Z0-9])\s*\)`, "gi");
 /**
  * A button's name as a person reads it: without its shortcut and the view's notes (greyed out, behind More); a tooltip
- * that says more stays ("Close  (Period close)"), as record/replay.ts shownName reads it.
+ * that says more stays ("Close  (Period close)"), as record/replay/popups.ts shownName reads it.
  */
 const nameOf = (rest: string) =>
   rest
@@ -204,7 +204,7 @@ export function techFields(w: HelpWindow): string {
 
 /** "Technical Information" in the languages the guard reads (guard/words.ts SAFE_LANGUAGES). */
 const TECH = /^(?:technical info(?:rmation)?|technische info(?:rmation(?:en)?)?|informations? techniques?|info(?:rmation)? technique|informaci[oó]n t[eé]cnica|info t[eé]cnica)$/i;
-/** Buttons that only close a window, as record/replay.ts closingButton reads them: never one whose tooltip says more ("Close  (Period close)"). */
+/** Buttons that only close a window, as record/replay/popups.ts closingButton reads them: never one whose tooltip says more ("Close  (Period close)"). */
 const CLOSES = /^(?:cancel|close(?: window)?|abbrechen|(?:fenster )?schlie(?:ß|ss)en|annuler|fermer(?: la fenêtre)?|cancelar|cerrar(?: (?:la )?ventana)?)$/i;
 /** A window's Continue (its Enter): the way out of a help window with F12 off. */
 const CONTINUES = /^(?:continue|ok|weiter|continuer|continuar)$/i;

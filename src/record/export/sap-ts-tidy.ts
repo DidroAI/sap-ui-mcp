@@ -4,7 +4,7 @@
  *   - short ids; numbered buttons (btn[0]) pressed by their label;
  *   - key names (Enter, F8) instead of numbers; key 11 as `sap.save()`;
  *   - what SAP shows for some data only, as conditions: an information
- *     popup (`sap.dismissInfo()`), a screen of replay.ts OPTIONAL_SCREENS
+ *     popup (`sap.dismissInfo()`), a screen of replay/popups.ts OPTIONAL_SCREENS
  *     answered with its neutral button (`if (await sap.at(...))`), a warning
  *     after a save acknowledged with Enter (`sap.save({ acceptWarnings: true })`);
  *   - captures from the status bar as `await expect(sap.status()).capture(re)`;
