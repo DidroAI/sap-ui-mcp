@@ -28,7 +28,7 @@
 import { OPEN_HELP_WDA, WDA_NAME, wdaOfAddress } from "../../guard/action.js";
 import { type Action, ActionError, type Assessment } from "../../core/types.js";
 import { ending } from "../../guard/assess-helpers.js";
-import { commitWord, logoffAnswerWrites } from "../../guard/words.js";
+import { commitWord } from "../../guard/words.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 import { assessPress, logoffAsked, initialScreenForDisplay, initialScreenNotForDisplay, isValueHelp, SEARCH_BUTTON, SEARCH_SID, sidTail, type WdaContext } from "./risk.js";
 import { wdaFind } from "./view.js";
@@ -176,7 +176,7 @@ function assessKey(action: Action, page: WdaPage | undefined, ctx: WdaJudgeConte
   const top = page?.windows.filter((w) => w.name !== "main").at(-1);
   const off = top ? logoffAsked(top) : undefined;
   const onAnswer = (k?.name === "enter" || k?.name === "space") && ["button", "link"].includes(focused(page, ctx.focus)?.c.kind ?? "");
-  if (off && !onAnswer && !NO_ANSWER.has(k?.name ?? "")) return ending(`key ${name} on the popup "${off.slice(0, 80)}"`, logoffAnswerWrites(undefined, off));
+  if (off && !onAnswer && !NO_ANSWER.has(k?.name ?? "")) return ending(`key ${name} on the popup "${off.text.slice(0, 80)}"`, off.also);
   if (!k) return unknown(`key ${name} has no button on this screen`);
   const at = focused(page, ctx.focus);
   if (ctx.unreadFloor && !at && k.name !== "tab" && k.name !== "shift+tab")

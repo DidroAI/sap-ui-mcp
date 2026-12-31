@@ -34,7 +34,8 @@ import { containerOf } from "../../core/reads.js";
 import { commit, editingScreen, ending, namesExecute, SCREEN_CODE, withEditing } from "../../guard/assess-helpers.js";
 import { ActionError, type Action, type Assessment, type DoctorCheck, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../core/types.js";
 import { codeDecides, keyActs, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, searchLabel } from "../../guard/safe-text.js";
-import { actWord, alvTotals, asksLogoff, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, greyedOut, spaced as clean } from "../../guard/words.js";
+import { actWord, alvTotals, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, debuggerCommand, debuggerCommandRefusal, discardsInput, displayScreen, documentKey, endsLogon, isDebuggerScreen, isLogonScreen, LOGON_PROGRAM, LOGON_REFUSAL, MENU_PROGRAMS, okcodeKind, optionDialog, SAFE_VKEYS, screenFunctionCode, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, viewDialog, greyedOut, spaced as clean } from "../../guard/words.js";
+import { commitQuestion, declines, discardQuestion, leavesPopup, logoffAlso, logoffAnswer, type LogoffQuestion, logoffQuestion, type PopupFacts } from "../../guard/popup-questions.js";
 import { addressSearch, ValueHelpTrail } from "../../guard/value-help.js";
 import { type DiagControl, DiagDecoder, type SentCell, type DiagElement, type DiagElementScroll, type DiagKey, type DiagScreen, type DiagTable, type DiagWindow, diagView, elementId, menuView, statusLine, tabId } from "./decoder/index.js";
 import { notationNote } from "../../core/notation.js";
@@ -112,19 +113,30 @@ const SCREEN_CHANGED =
  */
 const valueHelpCriteria = (w: DiagWindow) => w.program === "SAPLSDH4" || w.elements.some((e) => e.name === "DDSHF4CTRL-MAXRECORDS");
 
-/** The popup's question, when it asks whether to save, post, delete... */
-function commitQuestion(s: DiagScreen): string | undefined {
-  const w = activeWindow(s);
-  if (!w.modal || valueHelpCriteria(w)) return undefined;
-  if (commitWord(w.title)) return w.title;
-  const buttons = w.elements.some((e) => e.kind === "button");
-  if (!buttons || w.list) return undefined;
-  const text = [w.title, ...popupLines(w)].join(" ");
-  return commitWord(text) ? clean(text) : undefined;
-}
-
 /** What a popup says or asks: its elements but buttons, checkboxes and radio buttons. */
 const popupLines = (w: DiagWindow) => w.elements.filter((e) => e.kind !== "button" && e.kind !== "checkbox" && e.kind !== "radio").map((e) => e.text);
+
+/** The active popup, as the shared rules read it (guard/popup-questions.ts); undefined with no popup open. */
+function popupFacts(s: DiagScreen): PopupFacts | undefined {
+  const w = activeWindow(s);
+  if (!w.modal) return undefined;
+  const choice = (e: DiagElement) => e.kind === "checkbox" || e.kind === "radio";
+  const line = (e: DiagElement) => !e.input && !e.hidden;
+  return {
+    title: w.title,
+    body: w.elements.filter((e) => e.kind !== "button").map((e) => ({ text: clean(e.text), is: choice(e) ? "choice" : line(e) ? "text" : "other" })),
+    answers: w.elements.some((e) => e.kind === "button"),
+    list: !!w.list,
+    criteria: valueHelpCriteria(w),
+    titleAsks: true,
+    lossOnly: true,
+  };
+}
+
+const commitAsked = (s: DiagScreen): string | undefined => {
+  const p = popupFacts(s);
+  return p && commitQuestion(p);
+};
 
 /**
  * What a text that logs off does besides: "Save and Log Off" saves too. Its log-off words are taken out and the rest is
@@ -212,33 +224,23 @@ function lossUnclear(w: DiagWindow, lang: string | undefined): boolean {
  * write, not a log-off); a popup that says unsaved data will be lost and no more (lossUnclear). `also` is what else its
  * Yes does ("Save the changes before you log off?"); `confirm` in the title only asks.
  */
-function logoffQuestion(s: DiagScreen, ctx: DiagContext = {}): { text: string; also?: string; taken?: true } | undefined {
+function logoffAsked(s: DiagScreen, ctx: DiagContext = {}): (LogoffQuestion & { taken?: true }) | undefined {
   const w = activeWindow(s);
-  if (!w.modal) return undefined;
-  const lines = [w.title, ...popupLines(w)];
+  const p = popupFacts(s);
+  if (!p) return undefined;
+  const said = logoffQuestion(p);
+  if (said) return said;
   const lang = s.session.language;
-  const taken = !asksLogoff(...lines, clean(popupLines(w).join(" ")));
-  const also = answerWrites(w.title) ?? besidesLogoff(...popupLines(w));
+  const besides = logoffAlso(p);
   const overMenu = s.windows.length === 2 && menuMain(s);
   const followed = ctx.after === "menu-leave" && overMenu;
-  if (taken && !followed && !(overMenu && !also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
-  return { text: clean(lines.join(" ")), ...(also ? { also } : {}), ...(taken ? { taken: true as const } : {}) };
+  if (!followed && !(overMenu && !besides.also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
+  return { text: clean([w.title, ...popupLines(w)].join(" ")), ...besides, taken: true };
 }
 
 /** Where an answer to a log-off question is: the popup, as the refusal names it. */
 function offPopup(off: { text: string; taken?: true }): string {
   return `on the popup "${off.text.slice(0, 90)}"${off.taken ? ", taken as SAP's Log Off popup (to drop unsaved input instead: Cancel the popup, then okcode /n)" : ""}`;
-}
-
-/**
- * The active popup asks only whether to throw unsaved input away ("Exit Editing" / "Data will be lost."): no answer
- * writes. The scripting surface's rule (surfaces/sapgui/assess.ts discardQuestion): answer buttons in its body, and no question
- * that saves, posts... or logs off.
- */
-function discardQuestion(s: DiagScreen, ctx: DiagContext = {}): boolean {
-  const w = activeWindow(s);
-  if (!w.modal || w.list || commitQuestion(s) || logoffQuestion(s, ctx)) return false;
-  return w.elements.some((e) => e.kind === "button") && discardsInput(w.title, ...popupLines(w));
 }
 
 /**
@@ -445,17 +447,19 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
       const control = w.controls.find((c) => c.kind === "grid" || c.kind === "tree" || c.kind === "toolbar" || c.kind === "html" || c.kind === "other");
       if (control) return commit(`${how} after Tab, with the cursor maybe in the ${control.kind} control ${control.container ?? control.id}, is treated as a write${UNTIL}`);
     }
-    const means = k ? safeWord(lang, k.text) : undefined;
     // A popup that asks to log off, whatever its title: Enter and every key but No, Cancel, Back or Exit log off (one it
     // does not show too: never rated safer), also one labelled Confirm or Accept. No to "Save the changes before you log
     // off?" logs off too, without saving.
-    const off = logoffQuestion(s, ctx);
-    if (off && n !== 12 && n !== 3 && n !== 15 && !/^(cancel|back|exit)$/.test(means ?? "") && (means !== "no" || off.also))
-      return ending(`${named} ${offPopup(off)}`, means === "no" ? undefined : (answerWrites(k?.text, k?.tooltip) ?? off.also));
+    const off = logoffAsked(s, ctx);
+    // Help and Display do not decline here, as on a button: only a key that leaves the popup does. A key's tooltip is not read.
+    const declined = declines({ language: lang, texts: [k?.text], key: n });
+    const leaves = declined === "no" || declined === "leaves";
+    const ends = off && logoffAnswer(off, { language: lang, texts: [k?.text, k?.tooltip] }, leaves ? declined : undefined);
+    if (off && ends) return ending(`${named} ${offPopup(off)}`, ends.writes);
     if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
     if (k && commitWord(k.text, k.tooltip)) return commit(named);
-    const q = n === 0 || (k && !/^(no|cancel|back|exit)$/.test(means ?? "")) ? commitQuestion(s) : undefined;
-    if (q && n !== 12 && n !== 3 && n !== 15) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
+    const q = n === 0 || (k && !leaves) ? commitAsked(s) : undefined;
+    if (q && !leavesPopup(n)) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     if (n === 4 || n === 1) return { risk: "read", reason: n === 4 ? "value help" : "help" };
     // The transaction's display/change switch on the application toolbar ("Switch Between Display and Change (F6)" in
     // BP): it saves nothing, and with unsaved input SAP asks first, a popup judged above (guard/safe-text.ts switchesMode).
@@ -496,12 +500,14 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     if (endsLogon(e.text, e.tooltip)) return ending(named, writes);
     // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (Confirm only
     // answers it). No to "Save the changes before you log off?" logs off too, without saving.
-    const off = logoffQuestion(s, ctx);
-    if (off && !["cancel", "back", "exit", "help", "display"].includes(means ?? "") && (means !== "no" || off.also))
-      return ending(`${named} ${offPopup(off)}`, answerWrites(e.text, e.tooltip) ?? byCode ?? (means === "no" ? undefined : off.also));
+    const popup = popupFacts(s);
+    const off = logoffAsked(s, ctx);
+    const declined = declines({ language: lang, texts: [e.text, e.tooltip] });
+    const ends = off && logoffAnswer(off, { language: lang, texts: [e.text, e.tooltip] }, declined, byCode);
+    if (off && ends) return ending(`${named} ${offPopup(off)}`, ends.writes);
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
-    const q = commitQuestion(s);
-    if (q && !["no", "cancel", "back", "exit", "help", "display"].includes(means ?? "")) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
+    const q = commitAsked(s);
+    if (q && !declined) return commit(`${named} on the popup "${q.slice(0, 90)}"`);
     // A safe word outweighed: "Close Order", "Refresh and Settle" (guard/safe-text.ts, as the other surfaces read it).
     const outweighs = safeTexts(lang, e.text, e.tooltip);
     if (typeof outweighs === "string") return commit(`${named}: ${outweighs}, so it is treated as a write`);
@@ -511,8 +517,8 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     if (e.name && searchButton(`wnd[${w.index}]/usr/btn${e.name}`) && !actWord(...[e.text, e.tooltip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
     // A button of SAP's own that only loads or selects what is shown (SELECT_BUTTONS: MIGO's Execute, ST22's Start).
     if (e.name && !w.modal && selectButton(w.program, e.name, e.text, e.tooltip)) return { risk: "navigate", reason: `${named} loads or selects what the screen shows` };
-    // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (surfaces/sapgui/assess.ts).
-    if (discardQuestion(s, ctx)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
+    // Yes on "Exit Editing" / "Data will be lost.": unsaved input is dropped, nothing is written (guard/popup-questions.ts). Not where the popup is taken as SAP's Log Off popup.
+    if (!off && popup && discardQuestion(popup)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
     if (shows && !actWord(e.text, e.tooltip)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
     return commit(`${named} is not known to be safe, so it is treated as a write`);
   };
@@ -635,7 +641,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
       // A row of a table control or a grid, a tree node by "node": selecting or opening it navigates.
       const n = rowControl(s, action);
       if (n) {
-        if (action.do === "dblclick" && commitQuestion(s)) return commit("a double-click on a popup that asks to save");
+        if (action.do === "dblclick" && commitAsked(s)) return commit("a double-click on a popup that asks to save");
         return { risk: "navigate", reason: `${action.do} on a ${n.kind === "tree" && action.node !== undefined ? "tree node" : "row"}` };
       }
       if (target?.kind === "key") return assessKey(target.key.vkey, `button "${clean(target.key.text)}"`);
@@ -643,7 +649,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
       if (target?.kind === "element" && target.element.kind === "button") return assessButton(target.element, "button ");
       if (target?.kind === "element" || target?.kind === "cell" || target?.kind === "list" || target?.kind === "gridrow" || target?.kind === "node") {
         // A click on a field or a line only moves the cursor; a double-click on a list line chooses it.
-        if (action.do === "dblclick" && commitQuestion(s)) return commit("a double-click on a popup that asks to save");
+        if (action.do === "dblclick" && commitAsked(s)) return commit("a double-click on a popup that asks to save");
         return { risk: "navigate", reason: `${action.do} on ${target.what}` };
       }
       return commit(`${action.do} on something this reader cannot see is treated as a write`);

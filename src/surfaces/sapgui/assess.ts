@@ -28,12 +28,13 @@
  *
  * The tables are in guard/words.ts, shared with the other surfaces.
  */
-import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../../guard/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../../guard/assess-helpers.js";
 import { ActionError, type Action, type Assessment } from "../../core/types.js";
 import { codeRun, type Invoked } from "../../guard/code-runner.js";
+import { commitQuestion, declines, discardQuestion, hitList, IMG_ACTIVITY_CELL, leavesPopup, logoffAnswer, logoffQuestion, opensLockedData, type PopupAnswer, type PopupFacts } from "../../guard/popup-questions.js";
 import { addressSearch } from "../../guard/value-help.js";
 import { codeDecides, keyActs, labelKey, onlyEnterNames, ownKeyDecides, SELECTION_SCREEN_ID, safeTexts, switchesMode, withoutShortcut, searchLabel } from "../../guard/safe-text.js";
-import { actWord, alvTotals, asksLogoff, locksDisplayOnly, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, safeWord, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, besidesLogoff, spaced as clean } from "../../guard/words.js";
+import { actWord, alvTotals, withoutReleaseSettings, bareTcode, cancelEntryTitle, changeTitle, CLOSES_SESSIONS, displayPopupTitle, displayTitle, documentKey, opensObject, commitCode, commitWord, screenCommitWord, continuesOrConfirms, masterViewButton, debuggerCommand, debuggerCommandRefusal, deletesLines, displayScreen, draftDocument, draftEdit, itemViewButton, endsLogon, layoutMenu, MENU_PROGRAMS, monitorButton, okcodeKind, screenFunctionCode, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, safeCode, SAVE_VKEYS, searchButton, selectButton, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, besidesLogoff, spaced as clean } from "../../guard/words.js";
 import type { Control, Screen } from "./facts.js";
 import { noSuchKey, vkeyNumber } from "../../core/sapgui-keys.js";
 import { closestIds, closestText, endsWithId, isTableCell, lastSegment, parentId } from "../../core/ids.js";
@@ -75,11 +76,9 @@ function tooltipKey(b: Control): number | undefined {
 }
 
 
-/** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
-function hitList(w: Screen["windows"][number]): boolean {
-  const usrButton = w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
-  return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
-}
+/** Answer buttons in a popup's body (Yes, No), and list lines or a grid in it. */
+const answersIn = (w: Screen["windows"][number]) => w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
+const listIn = (w: Screen["windows"][number]) => w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || (c.type === "GuiShell" && c.sub === "GridView"));
 
 /**
  * Where Enter's own names (Copy, Adopt) are only Enter: a popup that is a list's view dialog, a hit list, the choice of a
@@ -88,7 +87,7 @@ function hitList(w: Screen["windows"][number]): boolean {
  */
 function enterNamesHold(screen: Screen, win: string): boolean {
   const w = screen.windows.find((x) => x.id === win);
-  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList(w) || displayPopupTitle(screen.language, w.title) || valueHelpAddressSearch(screen, w));
+  return !!w && w.id !== "wnd[0]" && (viewDialog(screen.language, w.title) || optionDialog(screen.language, w.title) || hitList({ answers: answersIn(w), list: listIn(w) }) || displayPopupTitle(screen.language, w.title) || valueHelpAddressSearch(screen, w));
 }
 
 /**
@@ -145,7 +144,6 @@ function valueHelpCriteria(screen: Screen, w: Screen["windows"][number]): boolea
  * double-click, Enter) starts the activity of a row, in its own transaction, where the guard judges again (release
  * check 0.8.2: "Release Strategies" was refused for the word "Release" in its rows). The cells of the active popup.
  */
-const IMG_ACTIVITY_CELL = /\/usr\/tblSAPLDSYHTCODES\/txtI_TSTCT-TTEXT\[\d+,\d+\]$/;
 const imgActivityCells = (screen: Screen): Control[] => screen.windows.find((x) => x.id === screen.activeWindow && x.id !== "wnd[0]")?.controls.filter((c) => IMG_ACTIVITY_CELL.test(c.id)) ?? [];
 
 /**
@@ -168,32 +166,42 @@ function imgActivityChoice(screen: Screen, how: string, chosen?: Control): Asses
   return { risk: "navigate", reason: `${how} starts ${chosen ? `the IMG activity "${short(clean(chosen.text))}"` : "an IMG activity"}, in its own transaction, where each action is judged again` };
 }
 
-/** The question of the active popup, when it asks whether to save, post, delete... */
-export function commitQuestion(screen: Screen): string | undefined {
+/** Does the popup offer Save, not greyed out? */
+const offersSave = (w: Screen["windows"][number]) =>
+  w.controls.some((c) => {
+    if (c.type !== "GuiButton" || c.changeable === false) return false;
+    const key = buttonKey(c.id) ?? tooltipKey(c);
+    return key !== undefined && SAVE_VKEYS.has(key);
+  });
+
+/** The active popup, as the shared rules read it (guard/popup-questions.ts); undefined with no popup open. */
+function popupFacts(screen: Screen): PopupFacts | undefined {
   const w = screen.windows.find((x) => x.id === screen.activeWindow);
   if (!w || w.id === "wnd[0]") return undefined;
-  // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
-  if (hitList(w)) return undefined;
-  // Nor are a value help's search criteria, whatever its fields are called.
-  if (valueHelpCriteria(screen, w)) return undefined;
-  const usrButton = w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"));
-  // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
-  // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
-  // such as MM03's "Create views selected" asks nothing.
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
-  const view = viewDialog(screen.language, w.title);
   // The IMG's Select Activity popup lists activity names (imgActivityCells): judged when one is chosen (imgActivityChoice).
-  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id)).map((c) => clean(c.text));
-  // A popup titled like the main window carries the transaction's name, not a question.
-  const own = clean(w.title) !== clean(screen.windows.find((x) => x.id === "wnd[0]")?.title);
-  const question = [own ? w.title : "", ...texts].filter(Boolean).join(" ").replace(/\s+/g, " ");
-  const asked = own && commitWord(clean(w.title)) ? clean(w.title) : usrButton && commitWord(question) ? question : undefined;
-  if (!asked) return undefined;
-  // "Cancel Customer / Data will be lost": "cancel" there means "stop editing", and Yes discards input.
-  if (commitWord(asked) === "cancel a document" && commitWord(question) === "cancel a document" && (discardsInput(question) || quitsEditing(question))) return undefined;
-  return asked;
+  const view = viewDialog(screen.language, w.title);
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.id !== w.id && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id));
+  const choice = (c: Control) => c.type === "GuiCheckBox" || c.type === "GuiRadioButton";
+  const line = (c: Control) => c.type === "GuiLabel" || c.type === "GuiTextField";
+  const main = screen.windows.find((x) => x.id === "wnd[0]")?.title;
+  return {
+    title: w.title,
+    ...(main !== undefined ? { screenTitle: main } : {}),
+    // An HTML viewer's text is `other`: scripting does not read it, so it is never what makes a question harmless.
+    body: texts.map((c) => ({ text: clean(c.text), is: choice(c) ? "choice" : line(c) ? "text" : "other" })),
+    answers: answersIn(w),
+    list: listIn(w),
+    criteria: valueHelpCriteria(screen, w),
+    saves: offersSave(w),
+  };
 }
+
+const commitAsked = (screen: Screen): string | undefined => {
+  const p = popupFacts(screen);
+  return p && commitQuestion(p);
+};
 
 /**
  * SAP GUI's "Cancel Entry" popup (POPUP_TO_CONFIRM over SM30's work area, OVA2) whose question sits in an HTML viewer
@@ -211,52 +219,10 @@ function unreadCancelEntry(screen: Screen): boolean {
   return !/\p{N}{3,}/u.test(rest) && !commitWord(rest) && !actWord(rest);
 }
 
-/**
- * Yes in the body of the active popup that says another session locked the data, so it can be displayed only, and asks
- * only whether to display it (guard/words.ts locksDisplayOnly: view maintenance's "Locked Data"), as Web GUI's rule. Only
- * where the question was read: SAP GUI scripting does not read the HTML viewer POPUP_TO_CONFIRM may write it in, and an
- * unread question stays refused. The popup's title names nothing that writes or acts, and it offers no Save.
- */
-function lockedDataYes(screen: Screen, b: Control): boolean {
-  const w = screen.windows.find((x) => x.id === screen.activeWindow);
-  if (!w || w.id === "wnd[0]" || !b.id.startsWith(`${w.id}/usr/`) || commitWord(w.title) || actWord(w.title)) return false;
-  if (!yesText().test(withoutShortcut(b.text).trim() || withoutShortcut(b.tip).trim())) return false;
-  const says = w.controls.filter((c) => c.id !== w.id && c.type !== "GuiButton").map((c) => clean(c.text)).join(" ");
-  if (!locksDisplayOnly(screen.language, says)) return false;
-  return !w.controls.some((c) => {
-    if (c.type !== "GuiButton" || c.changeable === false) return false;
-    const key = buttonKey(c.id) ?? tooltipKey(c);
-    return key !== undefined && SAVE_VKEYS.has(key);
-  });
-}
-
 /** The refusal of Yes (or Enter) on an unread "Cancel Entry" popup: what it is known to ask, and the way out without it. */
 function cancelEntryRefusal(screen: Screen, what: string): string {
   const leave = `/n${screen.transaction ?? ""}`;
   return `${what} was not sent: the popup's question is in an HTML viewer that SAP GUI scripting cannot read, so what it answers is not known. In view maintenance (SM30) this popup asks "Exit editing?", and Yes leaves the entry without saving. To leave without saving: press No (or F12) to close the popup, then {"do":"okcode","value":"${leave}"}. To keep editing: press No.`;
-}
-
-/**
- * The active popup asks whether to log off: SAP's "Log Off" popup, or a question that says so under any title
- * ("Confirm"), answered by buttons in its body or by its keys only. `also` is what else its Yes does ("Save the
- * changes before you log off?").
- */
-function logoffQuestion(screen: Screen): { text: string; also?: string } | undefined {
-  const w = screen.windows.find((x) => x.id === screen.activeWindow);
-  if (!w || w.id === "wnd[0]") return undefined;
-  const lines = [w.title, ...w.controls.filter((c) => c.type !== "GuiButton" && c.type !== "GuiCheckBox" && c.type !== "GuiRadioButton" && c.id !== w.id).map((c) => c.text)];
-  if (!asksLogoff(...lines, lines.join(" "))) return undefined;
-  const also = besidesLogoff(true, ...lines);
-  return { text: clean(lines.join(" ")), ...(also ? { also } : {}) };
-}
-
-/** The active popup asks only whether to throw unsaved input away ("Data will be lost"): no answer writes. */
-function discardQuestion(screen: Screen): boolean {
-  const w = screen.windows.find((x) => x.id === screen.activeWindow);
-  if (!w || w.id === "wnd[0]" || commitQuestion(screen) || logoffQuestion(screen)) return false;
-  if (!w.controls.some((c) => c.type === "GuiButton" && c.id.includes("/usr/"))) return false;
-  const lines = [w.title, ...w.controls.filter((c) => c.type === "GuiLabel" || c.type === "GuiTextField").map((c) => clean(c.text))];
-  return discardsInput(...lines) || quitsEditing(...lines);
 }
 
 /**
@@ -274,15 +240,8 @@ function isMessagePopup(screen: Screen, windowId: string): boolean {
   return lines.length > 0 && !screenCommitWord(clean(w.title), ...lines);
 }
 
-/** Does this button of a popup decline what the popup asks? Cancel by its key, or No, Cancel, Back... by its text. */
-function declines(screen: Screen, b: Control): boolean {
-  // Cancel, Back or Exit, by the button's id or by the key its tooltip names ("Cancel   (F12)").
-  const key = buttonKey(b.id) ?? tooltipKey(b);
-  if (key === 12 || key === 3 || key === 15) return true;
-  const means = safeWord(screen.language, withoutShortcut(b.text), withoutShortcut(b.tip));
-  // "Close Period" or "Print Details" on a popup do more than decline (safeTexts).
-  return (means === "no" || means === "cancel" || means === "back" || means === "exit" || means === "help" || means === "display") && safeTexts(screen.language, b.text, b.tip) === true;
-}
+/** The button pressed, as the shared rules read it: its key is its id's, else the one its label names ("Cancel   (F12)"). */
+const answerOf = (screen: Screen, b: Control): PopupAnswer => ({ language: screen.language, texts: [b.text, b.tip], key: buttonKey(b.id) ?? tooltipKey(b) });
 
 /**
  * A screen that only displays an object, as Web GUI's rule (surfaces/webgui/assess.ts
@@ -320,12 +279,8 @@ function displayPopupEnter(screen: Screen, b: Control): boolean {
   if (!w || commitWord(w.title) || actWord(w.title) || changeTitle(screen.language, w.title) || !isDisplayScreen(screen)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on. Only a field's own label ("lblBKPF-UPDDT" "Last update" beside "txtBKPF-UPDDT") names a field.
-  if (commitQuestion(screen) || popupSays(w, screen.program).some((t) => commitWord(t) || actWord(t))) return false;
-  return !w.controls.some((c) => {
-    if (c.type !== "GuiButton" || c.changeable === false) return false;
-    const key = buttonKey(c.id) ?? tooltipKey(c);
-    return key !== undefined && SAVE_VKEYS.has(key);
-  });
+  if (commitAsked(screen) || popupSays(w, screen.program).some((t) => commitWord(t) || actWord(t))) return false;
+  return !offersSave(w);
 }
 
 /**
@@ -412,11 +367,12 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (endsLogon(b.text, b.tip)) return ending(named, writes);
   // A popup that asks to log off, whatever its title ("Confirm"): every answer but No, Cancel, Back... logs off.
   // No to "Save the changes before you log off?" logs off too, without saving.
-  const off = b.id.startsWith(`${screen.activeWindow}/`) ? logoffQuestion(screen) : undefined;
-  if (off) {
-    const no = declines(screen, b) && safeWord(screen.language, withoutShortcut(b.text), withoutShortcut(b.tip)) === "no";
-    if (!declines(screen, b) || (no && off.also)) return ending(`"${shown(b)}" on the popup "${short(off.text)}"`, writes ?? (no ? undefined : off.also));
-  }
+  const popup = b.id.startsWith(`${screen.activeWindow}/`) ? popupFacts(screen) : undefined;
+  const answer = answerOf(screen, b);
+  const declined = declines(answer);
+  const off = popup && logoffQuestion(popup);
+  const ends = off && logoffAnswer(off, answer, declined, key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined);
+  if (off && ends) return ending(`"${shown(b)}" on the popup "${short(off.text)}"`, ends.writes);
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} (Save)`);
   const win = /^(wnd\[\d+\])\//.exec(b.id)?.[1] ?? "";
   if (buttonKey(b.id) === 0 && isMessagePopup(screen, win)) return { risk: "navigate", reason: `${named} acknowledges the message` };
@@ -435,13 +391,13 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   // Choose (F2) or Enter on the IMG's Select Activity popup: every row counts, the cursor's is not known (imgActivityChoice).
   const activity = b.id.startsWith(`${screen.activeWindow}/`) && (key === 2 || key === 0) ? imgActivityChoice(screen, named) : undefined;
   if (activity?.risk === "commit") return activity;
-  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (lockedDataYes).
-  if (lockedDataYes(screen, b)) return { risk: "navigate", reason: `${named} opens data another session locked, for display only` };
-  const question = commitQuestion(screen);
+  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (opensLockedData).
+  if (popup && b.id.includes("/usr/") && opensLockedData(popup, answer)) return { risk: "navigate", reason: `${named} opens data another session locked, for display only` };
+  const question = popup && commitQuestion(popup);
   // "Delete the item?" on the first popup over a new, unsaved document (deletesLines).
-  if (question && screen.activeWindow === "wnd[1]" && b.id.startsWith("wnd[1]/") && !declines(screen, b) && deletesLines(screen.language, popupText(screen, "wnd[1]")) && draftScreen(screen))
+  if (question && screen.activeWindow === "wnd[1]" && !declined && deletesLines(screen.language, popupText(screen, "wnd[1]")) && draftScreen(screen))
     return { risk: "navigate", reason: `"${shown(b)}" on the popup "${short(question)}" deletes a line of the new document, which is not saved yet` };
-  if (question && b.id.startsWith(`${screen.activeWindow}/`) && !declines(screen, b)) {
+  if (question && !declined) {
     if (endsLogon(question)) return closes(`"${shown(b)}" on the popup "${short(question)}"`);
     const a = commit(`"${shown(b)}" on the popup "${short(question)}"`);
     return unreadCancelEntry(screen) ? { ...a, refusal: cancelEntryRefusal(screen, `"${shown(b)}" on the popup "${short(question)}"`) } : a;
@@ -487,7 +443,7 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   if (goes) return { risk: "navigate", reason: `${named} goes to transaction ${goes}, where each action is judged again` };
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (searchButton(b.id) && !actWord(...[b.text, b.tip].map(searchLabel))) return { risk: "navigate", reason: `${named} starts a search` };
-  if (b.id.startsWith(`${screen.activeWindow}/`) && discardQuestion(screen)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
+  if (popup && discardQuestion(popup)) return { risk: "navigate", reason: `${named} on a popup that asks whether to discard unsaved input` };
   if (displayButton(screen, b)) return { risk: "navigate", reason: `${named} on a screen that only displays` };
   const twin = mainTwin(screen, b);
   if (twin && displayButton(screen, twin)) return { risk: "navigate", reason: `${named} repeats the button of a screen that only displays` };
@@ -678,9 +634,10 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
     if (a.risk === "commit") return a;
   }
   // A popup that asks to log off, under any title: a key with no button of its own but Cancel, Back or Exit answers it.
-  const off = windowId === screen.activeWindow && !b ? logoffQuestion(screen) : undefined;
-  if (off && n !== 12 && n !== 3 && n !== 15 && n !== 1 && n !== 4) return ending(`${how} on the popup "${short(off.text)}"`, off.also);
-  const question = n === 0 && windowId === screen.activeWindow ? commitQuestion(screen) : undefined;
+  const popup = windowId === screen.activeWindow ? popupFacts(screen) : undefined;
+  const off = popup && !b ? logoffQuestion(popup) : undefined;
+  if (off && !leavesPopup(n) && n !== 1 && n !== 4) return ending(`${how} on the popup "${short(off.text)}"`, off.also);
+  const question = n === 0 && popup ? commitQuestion(popup) : undefined;
   if (question && !endsLogon(question) && unreadCancelEntry(screen)) return { ...commit(`Enter on the popup "${short(question)}"`), refusal: cancelEntryRefusal(screen, `Enter on the popup "${short(question)}"`) };
   if (question) return (endsLogon(question) ? closes : commit)(`Enter on the popup "${short(question)}"`);
   // Enter or F2 on the IMG's Select Activity popup chooses the row of the cursor, which is not known: every row counts.
@@ -1089,7 +1046,7 @@ function judge(screen: Screen, action: Action, target?: Control): Assessment {
     case "dblclick": {
       // A double-click on a row of the IMG's Select Activity popup chooses that row's activity (imgActivityChoice), unless
       // the popup also asks a question.
-      const activity = action.do === "dblclick" && target && !commitQuestion(screen) ? imgActivityChoice(screen, "double-click (F2)", target) : undefined;
+      const activity = action.do === "dblclick" && target && !commitAsked(screen) ? imgActivityChoice(screen, "double-click (F2)", target) : undefined;
       if (activity) return activity;
       // A double-click reaches SAP as F2 (sendsF2): what F2 does on this screen counts first, as for {"do":"key","key":2}.
       const f2 = sendsF2(action, target) ? assessKey(screen, active, 2, "double-click (F2)") : undefined;

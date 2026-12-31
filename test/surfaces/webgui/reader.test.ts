@@ -167,7 +167,7 @@ describe.skipIf(!exe)("Web GUI reader in a browser", () => {
     const f = p.mainFrame();
     const view = (await webguiLookInFrame(f, false))?.split("\n") ?? [];
     expect(view).toContain('wnd[1]/usr/txtZPOP-BELNR  field  Document = "4711"  (read-only)');
-    // Not "Document", the label on its row: the guard reads the popup's question from it (assess.ts commitQuestion).
+    // Not "Document", the label on its row: the guard reads the popup's question from it (guard/popup-questions.ts).
     expect(view).toContain('wnd[1]/usr/txtZPOP-QUESTION  field  Do you want to post the document? = ""  (read-only)');
     expect((await webguiAssessInFrame(f, { do: "press", id: "btnSPOP-OPTION1" })).risk).toBe("commit");
     expect((await webguiAssessInFrame(f, { do: "press", id: "btnSPOP-OPTION2" })).risk).toBe("navigate");

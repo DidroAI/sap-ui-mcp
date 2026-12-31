@@ -15,6 +15,7 @@
  * - Only a key at its end is taken off a label ("Display   (F7)", "Expand Items
  *   Ctrl+F3"). Other text in parentheses is read with the rest: a tooltip there counts.
  */
+import { YES_WORDS } from "./assess-helpers.js";
 import { actWord, commitWord, JOINED_RE, languageCovered, outsidePreview, plainText, safeCode, SAFE_WORDS, SHOW_FIRST_RE, SHOW_LAST_RE, safeMeaning, safeWord, withoutTerms, spaced as clean } from "./words.js";
 
 /** A search button's label without its key ("Start   (F8)") and without "Start" alone, which there only starts the search. */
@@ -324,6 +325,28 @@ function nounPairs(text: string): string {
 
 /** One of these words, whole. */
 const oneOf = (words: string, flags = "iu") => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words})(?![\\p{L}\\p{N}])`, flags);
+
+/** What names SAP or its sessions in a label that leaves them. */
+const SYSTEM_NAMES = new Set("sap|gui|sapgui|system|session|sessions|sitzung|sitzungen|système|sesión|sesiones|sistema".split("|"));
+/** What may stand beside: articles and their like. */
+const ALL_OF_IT = new Set("the|this|your|all|das|die|der|diese|alle|le|la|les|l|cette|toutes|el|las|los|esta|todas".split("|"));
+const UNSAVED_RE = oneOf("without saving|ohne (?:zu )?(?:sichern|speichern)|sans (?:enregistrer|sauvegarder)|sin (?:guardar|grabar)", "giu");
+/**
+ * Does a label say that it leaves SAP or closes its sessions, and nothing else: "Exit SAP", "Close All Sessions",
+ * "System verlassen", "Yes, exit"? Every word is known, in every reading of an "&". For the answers to a question to log
+ * off (guard/popup-questions.ts); elsewhere "Close Session" may close a session of something else.
+ */
+export function leavesSap(text: string | undefined): boolean {
+  const t = withoutShortcut(text);
+  if (!t || labelSaves(text)) return false;
+  return [plainText(t), t.replace(/&/g, " ")].every((r) => {
+    if (exitWord(r) === undefined) return false;
+    const rest = withoutExits(r).replace(UNSAVED_RE, " ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const names = (w: string) => SYSTEM_NAMES.has(w) || YES_WORDS.includes(w);
+    return rest.some(names) && rest.every((w) => names(w) || ALL_OF_IT.has(w));
+  });
+}
+
 /**
  * Verbs that change what they name, no commit words themselves: beside a safe word they decide ("Purge History",
  * "Maintain Status"). Maintaining a list's layouts or variants opens their dialog, where each step is judged. "Pay" before

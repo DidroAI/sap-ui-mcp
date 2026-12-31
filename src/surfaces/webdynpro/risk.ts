@@ -37,10 +37,11 @@
  * - a safe word (Display, Search, Refresh, Back, Help...) in a language the
  *   word table covers: navigate.
  */
-import { VALUE_TEXT, yesText } from "../../guard/assess-helpers.js";
+import { ending, VALUE_TEXT, yesText } from "../../guard/assess-helpers.js";
+import { logoffAnswer, type LogoffQuestion, logoffQuestion } from "../../guard/popup-questions.js";
 import { actsIn, safeTexts, withoutShortcut } from "../../guard/safe-text.js";
 import { type Assessment, ActionError, type Risk } from "../../core/types.js";
-import { asksLogoff, commitBesides, commitWord, displayTitle, dropsSave, endsLogon, languageCovered, logoffAnswerWrites, removesViewCriterion, safeWord } from "../../guard/words.js";
+import { commitBesides, commitWord, displayTitle, endsLogon, languageCovered, removesViewCriterion, safeWord } from "../../guard/words.js";
 import type { WdaControl, WdaPage, WdaWindow } from "./page.js";
 import { closesView } from "../../guard/closes-view.js";
 
@@ -313,11 +314,9 @@ export const RULES: WdaRule[] = [
   { name: "button of a popup that is not known to be safe", risk: "commit", hint: DIALOG_HINT, when: (p) => popup(p) },
 ];
 
-/** The question of a popup when it asks whether to log off: its title and its texts, buttons and links aside. */
-export function logoffAsked(w: WdaWindow): string | undefined {
-  const lines = [w.title, ...w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").map((c) => plain(c.label))];
-  const whole = lines.join(" ").replace(/\s+/g, " ").trim();
-  return asksLogoff(...lines, whole) ? whole : undefined;
+/** A popup's question when it asks whether to log off (guard/popup-questions.ts): its title and its texts, buttons and links aside. */
+export function logoffAsked(w: WdaWindow): LogoffQuestion | undefined {
+  return logoffQuestion({ title: w.title, body: w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").map((c) => ({ text: plain(c.label), is: "text" })), answers: buttonsOf(w).length > 0 });
 }
 
 const label = (p: WdaPress) => `${p.entry ? "menu entry" : p.c.kind} "${p.text}"`;
@@ -348,17 +347,9 @@ export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: W
   // Back ends the logon (guard/words.ts asksLogoff, every surface's rule); one that also saves is refused.
   const off = popup(p) && entry === undefined ? logoffAsked(win) : undefined;
   if (off) {
-    const on = `${label(p)} on the popup "${off.slice(0, 80)}"`;
-    const ends = { risk: "commit" as const, reason: `${on}: ends the logon`, closes: true, rule: "ends the logon" };
-    // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
-    const drops = dropsSave(plain(p.text)) || (declines(p) && meaning(p) === "no");
-    if (drops && (!declines(p) || commitBesides(["log off", "confirm"], off))) return ends;
-    if (!declines(p)) {
-      const writes = logoffAnswerWrites(plain(p.text), off);
-      if (writes)
-        throw new ActionError(`Nothing was done: ${on} would ${writes} and log off at once, and the server lets writing and logging off run only as separate steps. Save on its own first (if writes are allowed), then log off; on a popup, Cancel leaves it.`);
-      return ends;
-    }
+    const on = `${label(p)} on the popup "${off.text.slice(0, 80)}"`;
+    const ends = logoffAnswer(off, { language: ctx.language, texts: [plain(p.text)] }, declines(p) ? (meaning(p) === "no" ? "no" : "leaves") : undefined);
+    if (ends) return { ...ending(on, ends.writes), reason: `${on}: ends the logon`, rule: "ends the logon" };
   }
   if (entry !== undefined) {
     const parent = firstRule({ ...p, text: c.label, entry: false });

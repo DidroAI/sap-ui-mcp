@@ -2,7 +2,8 @@
  * Yes on a popup's question, with writes off: where the question only leaves without saving ("Cancel Entry", "Exit
  * editing?") or only displays ("Locked Data", ST05's "Trace may be incomplete"), Yes runs, or is refused with the way
  * out where the question is not read. A question that names a document, saves, changes data or asks a second thing,
- * and a title that writes, keep it refused. Synthetic screens, built like the ones in the field tests' transcripts.
+ * and a title that writes, keep it refused. Last, the shared rules (src/guard/popup-questions.ts) on every surface
+ * that uses them, each both ways: the answer that reads runs, the one that writes is refused. Synthetic screens, built like the ones in the field tests' transcripts.
  */
 import { describe, expect, test } from "bun:test";
 import { normalizeAction } from "../../src/guard/action.js";
@@ -12,7 +13,10 @@ import { commitWord } from "../../src/guard/words.js";
 import { assess } from "../../src/surfaces/sapgui/assess.js";
 import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
 import { resolve } from "../../src/surfaces/sapgui/resolve.js";
-import { btn, com, label, name, off, on, press, REFUSED, RUNS, screen, web, win } from "../helpers/guard-screens.js";
+import { commitQuestion, declines, discardQuestion, logoffAnswer, logoffQuestion, opensLockedData, type PopupFacts, type PopupLine } from "../../src/guard/popup-questions.js";
+import type { DiagElement, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { btn, com, field, label, name, off, on, press, REFUSED, RUNS, screen, web, win } from "../helpers/guard-screens.js";
 
 // ---- Cancel Entry: Yes leaves the entry without saving ---------------------------------------------------------------
 
@@ -264,5 +268,261 @@ describe("ST05: Yes displays the trace records", () => {
   test("German: the same question runs; a language the words do not cover stays refused", () => {
     expect(web(st05(["Ältere Trace-Sätze fehlen.", "Möchten Sie die vorhandenen Trace-Sätze anzeigen?"]).map((l) => l.replace("Performance Analysis: Trace Display (Main Records)", "Performanceanalyse: Trace anzeigen").replace("button  Yes", "button  Ja")), press("wnd[1]/usr/btnBUTTON_1"), "DE")).toEqual(RUNS);
     expect(web(st05(TRACE), press("wnd[1]/usr/btnBUTTON_1"), "IT")).toEqual(REFUSED);
+  });
+});
+
+// ---- one rule on every surface ---------------------------------------------------------------------------------------
+
+/** A popup over a screen that changes a document: its lines, a field to fill in, a checkbox, the answers in its body. */
+interface Popup {
+  title: string;
+  lines: string[];
+  field?: [label: string, value: string];
+  /** The field stands before the lines, not after them. */
+  fieldFirst?: boolean;
+  box?: string;
+  answers?: string[];
+}
+type Answered = (p: Popup, answer: string) => [string, boolean];
+
+const YES_NO = ["Yes", "No", "Cancel"];
+const at = (p: Popup, answer: string) => (p.answers ?? YES_NO).indexOf(answer) + 1;
+const MAIN = "Change Standard Order 1: Overview";
+const ordered = <T>(p: Popup, lines: T[], field: T[]): T[] => (p.fieldFirst ? [...field, ...lines] : [...lines, ...field]);
+
+const sapGui: Answered = (p, answer) =>
+  com(
+    screen({
+      transaction: "VA02",
+      program: "SAPLSPO1",
+      windows: [
+        win("wnd[0]", MAIN, [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]),
+        win("wnd[1]", p.title, [
+          ...ordered(p, p.lines.map((l, i) => label(`wnd[1]/usr/txtLINE${i}`, l)), p.field ? [label("wnd[1]/usr/lblFIELD", p.field[0]), field("wnd[1]/usr/ctxtFIELD", p.field[1])] : []),
+          ...(p.box ? [{ id: "wnd[1]/usr/chkBOX", type: "GuiCheckBox", name: "BOX", text: p.box, tip: "" } as Control] : []),
+          ...(p.answers ?? YES_NO).map((a, i) => btn(`wnd[1]/usr/btnANSWER${i + 1}`, a)),
+        ]),
+      ],
+    }),
+    press(`wnd[1]/usr/btnANSWER${at(p, answer)}`),
+  );
+
+const webGui =
+  (viewer: boolean): Answered =>
+  (p, answer) =>
+    web(
+      [
+        "TRANSACTION VA02  PROGRAM SAPLSPO1  SCREEN 100  SYSTEM XYZ (100)  USER U",
+        `WINDOW wnd[0]  "${MAIN}"`,
+        "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
+        `WINDOW wnd[1]  "${p.title}"`,
+        ...ordered(p, viewer ? ["wnd[1]/usr/cntlHTML/shell  html-viewer", ...p.lines.map((l) => `  ${l}`)] : p.lines.map((l, i) => `wnd[1]/usr/txtLINE${i}  label  ${l}`), p.field ? [`wnd[1]/usr/ctxtFIELD  field  ${p.field[0]} = "${p.field[1]}"`] : []),
+        ...(p.box ? [`wnd[1]/usr/chkBOX  checkbox  [ ] ${p.box}`] : []),
+        ...(p.answers ?? YES_NO).map((a, i) => `wnd[1]/usr/btnANSWER${i + 1}  button  ${a}`),
+      ],
+      press(`wnd[1]/usr/btnANSWER${at(p, answer)}`),
+    );
+
+const diag: Answered = (p, answer) => {
+  let row = 0;
+  const el = (e: Partial<DiagElement>): DiagElement => ({ kind: "field", name: `E${row}`, text: "", row: ++row, col: 2, width: 40, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
+  const window = (over: Partial<DiagWindow>): DiagWindow =>
+    ({ index: 0, modal: false, title: MAIN, program: "SAPMV45A", dynpro: "0200", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 156 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
+  const elements = [
+    ...ordered(p, p.lines.map((text) => el({ text })), p.field ? [el({ kind: "label", text: p.field[0] }), el({ text: p.field[1], input: true })] : []),
+    ...(p.box ? [el({ kind: "checkbox", text: p.box, input: true })] : []),
+    ...(p.answers ?? YES_NO).map((text, i) => el({ kind: "button", name: `ANSWER${i + 1}`, text, fcode: `OPT${i + 1}`, input: true })),
+  ];
+  const s = { mode: 0, step: 1, session: { system: "XYZ", client: "100", user: "U", language: "EN" }, windows: [window({}), window({ index: 1, modal: true, title: p.title, program: "SAPLSPO1", dynpro: "0100", elements })] } as DiagScreen;
+  const a = normalizeAction({ do: "press", id: `{OPT${at(p, answer)}}` });
+  const r = assessDiag(s, a, resolveTarget(s, a));
+  return [r.risk, decide(off, a, r).run];
+};
+
+const SURFACES: [string, Answered][] = [
+  ["SAP GUI", sapGui],
+  ["Web GUI", webGui(false)],
+  ["Web GUI, the question in an HTML viewer", webGui(true)],
+  ["DIAG", diag],
+];
+
+describe.each(SURFACES)("one rule for a popup's question: %s", (surface, answered) => {
+  const runs = (p: Popup, ...answers: string[]) => {
+    for (const a of answers) expect([p.title, p.lines, a, ...answered(p, a)]).toEqual([p.title, p.lines, a, ...RUNS]);
+  };
+  const refused = (p: Popup, ...answers: string[]) => {
+    for (const a of answers) expect([p.title, p.lines, a, ...answered(p, a)]).toEqual([p.title, p.lines, a, ...REFUSED]);
+  };
+
+  test("a question that saves, posts or deletes: No and Cancel run, every other answer is refused", () => {
+    for (const p of [
+      { title: "Exit", lines: ["Do you want to save the document?"] },
+      { title: "Exit", lines: ["Do you want to save", "the document?"] },
+      { title: "Save Data", lines: ["Is the entry complete?"] },
+      { title: "Information", lines: ["Delete the item?"] },
+    ]) {
+      const more = { ...p, answers: [...YES_NO, "Continue", "OK", "Save"] };
+      runs(more, "No", "Cancel");
+      refused(more, "Yes", "Continue", "OK", "Save");
+    }
+  });
+  // Web GUI's view tells a field's name and value from a line of text; the other surfaces' texts do not say which they are.
+  const named = surface.startsWith("Web GUI");
+  test("a checkbox asks nothing; a field's name does, but where it is known to be one", () => {
+    const views = { title: "Select View(s)", lines: ["Choose the views."], answers: ["Continue", "Cancel"] };
+    runs({ ...views, box: "Create views selected" }, "Continue", "Cancel");
+    runs({ ...views, field: ["Plant", "1000"] }, "Continue", "Cancel");
+    (named ? runs : refused)({ ...views, field: ["Deletion flag", "X"] }, "Continue");
+    refused({ ...views, field: ["Delete the views?", ""] }, "Continue");
+    runs({ ...views, field: ["Delete the views?", ""] }, "Cancel");
+    runs({ ...views, field: ["Deletion flag", "X"] }, "Cancel");
+  });
+  test('a line or a field that ends in "not" takes no write away from the other', () => {
+    const answers = ["Continue", "OK", "Cancel"];
+    for (const fieldFirst of [true, false]) {
+      const value = { title: "Information", lines: ["Status: not"], field: ["Action", "Post"] as [string, string], fieldFirst, answers };
+      (named ? runs : refused)(value, "Continue", "OK");
+      if (named) refused({ ...value, field: ["Post the document?", ""] }, "Continue", "OK");
+      const line = { ...value, lines: ["Post the document?"], field: ["Status", "not"] as [string, string] };
+      refused(line, "Continue", "OK");
+      for (const p of [value, line]) runs(p, "Cancel");
+      runs({ ...value, field: ["Action", "4711"] }, "Continue", "OK", "Cancel");
+    }
+  });
+  test("a button declines only when nothing in its words does more", () => {
+    const p = { title: "Exit", lines: ["Do you want to save the document?"], answers: ["No", "No, do not save", "Close", "Display", "Close Period", "Print Details", "Back to Settle"] };
+    runs(p, "No", "No, do not save", "Close", "Display");
+    refused(p, "Close Period", "Print Details", "Back to Settle");
+  });
+  test("unsaved input that is lost: every answer runs, unless the popup also saves or only a field says so", () => {
+    runs({ title: "Exit Editing", lines: ["Data will be lost."] }, "Yes", "No", "Cancel");
+    refused({ title: "Exit Editing", lines: ["Data will be lost.", "Save the document first?"] }, "Yes");
+    runs({ title: "Exit Editing", lines: ["Data will be lost.", "Save the document first?"] }, "No", "Cancel");
+    // A sentence wrapped over two lines: read as one where a line is known to be no field.
+    (named ? runs : refused)({ title: "Exit", lines: ["Unsaved data will be", "lost."] }, "Yes");
+    refused({ title: "Exit", lines: ["Unsaved data will be", "lost.", "Save the document first?"] }, "Yes");
+    refused({ title: "Information", lines: ["Continue?"], field: ["Reason", "data will be lost"] }, "Yes");
+  });
+  test("a question to log off: No and Cancel run, Yes is refused; No to one that also saves logs off", () => {
+    runs({ title: "Confirm", lines: ["Do you want to exit the system?"] }, "No", "Cancel");
+    refused({ title: "Confirm", lines: ["Do you want to exit the system?"] }, "Yes");
+    refused({ title: "Confirm", lines: ["Save the changes before you exit the system?"] }, "No");
+    runs({ title: "Confirm", lines: ["Save the changes before you exit the system?"] }, "Cancel");
+    refused({ title: "Confirm", lines: ["Do you want to exit the system?"], answers: ["Discard", "Cancel"] }, "Discard");
+  });
+  test('"Cancel ... Data will be lost" discards, where the surface reads the whole popup; a reversal never does', () => {
+    const p = { title: "Cancel Customer", lines: ["Data will be lost."] };
+    // DIAG does not read an HTML viewer, so what else the popup asks is not known there.
+    (surface === "DIAG" ? refused : runs)(p, "Yes");
+    runs(p, "No");
+    refused({ title: "Cancel Document", lines: ["Cancel document 4711?"] }, "Yes");
+  });
+  test("locked data opens for display where the surface has the rule; a deletion beside it is refused", () => {
+    const locked = "The data is locked by user X and can be displayed only.";
+    const p = { title: "Locked Data", lines: [locked, "Do you want to display locked data?"] };
+    (surface === "DIAG" ? refused : runs)(p, "Yes");
+    runs(p, "No");
+    refused({ ...p, lines: [locked, "Do you want to delete the locked data?"] }, "Yes");
+    refused({ ...p, box: "Save my changes first" }, "Yes");
+  });
+});
+
+describe("the shared rules on plain facts", () => {
+  const lines = (is: PopupLine["is"], ...texts: string[]): PopupLine[] => texts.map((text) => ({ text, is }));
+  const facts = (more: Partial<PopupFacts>): PopupFacts => ({ title: "Exit", screenTitle: "Change Order", body: [], answers: true, ...more });
+  const pressed = (text: string, key?: number) => ({ language: "EN", texts: [text], key });
+
+  test("the title: one like the main window's and a hit list's ask nothing, but where every title asks", () => {
+    const create = facts({ title: "Create Customer", screenTitle: "Create Customer", body: lines("text", "Company code") });
+    const hits = facts({ title: "Billing block (1)", body: lines("text", "Release"), list: true, answers: false });
+    expect(commitQuestion({ ...create, title: "Post Document" })).toBe("Post Document");
+    expect(commitQuestion(facts({ title: "Post Document", screenTitle: "Post Document" }))).toBeUndefined();
+    expect(commitQuestion(facts({ title: "Post Document", screenTitle: "Post Document", titleAsks: true }))).toBe("Post Document");
+    expect(commitQuestion(hits)).toBeUndefined();
+    expect(commitQuestion({ ...hits, title: "Items (1)", answers: true })).toContain("Release");
+    expect(commitQuestion({ ...hits, title: "Delete blocks", titleAsks: true })).toBe("Delete blocks");
+  });
+  test("a value help's search criteria ask nothing; the same texts in another popup do", () => {
+    const body = lines("text", "Deletion flag", "Plant");
+    expect(commitQuestion(facts({ body, criteria: true }))).toBeUndefined();
+    expect(commitQuestion(facts({ body }))).toBeDefined();
+  });
+  test("a German line that ends in nicht takes no write away from a field, nor a field from a line", () => {
+    const not = "Eine Lieferung zur Position existiert nicht";
+    for (const is of ["other", "text"] as const) {
+      expect(commitQuestion(facts({ title: "Information", body: [...lines(is, "Löschen"), ...lines("text", not)] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines("text", not), ...lines("other", "Löschen")] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines("other", not), ...lines("text", "Löschen")] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines(is, "Position 10"), ...lines("text", not)] }))).toBeUndefined();
+    }
+    // One sentence over two lines keeps its "not".
+    expect(commitQuestion(facts({ title: "Information", body: lines("text", "Continue without", "saving") }))).toBeUndefined();
+  });
+  test("a question that runs from a line into a field is read in the screen's order", () => {
+    const body = [...lines("text", "Do you want to log"), ...lines("other", "off?"), ...lines("text", "Plant")];
+    expect(logoffQuestion(facts({ title: "Confirm", body }))).toBeDefined();
+    expect(logoffQuestion(facts({ title: "Confirm", body: [body[0]!, body[2]!] }))).toBeUndefined();
+  });
+  test("a field's name asks to write only as a question, its value never; neither makes a question harmless", () => {
+    expect(commitQuestion(facts({ body: lines("name", "Billing block", "Release status") }))).toBeUndefined();
+    expect(commitQuestion(facts({ body: lines("name", "Release the order?") }))).toBeDefined();
+    expect(commitQuestion(facts({ body: lines("value", "Release the order?") }))).toBeUndefined();
+    expect(logoffQuestion(facts({ body: lines("name", "Do you want to log off?") }))).toBeDefined();
+    expect(logoffQuestion(facts({ body: lines("value", "Do you want to log off?") }))).toBeUndefined();
+    for (const is of ["name", "value"] as const) expect(discardQuestion(facts({ body: lines(is, "Exit editing?") }))).toBe(false);
+  });
+  test("a question is quoted without the values of its fields", () => {
+    expect(commitQuestion(facts({ body: [...lines("text", "Post the document?"), ...lines("other", "4711")] }))).toBe("Exit Post the document?");
+  });
+  test("a list, or a text only a field holds, makes nothing a discard", () => {
+    const lost = facts({ body: lines("text", "Data will be lost.") });
+    expect(discardQuestion(lost)).toBe(true);
+    expect(discardQuestion({ ...lost, list: true })).toBe(false);
+    expect(discardQuestion({ ...lost, answers: false })).toBe(false);
+    expect(discardQuestion(facts({ body: lines("other", "Data will be lost.") }))).toBe(false);
+    expect(discardQuestion(facts({ body: lines("text", "Exit editing?") }))).toBe(true);
+    expect(discardQuestion(facts({ body: lines("text", "Exit editing?"), lossOnly: true }))).toBe(false);
+    expect(discardQuestion(facts({ body: lines("other", "Exit editing?") }))).toBe(false);
+  });
+  test("how a button declines: No, a way out by its key or its words, a look; anything else does not", () => {
+    for (const [text, key, how] of [["No", undefined, "no"], ["No", 12, "no"], ["Cancel", undefined, "leaves"], ["", 12, "leaves"], ["", 3, "leaves"], ["", 15, "leaves"], ["Help", undefined, "shows"]] as const)
+      expect([text, key, declines(pressed(text, key))]).toEqual([text, key, how]);
+    for (const [text, key] of [["Yes", undefined], ["", 0], ["", 8], ["Close Period", undefined], ["Weiß nicht", undefined]] as const) expect([text, key, declines(pressed(text, key))]).toEqual([text, key, undefined]);
+  });
+  test("locked data: Yes alone, no Save on offer, a title that does nothing", () => {
+    const p = facts({ title: "Locked Data", body: lines("text", "The data is locked by user X and can be displayed only.", "Do you want to display locked data?") });
+    expect(opensLockedData(p, pressed("Yes"))).toBe(true);
+    expect(opensLockedData(p, { ...pressed("Yes"), texts: ["Yes", "Yes, and save"] })).toBe(false);
+    expect(opensLockedData({ ...p, saves: true }, pressed("Yes"))).toBe(false);
+    expect(opensLockedData({ ...p, title: "Delete Data" }, pressed("Yes"))).toBe(false);
+    expect(opensLockedData(facts({ title: "Locked Data", body: lines("other", ...p.body.map((l) => l.text)) }), pressed("Yes"))).toBe(false);
+  });
+  test("an answer to a log-off question: what it ends, and what it writes besides", () => {
+    const plain = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Do you want to", "log off?") }))!;
+    const saves = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Save the changes before you log off?") }))!;
+    expect([plain.also, saves.also]).toEqual([undefined, "save"]);
+    expect(logoffQuestion(facts({ body: lines("text", "Do you want to save the document?") }))).toBeUndefined();
+    for (const how of ["no", "leaves", "shows"] as const) expect(logoffAnswer(plain, pressed("No"), how)).toBeUndefined();
+    expect(logoffAnswer(plain, pressed("Yes"), undefined)).toEqual({});
+    expect(logoffAnswer(plain, pressed("Confirm"), undefined)).toEqual({});
+    expect(logoffAnswer(saves, pressed("Yes"), undefined)).toEqual({ writes: "save" });
+    expect(logoffAnswer(saves, pressed("Cancel"), "leaves")).toBeUndefined();
+    expect(logoffAnswer(saves, pressed("No"), "no")).toEqual({});
+    expect(logoffAnswer(saves, pressed("Don't Save"), undefined)).toEqual({});
+    expect(logoffAnswer(saves, pressed("Don't Save"), undefined, "save")).toEqual({ writes: "save" });
+    expect(logoffAnswer(plain, pressed("Discard and Post"), undefined)).toEqual({ writes: "post" });
+    // An answer that names more than a way out may write; "Don't Save" drops only a save.
+    expect(logoffAnswer(plain, pressed("Close Period"), undefined)).toEqual({ writes: "do more than answer" });
+    const posts = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Post the document before you log off?") }))!;
+    expect(logoffAnswer(posts, pressed("Don't Save"), undefined)).toEqual({ writes: "post" });
+    expect(logoffAnswer(posts, pressed("No"), "no")).toEqual({});
+  });
+  test("an answer that names SAP or the session as what it leaves only logs off, also on the key of Exit", () => {
+    const plain = logoffQuestion(facts({ title: "Log Off", body: lines("text", "Do you want to log off?") }))!;
+    const saves = logoffQuestion(facts({ title: "Log Off", body: lines("text", "Save the changes before you log off?") }))!;
+    expect(logoffAnswer(plain, pressed("Exit SAP"), "leaves")).toEqual({});
+    expect(logoffAnswer(saves, pressed("Exit SAP"), undefined)).toEqual({ writes: "save" });
+    expect(logoffAnswer(plain, { ...pressed("Exit SAP"), texts: ["Exit SAP", "Close Period"] }, undefined)).toEqual({ writes: "do more than answer" });
+    expect(logoffAnswer(plain, pressed("Exit SAP   (Ctrl+S)"), undefined)).toEqual({ writes: "do more than answer" });
   });
 });
