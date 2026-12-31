@@ -25,6 +25,7 @@ import { type Browser, type BrowserContext, chromium, type Page } from "playwrig
 import { EXTENSION_IDS, installNativeHost } from "../../src/surfaces/browser/extension/native.js";
 import { readOrCreateCode } from "../../src/surfaces/browser/extension/pairing.js";
 import { ExtensionRelay } from "../../src/surfaces/browser/extension/relay.js";
+import { swapInWorker } from "./extension-worker.js";
 
 /** The extension pages' chrome.* API, as the tests call it from the panel page. */
 declare const chrome: {
@@ -210,18 +211,13 @@ export class ExtensionInChromium {
     writeFileSync(join(ext, "manifest.json"), JSON.stringify(manifest));
     // How long another host's page may stay before the logon says "identity provider": 20 s in the product, 3 s
     // here. The proxy's 502 test only needs to reach that end; a sign-in form there ends it at once, as before.
-    let background = readFileSync(join(ext, "background.js"), "utf8");
-    const swap = (from: string, to: string): void => {
-      if (background.split(from).length !== 2) throw new Error(`extension/background.js has no "${from}" any more: change this test's copy to match`);
-      background = background.replace(from, to);
-    };
+    const swap = (from: string, to: string): void => swapInWorker(ext, from, to);
     swap("const IDP_WAIT_MS = 20000;", "const IDP_WAIT_MS = 3000;");
     // Several copies: the extension scans their ports in place of 47823-47830, where a real server may run.
     if (copies > 1) {
       swap("const PORT_FIRST = 47823;", `const PORT_FIRST = ${base};`);
       swap("const PORT_LAST = 47830;", `const PORT_LAST = ${base + copies - 1};`);
     }
-    writeFileSync(join(ext, "background.js"), background);
 
     // The helper, registered in the profile's own NativeMessagingHosts, with a stand-in keychain.
     const profile = join(dir, "profile");

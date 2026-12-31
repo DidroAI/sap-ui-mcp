@@ -30,7 +30,7 @@ export function proposedOf(r) {
   return checks.length ? { name: r.name.slice(0, 120), checks } : null;
 }
 
-// What the panel's recording box shows for the panel state `s` (background.js panelState).
+// What the panel's recording box shows for the panel state `s` (worker/panel-commands.js panelState).
 // `said`: the last answer to Start or Stop, shown until the next one, but never over a recording that
 // runs (the agent may have started it since).
 // `proposed`: the checks proposed at the last Stop (proposedOf), shown with a box each until added or skipped.

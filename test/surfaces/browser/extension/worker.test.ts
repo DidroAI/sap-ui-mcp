@@ -1,24 +1,67 @@
 /**
- * The extension's service worker (extension/background.js), a function at a time, with stand-ins
+ * The extension's service worker (extension/background.js and extension/worker/), a function at a time, with stand-ins
  * for chrome.*: how it boots after a restart, how often it asks a relay that said no, the tabs it holds
  * back, and how a logon watches its tab.
  * The *-chrome.test.ts files of this folder run the whole worker in Chromium.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, posix } from "node:path";
+import { EXTENSION, workerFiles, workerSource } from "../../../helpers/extension-worker.js";
 
-const bg = readFileSync(resolve(import.meta.dir, "../../../../extension/background.js"), "utf8");
+const bg = workerSource();
 
-/** The source of a top-level function of background.js. */
+/** The source of a top-level function of the worker. */
 function source(name: string): string {
   const start = bg.search(new RegExp(`^(async )?function ${name}\\(`, "m"));
   expect(start).toBeGreaterThanOrEqual(0);
   return bg.slice(start, bg.indexOf("\n}\n", start) + 2);
 }
-/** The top-level `const` lines of background.js with these names (those that exist). */
+/** The top-level `const` lines of the worker with these names (those that exist). */
 const consts = (...names: string[]) => names.map((n) => bg.match(new RegExp(`^const ${n} = .*$`, "m"))?.[0] ?? "").join("\n");
 const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe("the worker's files", () => {
+  const read = (f: string) => readFileSync(join(EXTENSION, f), "utf8");
+  /** The files a file imports, as paths in the extension's folder. */
+  const importsOf = (f: string) => [...read(f).matchAll(/^import (?:[^;]*? from )?"([^"]+)";/gm)].map((m) => posix.join(posix.dirname(f), m[1]!));
+
+  test("background.js imports every one of them, statically, and none imports back a file that imports it", () => {
+    const done = new Set<string>();
+    const visit = (f: string, path: string[]): void => {
+      expect(path).not.toContain(f);
+      if (done.has(f)) return;
+      for (const g of importsOf(f)) visit(g, [...path, f]);
+      done.add(f);
+    };
+    visit("background.js", []);
+    expect([...done].filter((f) => f.startsWith("worker/")).sort()).toEqual(workerFiles().filter((f) => f !== "background.js"));
+    expect(done).not.toContain("panel.js");
+  });
+
+  test("every listener is registered while the files load: a worker that Chrome wakes misses no event", () => {
+    // import() does not work in a service worker, and a top-level await would let events pass before the listeners.
+    expect(bg.replace(/^\s*\/\/.*$/gm, "")).not.toMatch(/\bimport\(|^await\b|^(?:const|let) [^\n]*= await\b/m);
+    const listeners = bg.match(/^.*\bchrome\.\w+\.on\w+\.addListener\(/gm)!;
+    expect(listeners.filter((l) => !l.startsWith("chrome."))).toEqual([]);
+    expect(listeners.map((l) => l.slice("chrome.".length, l.indexOf(".addListener"))).sort()).toEqual([
+      "alarms.onAlarm",
+      "debugger.onDetach",
+      "debugger.onEvent",
+      "permissions.onAdded",
+      "permissions.onRemoved",
+      "runtime.onInstalled",
+      "runtime.onMessage",
+      "runtime.onStartup",
+      "storage.onChanged",
+      "tabs.onCreated",
+      "tabs.onRemoved",
+      "tabs.onReplaced",
+      "tabs.onUpdated",
+      "tabs.onUpdated",
+    ]);
+  });
+});
 
 describe("worker restart", () => {
   test("held tabs are held at once, and watched only after the earlier worker's attachments are released", async () => {
@@ -40,7 +83,7 @@ describe("worker restart", () => {
   });
 
   test("the boot hands the release to restorePrivate and does not release twice", () => {
-    const boot = bg.slice(bg.indexOf("const bootInfo = "));
+    const boot = bg.slice(bg.indexOf("const leftoversReleased = "));
     expect(boot).toMatch(/const leftoversReleased = releaseLeftovers\(\)/);
     expect(boot).toMatch(/restorePrivate\(leftoversReleased\)/);
     expect(boot.match(/releaseLeftovers\(\)/g)).toHaveLength(1);
@@ -133,7 +176,7 @@ describe("leftovers", () => {
   });
 });
 
-/** These top-level functions of background.js, those that exist (a fix may split one in two). */
+/** These top-level functions of the worker, those that exist (a fix may split one in two). */
 const sources = (...names: string[]) => names.filter((n) => new RegExp(`^(async )?function ${n}\\(`, "m").test(bg)).map(source).join("\n");
 
 describe("reconnecting", () => {

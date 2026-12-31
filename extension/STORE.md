@@ -56,7 +56,7 @@ test the agent can replay.
 | Optional host permissions `http://*/*`, `https://*/*` | Requested one site at a time, at the moment the user saves an SAP system, for that system's host only. Never requested for all sites; patterns matching every host are ignored. |
 
 Remote code: none. Every script is in the package; the scripts the extension
-runs in SAP pages through `chrome.debugger` are part of it (`background.js`).
+runs in SAP pages through `chrome.debugger` are part of it (`worker/page.js`).
 It also relays DevTools Protocol commands from the user's own local
 automation server (127.0.0.1, paired with a one-time code), which is the
 `debugger` API's documented purpose. Those commands are limited by the
