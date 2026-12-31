@@ -86,7 +86,7 @@ if (real) {
   // (the fake says in the status bar how often it held the grid back) and reads every row as it is.
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid is read whole, after one try", r.text.includes("row 0: 1 | Line 1") && r.text.includes("row 29: 30 | Line 30") && r.text.includes("fake: held 1x:"), r.text.split("\n").find((l) => l.includes("status")));
-  // Past the 300 ms a read may serve a look again with nothing sent since (surfaces/sapgui/index.ts SAME_MS): a read of its own.
+  // Past the 300 ms a read may serve a look again with nothing sent since (surfaces/sapgui/reader.ts SAME_MS): a read of its own.
   await new Promise((done) => setTimeout(done, 400));
   r = await call("sap_look", { session: "sapgui:/app/con[0]/ses[8]" });
   check("a held grid costs one try per read", r.text.includes("row 0: 1 | Line 1") && r.text.includes("fake: held 2x:"), r.text.split("\n").find((l) => l.includes("status")));
@@ -105,7 +105,7 @@ if (real) {
   check("a required field says so", r.text.includes('ctxtVBAK-AUART  field  Order Type = "RE"  (edit)  required'));
   r = await act({ do: "press", id: "tbar[0]/btn[0]" }, "sapgui:/app/con[0]/ses[0]");
   check("press a button", r.text.includes("status  S: fake: Press wnd[0]/tbar[0]/btn[0]"));
-  // The next call's action is judged on the read that ended this one (surfaces/sapgui/index.ts recall), and the read right
+  // The next call's action is judged on the read that ended this one (surfaces/sapgui/reader.ts recall), and the read right
   // before it finds that very screen: one whole read before the action, not two (a focus stays in SAP GUI, so the
   // answer reads nothing more). Through the shipped host: two reads of an unchanged screen are the same, fact for
   // fact, as it writes them. The call comes a model's turn later, past the 300 ms a read may serve a look again

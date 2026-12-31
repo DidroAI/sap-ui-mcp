@@ -1,5 +1,5 @@
 /**
- * A person's recording in SAP GUI has a PowerShell host of its own (surfaces/sapgui/index.ts watchPerson): SAP GUI ends a
+ * A person's recording in SAP GUI has a PowerShell host of its own (surfaces/sapgui/driver.ts watchPerson): SAP GUI ends a
  * recording when the client that started it goes away, and the shared host is killed by any request that runs out
  * of time and by the debugger watch. Here a small host process (rec-host.mjs) plays both, through the real PsHost.
  */

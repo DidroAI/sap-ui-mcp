@@ -694,7 +694,7 @@ describe("host-lib.ps1: the recorder", () => {
     const act = fn("Op-Act");
     expect(act.indexOf("RECORDING:")).toBeGreaterThan(0);
     expect(act.indexOf("RECORDING:")).toBeLessThan(act.indexOf("'SendVKey'"));
-    // The same words as the server's own refusal (surfaces/sapgui/index.ts), which comes first.
+    // The same words as the server's own refusal (surfaces/sapgui/connection.ts), which comes first.
     expect(act).toContain(`'RECORDING: ${RECORDING_REFUSAL}'`);
   });
   test("also a recording another process started: by the session's own Record flag, which any host reads", () => {

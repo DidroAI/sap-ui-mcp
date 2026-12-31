@@ -240,7 +240,7 @@ const DROP_ID_PREFIX = /^\/app\/con\[\d+\]\/ses\[\d+\]\//i;
 const OKCODE_FIELD = /^wnd\[\d+\]\/tbar\[0\]\/okcd$/i;
 const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
-/** A password field: its id starts with "pwd" (as surfaces/sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
+/** A password field: its id starts with "pwd" (as surfaces/sapgui/driver.ts tells one; `pwd/NS/FIELD` too). */
 const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
 /** A cell of a table control or a classic list: what a button or a key after it does depends on the row the cursor is on. */
 const ROW_CELL = /\[\d+,\d+\]$/;
