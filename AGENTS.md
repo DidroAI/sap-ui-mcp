@@ -19,11 +19,15 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
 
 - `src/mcp/`: the MCP tools, one file each. Every action (`act-tools.ts`, `act-engine.ts`) goes normalise
   (`src/guard/action.ts`) → assess (the surface) → guard (`src/guard/guard.ts`) → act.
-- `src/core/`: guard, session registry, views. `src/view`: a view read as facts.
-  `src/act`: batches, the ledger, OData reads. `src/surfaces/sapgui`, `src/surfaces/webgui`,
-  `src/surfaces/webdynpro`, `src/surfaces/fiori`: one surface each; `src/surfaces/diag` and
-  `src/surfaces/diag/decoder`: SAP GUI read from its network traffic (DIAG). `src/cli/`: setup, doctor, daemon, agent CLI.
-  `src/record`, `src/runner`, `src/sdk`: recording, tests and the SDK.
+- `src/core/`: types, ids, keys, files. `src/mask`: hidden values. `src/guard`: may an action run.
+  `src/view`: a screen as text and as facts. `src/session`: the session registry, SAP's help.
+  `src/act`: batches, the ledger, OData reads. `src/record`, `src/runner`, `src/sdk`: recording, tests and the SDK.
+  `src/cli/`: setup, doctor, daemon, agent CLI.
+- `src/surfaces/`: one folder each, `src/surfaces/sapgui`, `src/surfaces/webgui`, `src/surfaces/webdynpro`,
+  `src/surfaces/fiori`; `src/surfaces/browser`: Chrome and the extension for the last three; `src/surfaces/diag`
+  (with `src/surfaces/diag/decoder`): SAP GUI read from its network traffic (DIAG).
+- A folder imports only from the folders listed for it in `test/repo/import-cycles.test.ts`, lowest first: core, mask,
+  guard, view, session, act, surfaces, record, sdk, runner, mcp, cli. What two folders need goes into one below both.
 - `test/`: a folder per module, as in `src/` (plus `contract`, `repo`); shared fakes in
   `test/helpers`. Development-only scripts and tests (a lab, a CDN; run by path): `scripts/dev`.
 - `docs/`: the documentation site; it ships in the npm package.

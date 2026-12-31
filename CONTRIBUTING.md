@@ -46,17 +46,17 @@ MCP client (Claude Code, Codex, Cursor, Joule Work Desktop, ...)
    │  stdio (src/mcp/stdio.ts) or Streamable HTTP on 127.0.0.1 (src/mcp/http.ts)
    ▼
 src/mcp/server.ts        the MCP tools: sap_sessions, sap_look, sap_act, sap_screenshot, ...
-   │                 every action: normalise (core/action.ts) → assess → guard (core/guard.ts) → act; logged to src/act/ledger.ts
+   │                 every action: normalise (src/guard/action.ts) → assess → guard (src/guard/guard.ts) → act; logged to src/act/ledger.ts
    ▼
-src/session/registry.ts sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
+src/session/registry.ts  sessions across surfaces, one driver per session, SAP_ALLOW_SYSTEMS
    │
    ▼  Surface / Driver (src/core/types.ts), built from SAP_SURFACES in src/surfaces/index.ts
-   ├── sapgui        src/surfaces/sapgui/        ──▶ Windows PowerShell host (src/surfaces/sapgui/ps) ──▶ SAP GUI scripting (COM)
-   ├── sapgui, diag  src/surfaces/diag/   ──▶ local SAProuter on 127.0.0.1 ──▶ DIAG decoder (src/surfaces/diag/decoder)
-   │                                        and keyboard/mouse input through PowerShell
-   ├── webgui        src/surfaces/webgui/        ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
-   ├── webdynpro     src/surfaces/webdynpro/     ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
-   └── fiori         src/surfaces/fiori/         ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
+   ├── sapgui        src/surfaces/sapgui/     ──▶ Windows PowerShell host (src/surfaces/sapgui/ps) ──▶ SAP GUI scripting (COM)
+   ├── sapgui, diag  src/surfaces/diag/       ──▶ local SAProuter on 127.0.0.1 ──▶ DIAG decoder (src/surfaces/diag/decoder)
+   │                                              and keyboard/mouse input through PowerShell
+   ├── webgui        src/surfaces/webgui/     ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
+   ├── webdynpro     src/surfaces/webdynpro/  ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
+   └── fiori         src/surfaces/fiori/      ──▶ Chrome DevTools protocol (src/surfaces/browser, playwright-core)
 ```
 
 - **The server** (`src/mcp/server.ts`) knows only the types in
@@ -89,39 +89,53 @@ in `surfacesFromEnv`.
 
 | Folder | What |
 | --- | --- |
-| `src/core/` | what every surface shares: the `Surface` and `Driver` types, actions, the guard, the commit and safe words, the compact view, ids, diffs, the registry of sessions, the per-session queue |
-| `src/view/` | a view read as facts: its controls, grids and buttons, on every surface; the recording's file format and an action as code |
+| `src/core/` | what everything needs, with no rule about what SAP does: the `Surface` and `Driver` types, ids, keys, notation, files, the per-session queue |
+| `src/mask/` | `SAP_MASK_FIELDS`: which values are hidden in what goes out |
+| `src/guard/` | whether an action may run: its normal form (`action.ts`), the commit and safe words, what the surfaces' `assess` functions share, the policy (`guard.ts`) |
+| `src/view/` | a screen as text and as facts, on every surface: shortened, compared, searched, read by rows; its controls, grids and buttons; the recording's file format and an action as code |
+| `src/session/` | the registry of sessions, SAP's own help, a session that stopped answering |
 | `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
+| `src/surfaces/index.ts` | which surfaces run on this machine |
+| `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `src/surfaces/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
-| `src/surfaces/diag/`, `src/surfaces/diag/decoder/` | SAP GUI without scripting: the local SAProuter, input through PowerShell, and the DIAG decoder |
+| `src/surfaces/diag/`, `src/surfaces/diag/decoder/` | SAP GUI without scripting: the local SAProuter and input through PowerShell; the DIAG decoder, which works without the rest |
 | `src/surfaces/webgui/`, `src/surfaces/webdynpro/`, `src/surfaces/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself |
 | `src/record/` | record, replay, repair, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
 | `src/mcp/` | the MCP server: its tools, their answers, and the stdio and local Streamable HTTP transports |
-| `src/surfaces/index.ts` | which surfaces run on this machine |
 | `src/cli.ts`, `src/cli/` | the command line, `setup` and `doctor` |
-| `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `plugin/` | the Claude Code plugin, listed by `.claude-plugin/marketplace.json`: its manifest, `.mcp.json`, and the skills and test agents that setup and the npm package ship too. A plugin install copies only this folder, so keep a `package.json` out of it |
 | `plugin/skills/` | the agent skills (`sap-ui-automation`, `sap-ui-automation-cli`, `sap-ui-automation-setup`, `sap-ui-workflow-authoring`) |
 | `plugin/agents/` | the test agents `sap-ui-test-planner`, `sap-ui-test-generator`, `sap-ui-test-healer`: Claude Code subagents (the planner's with a tool list); setup makes each a skill for the other agents |
 | `docs/` | the documentation site (VitePress); the markdown also ships in the npm package |
 | `examples/` | client configurations, prompts and a recorded test |
 
-Folders build on each other: `core` below everything, then `screen` and `act`,
-the surfaces, `record`, `trace`, `sdk`, `runner`, `mcp`, and `cli` on top. No
-folders import each other in a circle (types and `import()` aside):
-`test/repo/import-cycles.test.ts` checks it. What two folders need goes into
-one below both.
+Folders build on each other, lowest first; a folder imports only from folders
+before it:
+
+```
+core < mask < guard, surfaces/browser < view, session < act, trace, the other surfaces < record < sdk < runner < mcp < cli
+```
+
+`test/repo/import-cycles.test.ts` holds the exact list for each folder and
+checks it, and that nothing imports itself back in a circle. What two folders
+need goes into one below both. A surface imports another only where the list
+names that pair: Fiori reads and judges the Web GUI and Web Dynpro apps the
+launchpad shows in a frame, Web Dynpro uses Web GUI's logon cookie, and the
+DIAG method uses the PowerShell host of `sapgui`. A type or an `import()` that
+goes the other way is named there too, with its reason.
 
 ## Where tests go
 
-`test/` has a folder per module, as `src/` has: `guard`, `core`, `screen`,
-`act`, `mcp`, `browser` (with `browser/extension`), `cli`, `record`, `runner`,
-`sdk`, one per surface (`sapgui`, `sapgui-diag`, `diag`, `webgui`,
-`webdynpro`, `fiori`), `contract` (one scenario on every method) and
-`repo` (the docs, CI pins and packaging against the code). Shared fakes and
-helpers are in `test/helpers`, fixture files in `test/fixtures`.
-Development-only scripts are in `scripts/dev`, not in `test/`.
+`test/` has a folder per module, as `src/` has: `core`, `mask`, `guard`,
+`view`, `session`, `act`, `surfaces/browser` (with
+`surfaces/browser/extension`), one per surface (`surfaces/sapgui`,
+`surfaces/webgui`, `surfaces/webdynpro`, `surfaces/fiori`, `surfaces/diag`
+with `surfaces/diag/decoder`), `record`, `sdk`, `runner`, `mcp`, `cli`,
+`contract` (one scenario on every method) and `repo` (the docs, CI pins and
+packaging against the code). Shared fakes and helpers are in `test/helpers`,
+fixture files in `test/fixtures`. Development-only scripts are in
+`scripts/dev`, not in `test/`.
 
 - A new test goes into the file of the module and topic it tests, next to
   the tests of the same behaviour: a fix to how Web GUI reads a table goes
@@ -316,6 +330,9 @@ sessions or the logon with `closes: true`. The guard in
    default list for the platforms it runs on.
 3. Add it to the `SAP_SURFACES` help in `src/cli.ts`, and its checks to
    `doctor`.
+4. Give its folder, `src/surfaces/<name>/`, a row in `FOLDERS` in
+   `test/repo/import-cycles.test.ts`, and `test/surfaces/<name>` one in
+   `test/repo/layout.test.ts`.
 
 ### 6. Fakes and tests
 
