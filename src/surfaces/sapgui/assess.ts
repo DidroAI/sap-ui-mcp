@@ -182,18 +182,15 @@ function popupFacts(screen: Screen): PopupFacts | undefined {
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   // The IMG's Select Activity popup lists activity names (imgActivityCells): judged when one is chosen (imgActivityChoice).
   const view = viewDialog(screen.language, w.title);
-  const body = w.controls.filter((c) => c.type !== "GuiButton" && c.id !== w.id && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id));
+  const texts = w.controls.filter((c) => c.type !== "GuiButton" && c.id !== w.id && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id));
   const choice = (c: Control) => c.type === "GuiCheckBox" || c.type === "GuiRadioButton";
   const line = (c: Control) => c.type === "GuiLabel" || c.type === "GuiTextField";
-  const textOf = (cs: Control[]) => cs.map((c) => clean(c.text)).filter(Boolean);
   const main = screen.windows.find((x) => x.id === "wnd[0]")?.title;
   return {
     title: w.title,
     ...(main !== undefined ? { screenTitle: main } : {}),
-    texts: textOf(body.filter(line)),
-    // An HTML viewer's text is here too: scripting does not read it, so it is never what makes a question harmless.
-    other: textOf(body.filter((c) => !line(c) && !choice(c))),
-    choices: textOf(body.filter(choice)),
+    // An HTML viewer's text is `other`: scripting does not read it, so it is never what makes a question harmless.
+    body: texts.map((c) => ({ text: clean(c.text), is: choice(c) ? "choice" : line(c) ? "text" : "other" })),
     answers: answersIn(w),
     list: listIn(w),
     criteria: valueHelpCriteria(screen, w),
@@ -374,7 +371,7 @@ function assessButton(screen: Screen, b: Control, how: string): Assessment {
   const answer = answerOf(screen, b);
   const declined = declines(answer);
   const off = popup && logoffQuestion(popup);
-  const ends = off && logoffAnswer(off, answer.texts, declined, key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined);
+  const ends = off && logoffAnswer(off, answer, declined, key !== undefined && SAVE_VKEYS.has(key) ? "save" : undefined);
   if (off && ends) return ending(`"${shown(b)}" on the popup "${short(off.text)}"`, ends.writes);
   if (key !== undefined && SAVE_VKEYS.has(key)) return commit(`${named} (Save)`);
   const win = /^(wnd\[\d+\])\//.exec(b.id)?.[1] ?? "";

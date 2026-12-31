@@ -121,14 +121,10 @@ function popupFacts(s: DiagScreen): PopupFacts | undefined {
   const w = activeWindow(s);
   if (!w.modal) return undefined;
   const choice = (e: DiagElement) => e.kind === "checkbox" || e.kind === "radio";
-  const body = w.elements.filter((e) => e.kind !== "button" && !choice(e));
   const line = (e: DiagElement) => !e.input && !e.hidden;
-  const textOf = (es: DiagElement[]) => es.map((e) => clean(e.text)).filter(Boolean);
   return {
     title: w.title,
-    texts: textOf(body.filter(line)),
-    other: textOf(body.filter((e) => !line(e))),
-    choices: textOf(w.elements.filter(choice)),
+    body: w.elements.filter((e) => e.kind !== "button").map((e) => ({ text: clean(e.text), is: choice(e) ? "choice" : line(e) ? "text" : "other" })),
     answers: w.elements.some((e) => e.kind === "button"),
     list: !!w.list,
     criteria: valueHelpCriteria(w),
@@ -458,7 +454,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     // Help and Display do not decline here, as on a button: only a key that leaves the popup does. A key's tooltip is not read.
     const declined = declines({ language: lang, texts: [k?.text], key: n });
     const leaves = declined === "no" || declined === "leaves";
-    const ends = off && logoffAnswer(off, [k?.text, k?.tooltip], leaves ? declined : undefined);
+    const ends = off && logoffAnswer(off, { language: lang, texts: [k?.text, k?.tooltip] }, leaves ? declined : undefined);
     if (off && ends) return ending(`${named} ${offPopup(off)}`, ends.writes);
     if (n === 0 && messagePopup(w)) return { risk: "navigate", reason: `${named} acknowledges the message` };
     if (k && commitWord(k.text, k.tooltip)) return commit(named);
@@ -507,7 +503,7 @@ function judgeDiag(s: DiagScreen, action: Action, found: Target | undefined, ctx
     const popup = popupFacts(s);
     const off = logoffAsked(s, ctx);
     const declined = declines({ language: lang, texts: [e.text, e.tooltip] });
-    const ends = off && logoffAnswer(off, [e.text, e.tooltip], declined, byCode);
+    const ends = off && logoffAnswer(off, { language: lang, texts: [e.text, e.tooltip] }, declined, byCode);
     if (off && ends) return ending(`${named} ${offPopup(off)}`, ends.writes);
     if (commitWord(e.text, e.tooltip) || commitCode(e.fcode)) return commit(named);
     const q = commitAsked(s);

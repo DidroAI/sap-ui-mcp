@@ -316,7 +316,7 @@ export const RULES: WdaRule[] = [
 
 /** A popup's question when it asks whether to log off (guard/popup-questions.ts): its title and its texts, buttons and links aside. */
 export function logoffAsked(w: WdaWindow): LogoffQuestion | undefined {
-  return logoffQuestion({ title: w.title, texts: w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").map((c) => plain(c.label)), answers: buttonsOf(w).length > 0 });
+  return logoffQuestion({ title: w.title, body: w.controls.filter((c) => c.kind !== "button" && c.kind !== "link").map((c) => ({ text: plain(c.label), is: "text" })), answers: buttonsOf(w).length > 0 });
 }
 
 const label = (p: WdaPress) => `${p.entry ? "menu entry" : p.c.kind} "${p.text}"`;
@@ -348,7 +348,7 @@ export function assessPress(c: WdaControl, win: WdaWindow, page: WdaPage, ctx: W
   const off = popup(p) && entry === undefined ? logoffAsked(win) : undefined;
   if (off) {
     const on = `${label(p)} on the popup "${off.text.slice(0, 80)}"`;
-    const ends = logoffAnswer(off, [plain(p.text)], declines(p) ? (meaning(p) === "no" ? "no" : "leaves") : undefined);
+    const ends = logoffAnswer(off, { language: ctx.language, texts: [plain(p.text)] }, declines(p) ? (meaning(p) === "no" ? "no" : "leaves") : undefined);
     if (ends) return { ...ending(on, ends.writes), reason: `${on}: ends the logon`, rule: "ends the logon" };
   }
   if (entry !== undefined) {

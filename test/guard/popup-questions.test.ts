@@ -13,7 +13,7 @@ import { commitWord } from "../../src/guard/words.js";
 import { assess } from "../../src/surfaces/sapgui/assess.js";
 import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
 import { resolve } from "../../src/surfaces/sapgui/resolve.js";
-import { commitQuestion, declines, discardQuestion, logoffAnswer, logoffQuestion, opensLockedData, type PopupFacts } from "../../src/guard/popup-questions.js";
+import { commitQuestion, declines, discardQuestion, logoffAnswer, logoffQuestion, opensLockedData, type PopupFacts, type PopupLine } from "../../src/guard/popup-questions.js";
 import type { DiagElement, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
 import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
 import { btn, com, field, label, name, off, on, press, REFUSED, RUNS, screen, web, win } from "../helpers/guard-screens.js";
@@ -278,6 +278,8 @@ interface Popup {
   title: string;
   lines: string[];
   field?: [label: string, value: string];
+  /** The field stands before the lines, not after them. */
+  fieldFirst?: boolean;
   box?: string;
   answers?: string[];
 }
@@ -286,6 +288,7 @@ type Answered = (p: Popup, answer: string) => [string, boolean];
 const YES_NO = ["Yes", "No", "Cancel"];
 const at = (p: Popup, answer: string) => (p.answers ?? YES_NO).indexOf(answer) + 1;
 const MAIN = "Change Standard Order 1: Overview";
+const ordered = <T>(p: Popup, lines: T[], field: T[]): T[] => (p.fieldFirst ? [...field, ...lines] : [...lines, ...field]);
 
 const sapGui: Answered = (p, answer) =>
   com(
@@ -295,8 +298,7 @@ const sapGui: Answered = (p, answer) =>
       windows: [
         win("wnd[0]", MAIN, [btn("wnd[0]/tbar[0]/btn[3]", "", "Back   (F3)")]),
         win("wnd[1]", p.title, [
-          ...p.lines.map((l, i) => label(`wnd[1]/usr/txtLINE${i}`, l)),
-          ...(p.field ? [label("wnd[1]/usr/lblFIELD", p.field[0]), field("wnd[1]/usr/ctxtFIELD", p.field[1])] : []),
+          ...ordered(p, p.lines.map((l, i) => label(`wnd[1]/usr/txtLINE${i}`, l)), p.field ? [label("wnd[1]/usr/lblFIELD", p.field[0]), field("wnd[1]/usr/ctxtFIELD", p.field[1])] : []),
           ...(p.box ? [{ id: "wnd[1]/usr/chkBOX", type: "GuiCheckBox", name: "BOX", text: p.box, tip: "" } as Control] : []),
           ...(p.answers ?? YES_NO).map((a, i) => btn(`wnd[1]/usr/btnANSWER${i + 1}`, a)),
         ]),
@@ -314,8 +316,7 @@ const webGui =
         `WINDOW wnd[0]  "${MAIN}"`,
         "wnd[0]/tbar[0]/btn[3]  button  Back (F3)",
         `WINDOW wnd[1]  "${p.title}"`,
-        ...(viewer ? ["wnd[1]/usr/cntlHTML/shell  html-viewer", ...p.lines.map((l) => `  ${l}`)] : p.lines.map((l, i) => `wnd[1]/usr/txtLINE${i}  label  ${l}`)),
-        ...(p.field ? [`wnd[1]/usr/ctxtFIELD  field  ${p.field[0]} = "${p.field[1]}"`] : []),
+        ...ordered(p, viewer ? ["wnd[1]/usr/cntlHTML/shell  html-viewer", ...p.lines.map((l) => `  ${l}`)] : p.lines.map((l, i) => `wnd[1]/usr/txtLINE${i}  label  ${l}`), p.field ? [`wnd[1]/usr/ctxtFIELD  field  ${p.field[0]} = "${p.field[1]}"`] : []),
         ...(p.box ? [`wnd[1]/usr/chkBOX  checkbox  [ ] ${p.box}`] : []),
         ...(p.answers ?? YES_NO).map((a, i) => `wnd[1]/usr/btnANSWER${i + 1}  button  ${a}`),
       ],
@@ -328,8 +329,7 @@ const diag: Answered = (p, answer) => {
   const window = (over: Partial<DiagWindow>): DiagWindow =>
     ({ index: 0, modal: false, title: MAIN, program: "SAPMV45A", dynpro: "0200", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 156 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
   const elements = [
-    ...p.lines.map((text) => el({ text })),
-    ...(p.field ? [el({ kind: "label", text: p.field[0] }), el({ text: p.field[1], input: true })] : []),
+    ...ordered(p, p.lines.map((text) => el({ text })), p.field ? [el({ kind: "label", text: p.field[0] }), el({ text: p.field[1], input: true })] : []),
     ...(p.box ? [el({ kind: "checkbox", text: p.box, input: true })] : []),
     ...(p.answers ?? YES_NO).map((text, i) => el({ kind: "button", name: `ANSWER${i + 1}`, text, fcode: `OPT${i + 1}`, input: true })),
   ];
@@ -366,12 +366,28 @@ describe.each(SURFACES)("one rule for a popup's question: %s", (surface, answere
       refused(more, "Yes", "Continue", "OK", "Save");
     }
   });
-  test("a checkbox asks nothing; a field's name does", () => {
+  // Web GUI's view tells a field's name and value from a line of text; the other surfaces' texts do not say which they are.
+  const named = surface.startsWith("Web GUI");
+  test("a checkbox asks nothing; a field's name does, but where it is known to be one", () => {
     const views = { title: "Select View(s)", lines: ["Choose the views."], answers: ["Continue", "Cancel"] };
     runs({ ...views, box: "Create views selected" }, "Continue", "Cancel");
     runs({ ...views, field: ["Plant", "1000"] }, "Continue", "Cancel");
-    refused({ ...views, field: ["Deletion flag", "X"] }, "Continue");
+    (named ? runs : refused)({ ...views, field: ["Deletion flag", "X"] }, "Continue");
+    refused({ ...views, field: ["Delete the views?", ""] }, "Continue");
+    runs({ ...views, field: ["Delete the views?", ""] }, "Cancel");
     runs({ ...views, field: ["Deletion flag", "X"] }, "Cancel");
+  });
+  test('a line or a field that ends in "not" takes no write away from the other', () => {
+    const answers = ["Continue", "OK", "Cancel"];
+    for (const fieldFirst of [true, false]) {
+      const value = { title: "Information", lines: ["Status: not"], field: ["Action", "Post"] as [string, string], fieldFirst, answers };
+      (named ? runs : refused)(value, "Continue", "OK");
+      if (named) refused({ ...value, field: ["Post the document?", ""] }, "Continue", "OK");
+      const line = { ...value, lines: ["Post the document?"], field: ["Status", "not"] as [string, string] };
+      refused(line, "Continue", "OK");
+      for (const p of [value, line]) runs(p, "Cancel");
+      runs({ ...value, field: ["Action", "4711"] }, "Continue", "OK", "Cancel");
+    }
   });
   test("a button declines only when nothing in its words does more", () => {
     const p = { title: "Exit", lines: ["Do you want to save the document?"], answers: ["No", "No, do not save", "Close", "Display", "Close Period", "Print Details", "Back to Settle"] };
@@ -382,6 +398,9 @@ describe.each(SURFACES)("one rule for a popup's question: %s", (surface, answere
     runs({ title: "Exit Editing", lines: ["Data will be lost."] }, "Yes", "No", "Cancel");
     refused({ title: "Exit Editing", lines: ["Data will be lost.", "Save the document first?"] }, "Yes");
     runs({ title: "Exit Editing", lines: ["Data will be lost.", "Save the document first?"] }, "No", "Cancel");
+    // A sentence wrapped over two lines: read as one where a line is known to be no field.
+    (named ? runs : refused)({ title: "Exit", lines: ["Unsaved data will be", "lost."] }, "Yes");
+    refused({ title: "Exit", lines: ["Unsaved data will be", "lost.", "Save the document first?"] }, "Yes");
     refused({ title: "Information", lines: ["Continue?"], field: ["Reason", "data will be lost"] }, "Yes");
   });
   test("a question to log off: No and Cancel run, Yes is refused; No to one that also saves logs off", () => {
@@ -389,6 +408,7 @@ describe.each(SURFACES)("one rule for a popup's question: %s", (surface, answere
     refused({ title: "Confirm", lines: ["Do you want to exit the system?"] }, "Yes");
     refused({ title: "Confirm", lines: ["Save the changes before you exit the system?"] }, "No");
     runs({ title: "Confirm", lines: ["Save the changes before you exit the system?"] }, "Cancel");
+    refused({ title: "Confirm", lines: ["Do you want to exit the system?"], answers: ["Discard", "Cancel"] }, "Discard");
   });
   test('"Cancel ... Data will be lost" discards, where the surface reads the whole popup; a reversal never does', () => {
     const p = { title: "Cancel Customer", lines: ["Data will be lost."] };
@@ -408,12 +428,13 @@ describe.each(SURFACES)("one rule for a popup's question: %s", (surface, answere
 });
 
 describe("the shared rules on plain facts", () => {
-  const facts = (more: Partial<PopupFacts>): PopupFacts => ({ title: "Exit", screenTitle: "Change Order", texts: [], answers: true, ...more });
+  const lines = (is: PopupLine["is"], ...texts: string[]): PopupLine[] => texts.map((text) => ({ text, is }));
+  const facts = (more: Partial<PopupFacts>): PopupFacts => ({ title: "Exit", screenTitle: "Change Order", body: [], answers: true, ...more });
   const pressed = (text: string, key?: number) => ({ language: "EN", texts: [text], key });
 
   test("the title: one like the main window's and a hit list's ask nothing, but where every title asks", () => {
-    const create = facts({ title: "Create Customer", screenTitle: "Create Customer", texts: ["Company code"] });
-    const hits = facts({ title: "Billing block (1)", texts: ["Release"], list: true, answers: false });
+    const create = facts({ title: "Create Customer", screenTitle: "Create Customer", body: lines("text", "Company code") });
+    const hits = facts({ title: "Billing block (1)", body: lines("text", "Release"), list: true, answers: false });
     expect(commitQuestion({ ...create, title: "Post Document" })).toBe("Post Document");
     expect(commitQuestion(facts({ title: "Post Document", screenTitle: "Post Document" }))).toBeUndefined();
     expect(commitQuestion(facts({ title: "Post Document", screenTitle: "Post Document", titleAsks: true }))).toBe("Post Document");
@@ -422,22 +443,46 @@ describe("the shared rules on plain facts", () => {
     expect(commitQuestion({ ...hits, title: "Delete blocks", titleAsks: true })).toBe("Delete blocks");
   });
   test("a value help's search criteria ask nothing; the same texts in another popup do", () => {
-    const texts = ["Deletion flag", "Plant"];
-    expect(commitQuestion(facts({ texts, criteria: true }))).toBeUndefined();
-    expect(commitQuestion(facts({ texts }))).toBeDefined();
+    const body = lines("text", "Deletion flag", "Plant");
+    expect(commitQuestion(facts({ body, criteria: true }))).toBeUndefined();
+    expect(commitQuestion(facts({ body }))).toBeDefined();
+  });
+  test("a German line that ends in nicht takes no write away from a field, nor a field from a line", () => {
+    const not = "Eine Lieferung zur Position existiert nicht";
+    for (const is of ["other", "text"] as const) {
+      expect(commitQuestion(facts({ title: "Information", body: [...lines(is, "Löschen"), ...lines("text", not)] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines("text", not), ...lines("other", "Löschen")] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines("other", not), ...lines("text", "Löschen")] }))).toBeDefined();
+      expect(commitQuestion(facts({ title: "Information", body: [...lines(is, "Position 10"), ...lines("text", not)] }))).toBeUndefined();
+    }
+    // One sentence over two lines keeps its "not".
+    expect(commitQuestion(facts({ title: "Information", body: lines("text", "Continue without", "saving") }))).toBeUndefined();
+  });
+  test("a question that runs from a line into a field is read in the screen's order", () => {
+    const body = [...lines("text", "Do you want to log"), ...lines("other", "off?"), ...lines("text", "Plant")];
+    expect(logoffQuestion(facts({ title: "Confirm", body }))).toBeDefined();
+    expect(logoffQuestion(facts({ title: "Confirm", body: [body[0]!, body[2]!] }))).toBeUndefined();
+  });
+  test("a field's name asks to write only as a question, its value never; neither makes a question harmless", () => {
+    expect(commitQuestion(facts({ body: lines("name", "Billing block", "Release status") }))).toBeUndefined();
+    expect(commitQuestion(facts({ body: lines("name", "Release the order?") }))).toBeDefined();
+    expect(commitQuestion(facts({ body: lines("value", "Release the order?") }))).toBeUndefined();
+    expect(logoffQuestion(facts({ body: lines("name", "Do you want to log off?") }))).toBeDefined();
+    expect(logoffQuestion(facts({ body: lines("value", "Do you want to log off?") }))).toBeUndefined();
+    for (const is of ["name", "value"] as const) expect(discardQuestion(facts({ body: lines(is, "Exit editing?") }))).toBe(false);
   });
   test("a question is quoted without the values of its fields", () => {
-    expect(commitQuestion(facts({ texts: ["Post the document?"], other: ["4711"] }))).toBe("Exit Post the document?");
+    expect(commitQuestion(facts({ body: [...lines("text", "Post the document?"), ...lines("other", "4711")] }))).toBe("Exit Post the document?");
   });
   test("a list, or a text only a field holds, makes nothing a discard", () => {
-    const lost = facts({ texts: ["Data will be lost."] });
+    const lost = facts({ body: lines("text", "Data will be lost.") });
     expect(discardQuestion(lost)).toBe(true);
     expect(discardQuestion({ ...lost, list: true })).toBe(false);
     expect(discardQuestion({ ...lost, answers: false })).toBe(false);
-    expect(discardQuestion(facts({ other: ["Data will be lost."] }))).toBe(false);
-    expect(discardQuestion(facts({ texts: ["Exit editing?"] }))).toBe(true);
-    expect(discardQuestion(facts({ texts: ["Exit editing?"], lossOnly: true }))).toBe(false);
-    expect(discardQuestion(facts({ other: ["Exit editing?"] }))).toBe(false);
+    expect(discardQuestion(facts({ body: lines("other", "Data will be lost.") }))).toBe(false);
+    expect(discardQuestion(facts({ body: lines("text", "Exit editing?") }))).toBe(true);
+    expect(discardQuestion(facts({ body: lines("text", "Exit editing?"), lossOnly: true }))).toBe(false);
+    expect(discardQuestion(facts({ body: lines("other", "Exit editing?") }))).toBe(false);
   });
   test("how a button declines: No, a way out by its key or its words, a look; anything else does not", () => {
     for (const [text, key, how] of [["No", undefined, "no"], ["No", 12, "no"], ["Cancel", undefined, "leaves"], ["", 12, "leaves"], ["", 3, "leaves"], ["", 15, "leaves"], ["Help", undefined, "shows"]] as const)
@@ -445,26 +490,31 @@ describe("the shared rules on plain facts", () => {
     for (const [text, key] of [["Yes", undefined], ["", 0], ["", 8], ["Close Period", undefined], ["Weiß nicht", undefined]] as const) expect([text, key, declines(pressed(text, key))]).toEqual([text, key, undefined]);
   });
   test("locked data: Yes alone, no Save on offer, a title that does nothing", () => {
-    const p = facts({ title: "Locked Data", texts: ["The data is locked by user X and can be displayed only.", "Do you want to display locked data?"] });
+    const p = facts({ title: "Locked Data", body: lines("text", "The data is locked by user X and can be displayed only.", "Do you want to display locked data?") });
     expect(opensLockedData(p, pressed("Yes"))).toBe(true);
     expect(opensLockedData(p, { ...pressed("Yes"), texts: ["Yes", "Yes, and save"] })).toBe(false);
     expect(opensLockedData({ ...p, saves: true }, pressed("Yes"))).toBe(false);
     expect(opensLockedData({ ...p, title: "Delete Data" }, pressed("Yes"))).toBe(false);
-    expect(opensLockedData(facts({ title: "Locked Data", other: p.texts }), pressed("Yes"))).toBe(false);
+    expect(opensLockedData(facts({ title: "Locked Data", body: lines("other", ...p.body.map((l) => l.text)) }), pressed("Yes"))).toBe(false);
   });
   test("an answer to a log-off question: what it ends, and what it writes besides", () => {
-    const plain = logoffQuestion(facts({ title: "Confirm", texts: ["Do you want to", "log off?"] }))!;
-    const saves = logoffQuestion(facts({ title: "Confirm", texts: ["Save the changes before you log off?"] }))!;
+    const plain = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Do you want to", "log off?") }))!;
+    const saves = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Save the changes before you log off?") }))!;
     expect([plain.also, saves.also]).toEqual([undefined, "save"]);
-    expect(logoffQuestion(facts({ texts: ["Do you want to save the document?"] }))).toBeUndefined();
-    for (const how of ["no", "leaves", "shows"] as const) expect(logoffAnswer(plain, ["No"], how)).toBeUndefined();
-    expect(logoffAnswer(plain, ["Yes"], undefined)).toEqual({});
-    expect(logoffAnswer(plain, ["Confirm"], undefined)).toEqual({});
-    expect(logoffAnswer(saves, ["Yes"], undefined)).toEqual({ writes: "save" });
-    expect(logoffAnswer(saves, ["Cancel"], "leaves")).toBeUndefined();
-    expect(logoffAnswer(saves, ["No"], "no")).toEqual({});
-    expect(logoffAnswer(saves, ["Don't Save"], undefined)).toEqual({});
-    expect(logoffAnswer(saves, ["Don't Save"], undefined, "save")).toEqual({ writes: "save" });
-    expect(logoffAnswer(plain, ["Discard and Post"], undefined)).toEqual({ writes: "post" });
+    expect(logoffQuestion(facts({ body: lines("text", "Do you want to save the document?") }))).toBeUndefined();
+    for (const how of ["no", "leaves", "shows"] as const) expect(logoffAnswer(plain, pressed("No"), how)).toBeUndefined();
+    expect(logoffAnswer(plain, pressed("Yes"), undefined)).toEqual({});
+    expect(logoffAnswer(plain, pressed("Confirm"), undefined)).toEqual({});
+    expect(logoffAnswer(saves, pressed("Yes"), undefined)).toEqual({ writes: "save" });
+    expect(logoffAnswer(saves, pressed("Cancel"), "leaves")).toBeUndefined();
+    expect(logoffAnswer(saves, pressed("No"), "no")).toEqual({});
+    expect(logoffAnswer(saves, pressed("Don't Save"), undefined)).toEqual({});
+    expect(logoffAnswer(saves, pressed("Don't Save"), undefined, "save")).toEqual({ writes: "save" });
+    expect(logoffAnswer(plain, pressed("Discard and Post"), undefined)).toEqual({ writes: "post" });
+    // An answer that names more than a way out may write; "Don't Save" drops only a save.
+    expect(logoffAnswer(plain, pressed("Close Period"), undefined)).toEqual({ writes: "do more than answer" });
+    const posts = logoffQuestion(facts({ title: "Confirm", body: lines("text", "Post the document before you log off?") }))!;
+    expect(logoffAnswer(posts, pressed("Don't Save"), undefined)).toEqual({ writes: "post" });
+    expect(logoffAnswer(posts, pressed("No"), "no")).toEqual({});
   });
 });

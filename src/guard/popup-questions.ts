@@ -13,7 +13,21 @@ import { yesText } from "./assess-helpers.js";
 import { safeTexts, withoutShortcut } from "./safe-text.js";
 import { actWord, asksLogoff, asksToDisplay, commitBesides, commitWord, discardsInput, dropsSave, locksDisplayOnly, quitsEditing, safeWord, spaced as clean } from "./words.js";
 
-/** What a surface read of the popup in front. A text goes where its surface knows what it is; in doubt, in `other`. */
+/**
+ * A text of a popup's body, and what it is. In doubt: `other`.
+ * - `text`: what the popup says, its labels and read-only lines. Only these, the title and the viewer can make a question harmless.
+ * - `other`: a field, its value, a group's title. It can make the popup ask to write, never harmless.
+ * - `name`, `value`: a field's name and its value, where the surface tells them from a line of text (Web GUI's
+ *   `Label = "value"`). A name says what to fill in ("Billing block" in ALV's filter values): it asks to write only where
+ *   it ends in "?". A value asks nothing. Neither makes a question harmless.
+ * - `choice`: the label of a checkbox or radio button: it asks nothing (MM03's "Create views selected").
+ */
+export interface PopupLine {
+  text: string;
+  is: "text" | "other" | "name" | "value" | "choice";
+}
+
+/** What a surface read of the popup in front. */
 export interface PopupFacts {
   title: string;
   /**
@@ -21,12 +35,8 @@ export interface PopupFacts {
    * transaction's name ("Customer Create: Initial Screen" over XD01).
    */
   screenTitle?: string;
-  /** What the popup says: its labels and read-only lines. Only these, the title and `viewer` can make a question harmless. */
-  texts: readonly string[];
-  /** Any other text in it: fields, their values, a group's title. It can make the popup ask to write, never harmless. */
-  other?: readonly string[];
-  /** The labels of its checkboxes and radio buttons: they ask nothing (MM03's "Create views selected"). */
-  choices?: readonly string[];
+  /** The texts of its body but its buttons, in the screen's order: a phrase can run from one into the next. */
+  body: readonly PopupLine[];
   /** The lines of an HTML viewer in it (POPUP_TO_CONFIRM writes its question there). Help where nothing answers. */
   viewer?: readonly string[];
   /** Buttons in its body answer it (Yes, No). A popup whose only buttons sit in its toolbar is a dialog. */
@@ -47,6 +57,8 @@ export interface PopupFacts {
    * Entry") asks to cancel a document. DIAG: it does not read an HTML viewer, so what else the popup says is not known.
    */
   lossOnly?: boolean;
+  /** Its `text` lines are never fields, so "Data will be" / "lost." is one sentence. SAP GUI's may be fields: each line alone. */
+  wraps?: boolean;
 }
 
 /**
@@ -66,8 +78,18 @@ export interface PopupAnswer {
 
 const join = (lines: readonly string[]) => clean(lines.filter(Boolean).join(" ")).replace(/\s+/g, " ");
 const viewerOf = (p: PopupFacts) => (p.answers ? (p.viewer ?? []) : []);
-/** The popup's question as a refusal quotes it: not `other`, which may hold the values of fields. */
-const quoted = (p: PopupFacts, title = p.title) => join([title, ...p.texts, ...viewerOf(p)]);
+const linesOf = (p: PopupFacts, ...kinds: PopupLine["is"][]) => p.body.filter((l) => kinds.includes(l.is)).map((l) => l.text);
+/**
+ * A popup's lines as one text, with `head` before: in the screen's order, without its fields, and with its fields last.
+ * Each is read, as a field between two lines can break a phrase, or end in the "not" that takes the next line's write away.
+ */
+const together = (head: string, body: readonly PopupLine[], viewer: readonly string[]) => {
+  const texts = body.filter((l) => l.is === "text");
+  const rest = body.filter((l) => l.is !== "text");
+  return [body, texts, [...texts, ...rest]].map((lines) => join([head, ...lines.map((l) => l.text), ...viewer]));
+};
+/** The popup's question as a refusal quotes it: only its `text` lines, as the others may hold the values of fields. */
+const quoted = (p: PopupFacts, title = p.title) => join([title, ...linesOf(p, "text"), ...viewerOf(p)]);
 
 /** A value help's hit list in a popup: a list or a grid, and no button in its body. */
 export const hitList = (p: Pick<PopupFacts, "list" | "answers">): boolean => !!p.list && !p.answers;
@@ -78,30 +100,32 @@ export function commitQuestion(p: PopupFacts): string | undefined {
   if (hitList(p) && !p.titleAsks) return undefined;
   const own = p.titleAsks || clean(p.title) !== clean(p.screenTitle);
   const title = own ? clean(p.title) : "";
-  const whole = join([title, ...p.texts, ...(p.other ?? []), ...(p.viewer ?? [])]);
+  const asking = p.body.filter((l) => l.is === "text" || l.is === "other" || (l.is === "name" && /\?$/.test(clean(l.text))));
+  const readings = [...together(title, asking, p.viewer ?? []), ...asking.filter((l) => l.is !== "text").map((l) => l.text)];
   // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup's body.
   const byTitle = commitWord(title);
-  const means = byTitle ?? (p.answers ? commitWord(whole) : undefined);
-  if (!means) return undefined;
+  const means = [byTitle, ...readings.map((r) => commitWord(r))].filter((m) => m !== undefined);
+  if (!byTitle && !(p.answers && means.length)) return undefined;
   // "Cancel Customer / Data will be lost. Do you want to cancel processing?", "Cancel Entry / Exit editing?": "cancel"
   // reads as "cancel a document" (a reversal), but there it means "stop editing", and Yes discards the input. Another
   // commit word in it (save, post) still makes it a commit question.
-  if (!p.lossOnly && means === "cancel a document" && commitWord(whole) === "cancel a document" && (discardsInput(says(p)) || quits(p))) return undefined;
-  return byTitle ? title : quoted(p, title) || whole;
+  if (!p.lossOnly && means.every((m) => m === "cancel a document") && (discardsInput(says(p)) || quits(p))) return undefined;
+  return byTitle ? title : quoted(p, title) || readings[0];
 }
 
 /** What the popup says, as one text: SAP wraps a sentence over lines. */
-const says = (p: PopupFacts) => join([p.title, ...p.texts, ...(p.viewer ?? [])]);
+const says = (p: PopupFacts) => join([p.title, ...linesOf(p, "text"), ...(p.viewer ?? [])]);
 /** Does it ask to leave editing without saving, and nothing else, by what it says and with every other text in it? */
-const quits = (p: PopupFacts) => quitsEditing(says(p)) && quitsEditing(says(p), ...(p.other ?? []));
+const quits = (p: PopupFacts) => together(p.title, p.body.filter((l) => l.is !== "choice"), p.viewer ?? []).every((t) => quitsEditing(t));
 
 /**
  * Does the popup ask only whether to throw unsaved input away ("Data will be lost")? Each answer in its body discards
- * the input or goes back to it: none writes. The loss is said in one line, or in the lines of an HTML viewer together.
+ * the input or goes back to it: none writes. The loss is said in one line, in the lines of an HTML viewer together, or
+ * over the popup's lines where they are known to be text (`wraps`).
  */
 export function discardQuestion(p: PopupFacts): boolean {
   if (!p.answers || p.list || commitQuestion(p) || logoffQuestion(p)) return false;
-  return discardsInput(p.title, ...p.texts, join(p.viewer ?? [])) || (!p.lossOnly && quits(p));
+  return discardsInput(p.title, ...linesOf(p, "text"), join(p.viewer ?? []), p.wraps ? says(p) : undefined) || (!p.lossOnly && quits(p));
 }
 
 /** A popup that asks to log off; `also` is what else its Yes does ("Save the changes before you log off?"). */
@@ -110,32 +134,42 @@ export interface LogoffQuestion {
   also?: string;
 }
 
+/** What may ask to log off: each line but the choices and the values, and all of them together, with the title and without. */
+const logoffTexts = (p: PopupFacts) => {
+  const body = p.body.filter((l) => l.is !== "choice" && l.is !== "value");
+  return { lines: [...body.map((l) => l.text), ...viewerOf(p)], whole: together("", body, viewerOf(p)), titled: together(p.title, body, viewerOf(p)) };
+};
+
 /** Does the popup ask whether to log off: SAP's "Log Off" popup, or a question that says so under any title ("Confirm")? */
 export function logoffQuestion(p: PopupFacts): LogoffQuestion | undefined {
-  const body = [...p.texts, ...(p.other ?? []), ...viewerOf(p)];
   // SAP wraps its text over lines: each line alone, and all of them, with the title and without.
-  if (!asksLogoff(p.title, ...body, join(body), join([p.title, ...body]))) return undefined;
+  const { lines, whole, titled } = logoffTexts(p);
+  if (!asksLogoff(p.title, ...lines, ...whole, ...titled)) return undefined;
   const also = logoffAlso(p);
   return { text: quoted(p), ...(also ? { also } : {}) };
 }
 
 /** What Yes to a log-off popup does besides. "Confirm" as the title only asks; in the body it may confirm a document. */
 export function logoffAlso(p: PopupFacts): string | undefined {
-  const body = [...p.texts, ...(p.other ?? []), ...viewerOf(p)];
-  return commitBesides(["log off", "confirm"], p.title) ?? commitBesides(["log off"], ...body, join(body)) ?? commitBesides(["log off", "confirm"], join([p.title, ...body]));
+  const { lines, whole, titled } = logoffTexts(p);
+  return commitBesides(["log off", "confirm"], p.title) ?? commitBesides(["log off"], ...lines, ...whole) ?? commitBesides(["log off", "confirm"], ...titled);
 }
 
 /**
  * What an answer does to a log-off question: undefined when it only leaves the popup (No, Cancel, Back), else it ends
  * the logon, and `writes` is what it does besides (refused under every policy: assess-helpers.ts ending). No, "Don't
  * Save" or "Discard" to "Save the changes before you log off?" logs off too, without saving. "Confirm" only answers.
- * `saves`: what its key or function code writes, whatever its words.
+ * An answer whose words do more than a safe word ("Close Period") may write too. `saves`: what its key or function code
+ * writes, whatever its words.
  */
-export function logoffAnswer(off: LogoffQuestion, texts: readonly (string | undefined)[], declined: Declined | undefined, saves?: string): { writes?: string } | undefined {
+export function logoffAnswer(off: LogoffQuestion, { language, texts }: Omit<PopupAnswer, "key">, declined: Declined | undefined, saves?: string): { writes?: string } | undefined {
   const own = commitBesides(["log off", "confirm"], ...texts) ?? saves;
-  const without = texts.some(dropsSave) || declined === "no";
-  if (declined && !(without && off.also)) return undefined;
-  const writes = own ?? (without ? undefined : off.also);
+  const drops = texts.some(dropsSave);
+  if (declined && !((drops || declined === "no") && off.also)) return undefined;
+  // "Don't Save" drops a save, not a document the popup also asks to cancel or post.
+  const without = declined === "no" || (drops && off.also === "save");
+  const more = typeof safeTexts(language, ...texts) === "string" ? "do more than answer" : undefined;
+  const writes = own ?? more ?? (without ? undefined : off.also);
   return writes ? { writes } : {};
 }
 
@@ -166,8 +200,8 @@ function saysYes(a: PopupAnswer): boolean {
 
 /** Is the popup's question harmless: by what the popup says, and still with every other text in it? */
 const harmless = (p: PopupFacts, asks: (text: string) => boolean) => {
-  const lines = [...p.texts, ...(p.viewer ?? [])];
-  return asks(join(lines)) && asks(join([...lines, ...(p.choices ?? []), ...(p.other ?? [])]));
+  const lines = [...linesOf(p, "text"), ...(p.viewer ?? [])];
+  return asks(join(lines)) && asks(join([...lines, ...linesOf(p, "choice", "other", "name", "value")]));
 };
 
 /**

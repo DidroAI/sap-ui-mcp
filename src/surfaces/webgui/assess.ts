@@ -34,7 +34,7 @@ import { ActionError, type Action, type Assessment } from "../../core/types.js";
 import { wantsOn } from "../../core/tick.js";
 import { actWord, alvTotals, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitCode, commitWord, screenCommitWord, continuesOrConfirms, debuggerCommand, debuggerCommandRefusal, deletesLines, displayPopupTitle, displayScreen, displayTitle, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible, besidesLogoff } from "../../guard/words.js";
 import { codeRun, type Invoked } from "../../guard/code-runner.js";
-import { asksOnlyToDisplay, commitQuestion, declines, discardQuestion, hitList, IMG_ACTIVITY_CELL, leavesPopup, logoffAnswer, type LogoffQuestion, logoffQuestion, opensLockedData, type PopupAnswer, type PopupFacts } from "../../guard/popup-questions.js";
+import { asksOnlyToDisplay, commitQuestion, declines, discardQuestion, hitList, IMG_ACTIVITY_CELL, leavesPopup, logoffAnswer, type LogoffQuestion, logoffQuestion, opensLockedData, type PopupAnswer, type PopupFacts, type PopupLine } from "../../guard/popup-questions.js";
 import { addressSearch, type Popup } from "../../guard/value-help.js";
 import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -639,27 +639,36 @@ const offersSave = (w: ViewWindow) =>
     return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
   });
 
+/** The parts of a popup the view gives by their name: they name what to fill in or to look at. */
+const NAMED_KINDS = new Set(["field", "dropdown", "group", "tab"]);
+
 /** The topmost popup, as the shared rules read it (guard/popup-questions.ts); undefined with no popup open. */
 function popupFacts(windows: ViewWindow[], language?: string): PopupFacts | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
-  const of = (kind: string) => top.controls.filter((c) => c.kind === kind);
-  const choices = [...of("checkbox"), ...of("radio")].map((c) => c.text);
+  const choice = (c: ViewControl) => c.kind === "checkbox" || c.kind === "radio";
+  const choices = new Set(top.controls.filter(choice).map((c) => c.text));
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(language, top.title);
+  // The label of a checkbox drawn apart is a choice too, and is read with it.
+  const shown = top.controls.filter((c) => (choice(c) || c.kind === "label" || NAMED_KINDS.has(c.kind)) && !(c.kind === "label" && choices.has(c.text)) && !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id));
+  // The reader merges the label before a field into its line (field-labels.ts): `Label = "value"`.
+  const nameOf = (c: ViewControl) => (NAMED_KINDS.has(c.kind) ? (c.text.split(' = "')[0] ?? "") : c.text);
+  const values = [
+    ...shown.filter((c) => NAMED_KINDS.has(c.kind)).map((c) => / = "(.*)"/.exec(c.text)?.[1] ?? ""),
+    ...top.controls.filter((c) => c.kind === "text-editor").map((c) => c.text),
+  ].map((text): PopupLine => ({ text, is: "value" }));
   const main = windows.find((w) => w.number === 0)?.title;
   return {
     title: top.title,
     ...(main !== undefined ? { screenTitle: main } : {}),
-    texts: of("label").filter((c) => !choices.includes(c.text) && !(view && isTableCell(c.id))).map((c) => c.text),
-    // The reader merges the label before a field into its line (field-labels.ts): `Label = "value"`.
-    other: ["field", "dropdown", "text-editor", "group", "tab"].flatMap(of).filter((c) => !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id)).flatMap((c) => [c.text.split(' = "')[0] ?? "", / = "(.*)"/.exec(c.text)?.[1] ?? ""]).filter(Boolean),
-    choices,
+    body: [...shown.map((c): PopupLine => ({ text: nameOf(c), is: choice(c) ? "choice" : c.kind === "label" ? "text" : "name" })), ...values],
     viewer: viewerText(top),
     answers: answersIn(top),
     list: listIn(top),
     saves: offersSave(top),
+    wraps: true,
   };
 }
 
@@ -1039,7 +1048,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const answer = control ? answerOf(control, text, ctx) : undefined;
   const declined = answer && declines(answer);
   const off = popup && logoffQuestion(popup);
-  const ends = off && logoffAnswer(off, [text], declined, saveKey ? "save" : undefined);
+  const ends = off && logoffAnswer(off, { language: ctx.language, texts: [text] }, declined, saveKey ? "save" : undefined);
   if (off && ends) return ending(`${named} on the popup ${quote(off.text)}`, ends.writes);
   // Ending the logon, before Save keys and function codes: a button that both saves and logs off ("Save and Log Off",
   // or btn[11] / Ctrl+S labelled Log Off) is refused under both SAP_WRITE=off and SAP_ALLOW_LOGOFF=off (ending).

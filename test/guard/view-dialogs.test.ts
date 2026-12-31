@@ -580,6 +580,15 @@ describe("the popup that chooses a selection option (benchmark gate of 2026-12-0
       expect(webRuns(FILTER_STACK, { do: "key", key: "Enter" })).toBe(true);
       expect(webRuns(FILTER_STACK, { do: "key", key: 0 })).toBe(true);
     });
+    // The filter values' own popup: its field carries the column's name, which may name a write.
+    test("the filter values run whatever the filtered column is called or holds; a field that asks to write does not", () => {
+      const values = FILTER_STACK.slice(0, FILTER_STACK.indexOf("\nWINDOW wnd[3]"));
+      const execute = [{ do: "press", id: "wnd[2]/tbar[0]/btn[0]" }, { do: "key", key: 0 }];
+      for (const field of ['Payment block = ""', 'Billing block = ""', 'Reverse Clearing = ""', 'Deletion flag = "X"', 'Text = "Release"'])
+        for (const a of execute) expect([field, webRuns(values.replace('Reason for Rejection = ""', field), a)]).toEqual([field, true]);
+      for (const a of execute) expect(web(values.replace('Reason for Rejection = ""', 'Delete the selected items? = ""'), a).risk).toBe("commit");
+      expect(web(values.replace("Determine Values for Filter Criteria", "Post Document"), execute[0]!).risk).toBe("commit");
+    });
     test("its Delete Row stays a write; Copy (Enter) under another title stays a write", () => {
       expect(web(FILTER_STACK, { do: "press", id: "wnd[3]/tbar[0]/btn[14]" }).risk).toBe("commit");
       const other = FILTER_STACK.replace('"Define Selection Options"', '"Copy Selection Variant"');
