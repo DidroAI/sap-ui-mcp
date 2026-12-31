@@ -3,9 +3,9 @@
  */
 import { z } from "zod";
 import { text, answer } from "./answers.js";
-import { hiddenLines } from "../core/registry.js";
+import { hiddenLines } from "../session/registry.js";
 import { messageOf } from "../core/types.js";
-import { SHOT_LIMIT } from "../core/mask.js";
+import { SHOT_LIMIT } from "../mask/mask.js";
 import { sessionsData, sessionsOutput, withData } from "./structured.js";
 import { sessionLine, onLogonPage } from "./texts.js";
 import type { ServerState } from "./server-state.js";

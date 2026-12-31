@@ -15,7 +15,7 @@
  * Lines the runs did not show (PO 4500001184, FBL5N items 13 to 29) are
  * made up in the same form. A line is "text {col} | text {col}", "" blank.
  */
-import type { RowSource } from "../../src/core/rows.js";
+import type { RowSource } from "../../src/view/rows.js";
 
 export interface ListFixture {
   header: string;

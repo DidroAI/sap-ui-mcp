@@ -4,21 +4,21 @@
  * the server comes in one explicit context (`BatchContext`, built in server.ts createServer).
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "../core/action.js";
+import { actionText, normalizeAction, type NormalizedAction, setAsOkcode } from "../guard/action.js";
 import { type BatchStep, changedSinceSeen, idOn, isEnter, JudgeAgain, leavesAfterClose, lostAnswer, MAX_BATCH, MAX_WARNINGS, movedRow, NotRun, parseBatch, placeMoved, popupPart, readChanged, rowTable, samePlace, shortNote, shownAfter, stopAfter, type TableTop, tableKey, tableTops, trimNote, unseenWrite, where } from "../act/batch.js";
-import { type LookStep, sinceLooks } from "../core/after-look.js";
-import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "../core/guard.js";
+import { type LookStep, sinceLooks } from "../view/after-look.js";
+import { asJudged, commandFieldRefusal, merelyUnknown, type Policy, sessionRefusal, unseenListRefusal, type Verdict } from "../guard/guard.js";
 import type { SessionQueue, Turn } from "../core/queue.js";
 import { cellReadBack, mayGoOn, okcodePopup, type ReadArgs, scrollAddition, startScreenNote, tabReadBack, valueHelpNote } from "../core/reads.js";
-import { masker } from "../core/mask.js";
-import type { Attached } from "../core/registry.js";
+import { masker } from "../mask/mask.js";
+import type { Attached } from "../session/registry.js";
 import { AppsListed, type Assessment, type Driver, messageOf, ObjectNotShown, type Recalled, type SessionInfo } from "../core/types.js";
-import type { Views } from "../core/views.js";
+import type { Views } from "../view/views.js";
 import { refusedOn } from "../act/ledger.js";
 import type { HistoryEntry } from "../record/history.js";
 import type { Recorder } from "../record/recorder.js";
-import { newMessage, type ParsedScreen, parseScreen, savedMessage, statusText, stillWorking } from "../screen/screen.js";
-import { codeOf } from "../screen/code.js";
+import { newMessage, type ParsedScreen, parseScreen, savedMessage, statusText, stillWorking } from "../view/screen.js";
+import { codeOf } from "../view/code.js";
 import { type ActOutput, screenOf, withData } from "./structured.js";
 import { fail, labelOn, readAfter, reasonOf, statusTop, submits, text, unreadAfter, withStatus } from "./answers.js";
 

@@ -3,7 +3,7 @@
  * one Web GUI or SAP GUI screen, or a Fiori table. Rows can be sorted and added between a recording and its replay.
  * The view lines follow the formats of the real readers; every value is synthetic.
  */
-import { compact } from "../../src/core/compact.js";
+import { compact } from "../../src/view/compact.js";
 import type { Action, Assessment, Driver, LookOptions, SessionInfo, Surface, SurfaceName } from "../../src/core/types.js";
 import { ActionError } from "../../src/core/types.js";
 
@@ -114,7 +114,7 @@ export class RowsSap implements Surface {
         return this.gridBlock(from, to).join("\n");
       }
       if (is(TBL)) {
-        // A range scrolls the table there to read it, and back after (core/rows.ts readRows).
+        // A range scrolls the table there to read it, and back after (view/rows.ts readRows).
         const block = o.rows ? this.tblBlock(o.rows.from, o.rows.to - o.rows.from + 1) : this.tblBlock(this.tblFirst, this.tblVisible);
         return compact(block.join("\n"));
       }

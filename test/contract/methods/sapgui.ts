@@ -1,12 +1,12 @@
 /**
- * Windows scripting: the real SAP GUI driver (src/sapgui) over a fake of the
+ * Windows scripting: the real SAP GUI driver (src/surfaces/sapgui) over a fake of the
  * PowerShell host, which answers with the facts SAP GUI scripting would give
- * (src/sapgui/facts.ts) for the scenario's screens, and moves between them
+ * (src/surfaces/sapgui/facts.ts) for the scenario's screens, and moves between them
  * as SAP would on Enter and on a popup's answer.
  */
-import type { Control, Screen, SessionFacts, SessionsFacts, Transport } from "../../../src/sapgui/facts.js";
-import { HostError } from "../../../src/sapgui/host.js";
-import { sapguiSurface } from "../../../src/sapgui/index.js";
+import type { Control, Screen, SessionFacts, SessionsFacts, Transport } from "../../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../../src/surfaces/sapgui/index.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Field, Items, Place, Scenario } from "../scenario.js";
 

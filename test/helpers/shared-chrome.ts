@@ -2,11 +2,11 @@
  * Shared headless Chromium instance and fast-wait helper for synthetic Web GUI
  * browser tests. Each test file still gets its own isolated BrowserContext and
  * closes that context in afterAll. Never used for wait-timing tests
- * (webgui/waits.test.ts uses real production WebGuiSession timings).
+ * (surfaces/webgui/waits.test.ts uses real production WebGuiSession timings).
  */
 import { chromium, type Browser, type BrowserContext, type BrowserContextOptions, type Frame, type Page } from "playwright-core";
-import { webguiSessionOf } from "../../src/webgui/index.js";
-import type { WebGuiSession } from "../../src/webgui/session.js";
+import { webguiSessionOf } from "../../src/surfaces/webgui/index.js";
+import type { WebGuiSession } from "../../src/surfaces/webgui/session.js";
 
 let browserPromise: Promise<Browser> | undefined;
 
@@ -59,7 +59,7 @@ export function fastWebGuiFrame(frame: Frame, overrides?: Parameters<typeof fast
 /**
  * A promise's outcome as a function for `toThrow`: `expect(await rejected(p)).toThrow(msg)`. In Bun 1.4,
  * `expect(promise).rejects` keeps the event loop busy while Playwright's IPC needs it, so a refused action takes seconds
- * (as in the scrolled-table test of webdynpro/act.test.ts). A promise that resolves gives a function that does not throw: the test fails.
+ * (as in the scrolled-table test of surfaces/webdynpro/act.test.ts). A promise that resolves gives a function that does not throw: the test fails.
  */
 export const rejected = (p: Promise<unknown>) =>
   p.then(

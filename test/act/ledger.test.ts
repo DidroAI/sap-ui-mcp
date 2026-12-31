@@ -8,8 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { asJudged, policyFromEnv } from "../../src/core/guard.js";
-import { Registry } from "../../src/core/registry.js";
+import { asJudged, policyFromEnv } from "../../src/guard/guard.js";
+import { Registry } from "../../src/session/registry.js";
 import type { Action, Assessment, Driver } from "../../src/core/types.js";
 import { defaultLedgerDir, Ledger, type LedgerEntry, ledgerCommand, ledgerFromEnv, ledgerLine, mask, mayHaveWritten, NO_ANSWER, refusedOn } from "../../src/act/ledger.js";
 import { replayCommand } from "../../src/cli/record.js";
@@ -158,8 +158,8 @@ describe("Ledger.watch", () => {
     await writeFile(
       script,
       `import { Ledger } from ${src("src/act/ledger.ts")};
-import { Registry } from ${src("src/core/registry.ts")};
-import { policyFromEnv } from ${src("src/core/guard.ts")};
+import { Registry } from ${src("src/session/registry.ts")};
+import { policyFromEnv } from ${src("src/guard/guard.ts")};
 import { FakeSap } from ${src("test/helpers/record-fakes.ts")};
 class Hangs extends FakeSap {
   driver() {

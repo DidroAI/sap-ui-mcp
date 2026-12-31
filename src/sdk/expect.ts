@@ -12,11 +12,11 @@
  *   expect(await sap.field("X").value()).toBe("1");
  */
 import { isDeepStrictEqual } from "node:util";
-import { masker } from "../core/mask.js";
+import { masker } from "../mask/mask.js";
 import { ControlLocator, type ControlState, GridLocator, StatusLocator, type StatusState, WORKING } from "./locators.js";
-import { stillWorking } from "../screen/screen.js";
+import { stillWorking } from "../view/screen.js";
 import { DEBUG_HOOK, Sap } from "./session.js";
-import { type GridState, notLoadedTodo } from "../screen/grid.js";
+import { type GridState, notLoadedTodo } from "../view/grid.js";
 
 export class ExpectError extends Error {
   override name = "ExpectError";

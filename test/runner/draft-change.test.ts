@@ -13,12 +13,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { normalizeAction } from "../../src/core/action.js";
-import { MASKED, resetMasker, useMasker } from "../../src/core/mask.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { MASKED, resetMasker, useMasker } from "../../src/mask/mask.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Driver } from "../../src/core/types.js";
 import { ledgerCommand } from "../../src/act/ledger.js";
-import { parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { type ReplayResult, replay } from "../../src/record/replay.js";
 import { errorContextMarkdown, replayFailureContext, testFailureContext, writeErrorContext } from "../../src/runner/error-context.js";

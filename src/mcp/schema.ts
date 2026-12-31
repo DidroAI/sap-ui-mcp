@@ -1,8 +1,8 @@
 /** The input of the tools: an action's fields, and what a call that does not fit is told. */
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { normalizeAction, STEP_VERBS } from "../core/action.js";
-import { leanSchema } from "../core/lean-schema.js";
+import { normalizeAction, STEP_VERBS } from "../guard/action.js";
+import { leanSchema } from "./lean-schema.js";
 
 /**
  * The fields of one action, flat: sap_act takes them at the top level, and

@@ -9,17 +9,17 @@
  * and a write next to it (Save, a commit word, an unknown entry of the same menu) is still refused.
  */
 import { describe, expect, test } from "bun:test";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { safeWord } from "../../src/core/words.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { safeWord } from "../../src/guard/words.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const RUNS: [string, boolean] = ["navigate", true];

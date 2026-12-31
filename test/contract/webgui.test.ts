@@ -4,13 +4,13 @@
  * only the rows in view (virtualized rows). Needs SAP_TEST_CHROME.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
+import { normalizeAction } from "../../src/guard/action.js";
 import { connect, withPollMs } from "../../src/sdk/session.js";
-import { STILL_WORKING } from "../../src/webgui/index.js";
+import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
 import { contract, surfaceOf } from "./contract.js";
 import { CHROME, closeChrome, openWebGui, webgui, WebGuiWorld } from "./methods/webgui.js";
 import { ORDER_EN } from "./scenario.js";
-import { parseGrid } from "../../src/screen/grid.js";
+import { parseGrid } from "../../src/view/grid.js";
 
 afterAll(closeChrome);
 contract(webgui);
@@ -61,7 +61,7 @@ describe.skipIf(!CHROME)("Web GUI: settling after an action", () => {
   }, 30_000);
 });
 
-/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/webgui/table-rows.test.ts. */
+/** A table control of 30 rows that draws 5 (Web GUI's markup, a stand-in for its scrollbar object): see test/surfaces/webgui/table-rows.test.ts. */
 const T = "wnd[0]/usr/tblZITEMS";
 const sid = (id: string, type: string) => `{ModalNo:0,SID:'${id}',Type:'${type}'}`;
 const VIRTUAL = `<!doctype html><html lang="en"><head><title>Synthetic</title></head><body>

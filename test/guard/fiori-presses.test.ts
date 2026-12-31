@@ -5,13 +5,13 @@
  * fake pages; the facts of the field tests are the reader's own.
  */
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
-import { assessAction, assessAction as fioriAction, assessAction as fioriAssess, assessControl } from "../../src/fiori/risk.js";
+import { assessAction, assessAction as fioriAction, assessAction as fioriAssess, assessControl } from "../../src/surfaces/fiori/risk.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
-import { ui5Control } from "../../src/fiori/page/control.js";
+import type { ControlFacts } from "../../src/surfaces/fiori/page/types.js";
+import { ui5Control } from "../../src/surfaces/fiori/page/control.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const EN = { language: "en-US" };

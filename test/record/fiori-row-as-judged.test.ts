@@ -15,7 +15,7 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { readFileSync } from "node:fs";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { findRow } from "../../src/record/rows.js";
 import { createServer } from "../../src/mcp/server.js";

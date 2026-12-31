@@ -7,14 +7,14 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, Driver, ObservedStep, SessionInfo } from "../../src/core/types.js";
 import { Ledger, ledgerCommand, type LedgerEntry } from "../../src/act/ledger.js";
-import { parseTest } from "../../src/screen/format.js";
+import { parseTest } from "../../src/view/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
-import { assessAction } from "../../src/webgui/assess.js";
-import { parseBatch, PersonWatch, type Post } from "../../src/webgui/observe.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
+import { parseBatch, PersonWatch, type Post } from "../../src/surfaces/webgui/observe.js";
 import { tempDirs } from "../helpers/tmp.js";
 
 const tmp = tempDirs();

@@ -11,11 +11,11 @@
  * sent to SAP. A listed field's value (SAP_MASK_FIELDS) is already MASKED in the view, so in no line.
  */
 import { closestText, distance, endsWithId, lastSegment } from "../core/ids.js";
-import { masker, MASKED } from "../core/mask.js";
-import { generatedId } from "../screen/fiori-screen.js";
-import { type Control, handleOn, locate, type ParsedScreen, parseScreen } from "../screen/screen.js";
-import { literal as q } from "../screen/code.js";
-import { bareLabel, findButton } from "../screen/buttons.js";
+import { masker, MASKED } from "../mask/mask.js";
+import { generatedId } from "../view/fiori-screen.js";
+import { type Control, handleOn, locate, type ParsedScreen, parseScreen } from "../view/screen.js";
+import { literal as q } from "../view/code.js";
+import { bareLabel, findButton } from "../view/buttons.js";
 
 const READ_ONLY = /\((?:read-only|disabled)\)/;
 

@@ -16,27 +16,27 @@
  *   control is judged twice, without handlers and with handlers that have no name, and is "undetermined"
  *   where the two disagree.
  */
-import { decide, policyFromEnv, startGuiTcodes, unknownEffect } from "../../../src/core/guard.js";
+import { decide, policyFromEnv, startGuiTcodes, unknownEffect } from "../../../src/guard/guard.js";
 import { ActionError, type Action, type Assessment, type Risk } from "../../../src/core/types.js";
-import { isLogonScreen } from "../../../src/core/words.js";
-import type { DiagScreen, DiagWindow } from "../../../src/diag/index.js";
-import { keyName as diagKeyName } from "../../../src/diag/text.js";
-import { assessAction as fioriAssess } from "../../../src/fiori/risk.js";
-import { assess as sapguiAssess } from "../../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../../src/sapgui/facts.js";
-import { resolveStrict } from "../../../src/sapgui/resolve.js";
-import { assessDiag, greyedRefusal, noTargetText, resolveTarget, tableCell } from "../../../src/sapgui-diag/index.js";
-import { namedControl, plainMisuse, untypedKey } from "../../../src/sapgui-diag/plan.js";
-import { assessAction as webguiAssess, keyName as webguiKeyName, parseView, popupButton, questionRefusal } from "../../../src/webgui/assess.js";
-import { resolveIn } from "../../../src/webgui/screen.js";
+import { isLogonScreen } from "../../../src/guard/words.js";
+import type { DiagScreen, DiagWindow } from "../../../src/surfaces/diag/decoder/index.js";
+import { keyName as diagKeyName } from "../../../src/core/diag-text.js";
+import { assessAction as fioriAssess } from "../../../src/surfaces/fiori/risk.js";
+import { assess as sapguiAssess } from "../../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { resolveStrict } from "../../../src/surfaces/sapgui/resolve.js";
+import { assessDiag, greyedRefusal, noTargetText, resolveTarget, tableCell } from "../../../src/surfaces/diag/index.js";
+import { namedControl, plainMisuse, untypedKey } from "../../../src/surfaces/diag/plan.js";
+import { assessAction as webguiAssess, keyName as webguiKeyName, parseView, popupButton, questionRefusal } from "../../../src/surfaces/webgui/assess.js";
+import { resolveIn } from "../../../src/surfaces/webgui/screen.js";
 import { menuSid } from "../../../src/core/ids.js";
-import { vkeyNumber } from "../../../src/sapgui/keys.js";
-import { assessWda, hotkeyPress } from "../../../src/webdynpro/assess.js";
-import type { WdaControl, WdaPage } from "../../../src/webdynpro/page.js";
-import { sidTail } from "../../../src/webdynpro/risk.js";
-import { wdaIds } from "../../../src/webdynpro/view.js";
-import type { ControlFacts } from "../../../src/fiori/page/types.js";
-import type { MenuEntry } from "../../../src/webgui/page/menus.js";
+import { vkeyNumber } from "../../../src/core/sapgui-keys.js";
+import { assessWda, hotkeyPress } from "../../../src/surfaces/webdynpro/assess.js";
+import type { WdaControl, WdaPage } from "../../../src/surfaces/webdynpro/page.js";
+import { sidTail } from "../../../src/surfaces/webdynpro/risk.js";
+import { wdaIds } from "../../../src/surfaces/webdynpro/view.js";
+import type { ControlFacts } from "../../../src/surfaces/fiori/page/types.js";
+import type { MenuEntry } from "../../../src/surfaces/webgui/page/menus.js";
 
 export const POLICY = policyFromEnv({ SAP_WRITE: "off" });
 
@@ -397,7 +397,7 @@ export function sapguiMenus(raw: unknown): (Control & { depth: number })[] {
   return out;
 }
 
-/** sapgui/index.ts `assess` without the host: the target as `strict` finds it, a menu entry as describe gives it. */
+/** surfaces/sapgui/index.ts `assess` without the host: the target as `strict` finds it, a menu entry as describe gives it. */
 export function sapguiJudge(screen: Screen, menus: Control[], action: Action): Verdict {
   return judge(action, () => {
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError("logon screen");
@@ -406,7 +406,7 @@ export function sapguiJudge(screen: Screen, menus: Control[], action: Action): V
       const r = resolveStrict(screen, action.id);
       if ("several" in r) throw new ActionError(`"${action.id}" names several controls: ${r.several.join(", ")}`);
       const entry = action.id.startsWith("wnd[") ? menus.find((m) => m.id === action.id) : undefined;
-      // As the driver describes a menu entry: with the menus above it, nearest first (sapgui/index.ts target).
+      // As the driver describes a menu entry: with the menus above it, nearest first (surfaces/sapgui/index.ts target).
       const above = entry ? menus.filter((m) => entry.id.startsWith(`${m.id}/`)).sort((a, b) => b.id.length - a.id.length).map((m) => m.text ?? "") : [];
       target = "control" in r ? r.control : entry ? { ...entry, ...(above.length ? { above } : {}) } : undefined;
     }
@@ -474,7 +474,7 @@ export function sapguiItems(input: { screen: string; system: "ECC" | "S4"; raw: 
 
 // ---- DIAG -------------------------------------------------------------------------------
 
-/** sapgui-diag/index.ts DiagDriver.assess on a fresh screen: no cursor moved by the agent, no key sent before. */
+/** surfaces/diag/index.ts DiagDriver.assess on a fresh screen: no cursor moved by the agent, no key sent before. */
 export function diagJudge(s: DiagScreen, given: Action): Verdict {
   return judge(given, () => {
     const action = tableCell(s, given);

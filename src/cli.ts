@@ -13,9 +13,9 @@
  *   sap-ui-automation diag-router  the shared DIAG router: status, start, stop, run (src/cli/diag-router.ts)
  */
 import { homedir } from "node:os";
-import { disconnectChrome, extensionMode, noBrowser, openSapWindow, wantInspect } from "./browser/chrome.js";
-import { inspectStatus } from "./browser/inspect.js";
-import { browserMode, chromeHeadless } from "./browser/launch.js";
+import { disconnectChrome, extensionMode, noBrowser, openSapWindow, wantInspect } from "./surfaces/browser/chrome.js";
+import { inspectStatus } from "./surfaces/browser/inspect.js";
+import { browserMode, chromeHeadless } from "./surfaces/browser/launch.js";
 import { AGENT_COMMANDS, AGENT_HELP, agentCommand, daemonRunning } from "./cli/agent.js";
 import { DIAG_ROUTER_HELP, diagRouterCommand } from "./cli/diag-router.js";
 import { doctorAndClose, setupSkillDirs } from "./cli/doctor.js";
@@ -27,15 +27,15 @@ import { onPath, setupCommand } from "./cli/setup.js";
 import { useColor } from "./cli/style.js";
 import { installSkills, skillDrift, skillTargetsOf } from "./cli/skills.js";
 import { installAgents } from "./cli/subagents.js";
-import { policyFromEnv } from "./core/guard.js";
-import { hiddenLines, Registry } from "./core/registry.js";
+import { policyFromEnv } from "./guard/guard.js";
+import { hiddenLines, Registry } from "./session/registry.js";
 import { type Args, type Flags, parseFlags } from "./cli/flags.js";
 import { checksCommand, exportCommand, importCommand, RECORD_HELP, replayCommand } from "./cli/record.js";
 import { TEST_HELP, testCommand } from "./runner/cli.js";
 import { serveStdio } from "./mcp/stdio.js";
 import { showTraceCommand, TRACE_HELP, traceCommand } from "./trace/cli.js";
 import { LEDGER_HELP, ledgerCommand, ledgerFromEnv, stateHome } from "./act/ledger.js";
-import { surfacesFromEnv } from "./surfaces.js";
+import { surfacesFromEnv } from "./surfaces/index.js";
 import { sessionLine } from "./mcp/texts.js";
 import { SERVER_VERSION } from "./core/version.js";
 

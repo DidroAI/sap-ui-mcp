@@ -7,14 +7,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { assessAction as fioriAssess, targetWrites } from "../../src/fiori/risk.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { assessAction as fioriAssess, targetWrites } from "../../src/surfaces/fiori/risk.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { installPage, removePage } from "../helpers/fiori-fixtures.js";
 import { off } from "../helpers/guard-screens.js";
-import { ui5Open } from "../../src/fiori/page/shell.js";
+import { ui5Open } from "../../src/surfaces/fiori/page/shell.js";
 
 /** The launchpad opens an address in its tab: the risk, and whether it runs with writes off. */
 const open = (app: string): [string, boolean] => {

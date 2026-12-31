@@ -3,12 +3,12 @@
  * it is used. A locator holds no state of the screen, so it stays valid
  * across actions, and `expect` can poll it until a condition holds.
  */
-import { masker } from "../core/mask.js";
+import { masker } from "../mask/mask.js";
 import type { Action } from "../core/types.js";
-import { type Control, editableOf, locate, type ParsedScreen, stillWorking } from "../screen/screen.js";
+import { type Control, editableOf, locate, type ParsedScreen, stillWorking } from "../view/screen.js";
 import type { Sap } from "./session.js";
-import { notLoadedTodo, type GridState, parseGrid, type RowKey, type RowsFound, rowsWhere, columnOf, oneRow, keyText } from "../screen/grid.js";
-import { findButton } from "../screen/buttons.js";
+import { notLoadedTodo, type GridState, parseGrid, type RowKey, type RowsFound, rowsWhere, columnOf, oneRow, keyText } from "../view/grid.js";
+import { findButton } from "../view/buttons.js";
 
 /** What a control looks like now; `found` false when it is not on the screen. */
 export interface ControlState {

@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { normalizeAction, writtenWdaNameOf } from "../../src/core/action.js";
-import { asJudged, CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, orAppOf, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../../src/core/guard.js";
+import { normalizeAction, writtenWdaNameOf } from "../../src/guard/action.js";
+import { asJudged, CONFIRM_REMOVED, commandFieldRefusal, currentTcode, decide, isCommandField, leavesTransaction, mayDestroy, okcodeKind, orAppOf, policyFromEnv, sessionRefusal, systemAllowed, tcodeOf } from "../../src/guard/guard.js";
 import { userSees } from "../../src/mcp/server.js";
-import { sapWindowHeadless } from "../../src/browser/chrome.js";
+import { sapWindowHeadless } from "../../src/surfaces/browser/chrome.js";
 import { writeRule } from "../../src/mcp/texts.js";
 
 describe("guard", () => {

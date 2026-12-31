@@ -7,12 +7,12 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { useMasker } from "../../src/core/mask.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { useMasker } from "../../src/mask/mask.js";
 import type { Action, Assessment, SessionInfo, Surface } from "../../src/core/types.js";
-import type { Control, Screen, SessionFacts, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Control, Screen, SessionFacts, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 

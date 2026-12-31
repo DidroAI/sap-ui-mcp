@@ -5,14 +5,14 @@
  * that form. Synthetic screens only.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide } from "../../src/core/guard.js";
-import { labelKey, safeText, withoutShortcut } from "../../src/core/safe-text.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import type { Screen } from "../../src/sapgui/facts.js";
-import { assessAction } from "../../src/webgui/assess.js";
-import { buttonLine, shortcutText } from "../../src/webgui/labels.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide } from "../../src/guard/guard.js";
+import { labelKey, safeText, withoutShortcut } from "../../src/guard/safe-text.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import type { Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessAction } from "../../src/surfaces/webgui/assess.js";
+import { buttonLine, shortcutText } from "../../src/surfaces/webgui/labels.js";
 import { btn, guiRuns, lines, off, rateGui as gui, rateWeb as web, webRuns } from "../helpers/guard-screens.js";
 
 // ---- a key after a space at the end of a label (benchmark gate, P3) --------------------------------------------------

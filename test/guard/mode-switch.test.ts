@@ -2,20 +2,20 @@
  * The display/change switch (bench MD-03, S/4 BP): BP opens a partner in change mode, and with writes off the guard
  * refused "Switch Between Display and Change (F6)" ("Change" beside the safe word) and every view button of the
  * change screen ("Company Code"), so the agent could not read the partner. The switch saves nothing: it follows the
- * rule of F8's "Change (F8)" (core/safe-text.ts namesF8): to change mode SAP locks the object, Save is a step of its
+ * rule of F8's "Change (F8)" (guard/safe-text.ts namesF8): to change mode SAP locks the object, Save is a step of its
  * own; to display mode SAP asks first when there is unsaved input, and that popup is judged on its own. Only a label
  * that is the switch and nothing else navigates; the view buttons still read only in display mode, and the refusal on
  * the change screen says so.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { switchesMode } from "../../src/core/safe-text.js";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { switchesMode } from "../../src/guard/safe-text.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });
 const SWITCH = "Switch Between Display and Change   (F6)";

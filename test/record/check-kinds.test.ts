@@ -5,13 +5,13 @@
  * Synthetic sessions only.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { exportTest } from "../../src/record/export/index.js";
-import { checkProblem, type Check, parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { checkProblem, type Check, parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { evaluate } from "../../src/record/checks.js";
-import { parseScreen } from "../../src/screen/screen.js";
+import { parseScreen } from "../../src/view/screen.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { FakeSap } from "../helpers/record-fakes.js";

@@ -15,16 +15,16 @@ import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { mayDestroy, type Policy, writesOn } from "../core/guard.js";
-import { asSource } from "../core/mask.js";
-import type { Registry } from "../core/registry.js";
+import { mayDestroy, type Policy, writesOn } from "../guard/guard.js";
+import { asSource } from "../mask/mask.js";
+import type { Registry } from "../session/registry.js";
 import type { SessionInfo } from "../core/types.js";
 import { ledgerOf } from "../act/ledger.js";
-import { codeOf, draftTest } from "../screen/code.js";
+import { codeOf, draftTest } from "../view/code.js";
 import { codeToolsOn, tidyAnswer } from "./code-tools.js";
 import { exportSapTs, exportTest, TARGET_NAMES, TARGETS } from "../record/export/index.js";
 import { atomicWrite, exists, writeNew } from "../core/files.js";
-import { FILE_SUFFIX, inputsOf, type Step, slug } from "../screen/format.js";
+import { FILE_SUFFIX, inputsOf, type Step, slug } from "../view/format.js";
 import type { Recorder } from "../record/recorder.js";
 import { selectedHistory, type History } from "../record/history.js";
 import { notPreparedHere, readReceipt, receiptWriter } from "../record/receipts.js";
@@ -32,7 +32,7 @@ import { repairSchema } from "../record/repair.js";
 import { type SentStep, sentOf, type StepResult, realVariablesOf, replay, resultText } from "../record/replay.js";
 import { recordOutput, replayData, replayOutput, withData } from "./structured.js";
 
-/** Code, which the masker masks as code (core/mask.ts maskCode). */
+/** Code, which the masker masks as code (mask/mask.ts maskCode). */
 const code = (t: string): CallToolResult => ({ content: [asSource({ type: "text" as const, text: t })] });
 async function answer(f: () => Promise<CallToolResult>): Promise<CallToolResult> {
   try {

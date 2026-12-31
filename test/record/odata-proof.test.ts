@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { MASKED } from "../../src/core/mask.js";
+import { MASKED } from "../../src/mask/mask.js";
 import { sameValue } from "../../src/record/odata-proof.js";
 
 describe("a value set on the page against the one OData gives (SAP-245)", () => {
@@ -81,10 +81,10 @@ describe("a value set on the page against the one OData gives (SAP-245)", () => 
   });
 });
 
-describe("the page's binding reader (fiori/binding.ts)", () => {
+describe("the page's binding reader (surfaces/fiori/binding.ts)", () => {
   test("holds all it uses: compiled as the package is (tsc), its text alone reads a binding", async () => {
     const ts = (await import("typescript")).default;
-    const src = await readFile(new URL("../../src/fiori/binding.ts", import.meta.url), "utf8");
+    const src = await readFile(new URL("../../src/surfaces/fiori/binding.ts", import.meta.url), "utf8");
     const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext } }).outputText;
     const file = ts.createSourceFile("binding.js", js, ts.ScriptTarget.ES2022, true);
     const decl = file.statements.find((n) => ts.isFunctionDeclaration(n) && n.name?.text === "ui5Binding");

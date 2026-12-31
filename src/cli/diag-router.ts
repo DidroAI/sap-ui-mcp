@@ -1,11 +1,11 @@
 /**
  * `sap-ui-automation diag-router status|start|stop|run`: the shared DIAG
- * router (src/sapgui-diag/shared.ts), the SAProuter on 127.0.0.1 that SAP
+ * router (src/surfaces/diag/shared.ts), the SAProuter on 127.0.0.1 that SAP
  * GUI connects through for the network reader.
  */
-import { diagPort } from "../sapgui-diag/port.js";
-import { diagNotStarted, type SessionProbe, sharedSession } from "../sapgui-diag/remote-session.js";
-import { askRouter, ensureRouter, routerAddress, runRouter, type SpawnRouter, statusLines } from "../sapgui-diag/shared.js";
+import { diagPort } from "../surfaces/diag/port.js";
+import { diagNotStarted, type SessionProbe, sharedSession } from "../surfaces/diag/remote-session.js";
+import { askRouter, ensureRouter, routerAddress, runRouter, type SpawnRouter, statusLines } from "../surfaces/diag/shared.js";
 import type { Env } from "../core/local.js";
 
 export const DIAG_ROUTER_HELP = `  sap-ui-automation diag-router status|start|stop|run

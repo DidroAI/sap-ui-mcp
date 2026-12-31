@@ -1,6 +1,6 @@
 /** The export targets of a recorded test. Each is a pure function from the test to a file's text. */
-import { type CodeLang, masker } from "../../core/mask.js";
-import { maskTest, type SapTest } from "../../screen/format.js";
+import { type CodeLang, masker } from "../../mask/mask.js";
+import { maskTest, type SapTest } from "../../view/format.js";
 import { exportCalm } from "./calm.js";
 import { exportGherkin } from "./gherkin.js";
 import { exportPlaywright } from "./playwright.js";

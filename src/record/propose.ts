@@ -16,14 +16,14 @@
  * checks and captures to steps; no action is added. An accepted capture makes the values typed after it `${var}`,
  * and a replay still sends every action, with its values filled in, through the guard.
  */
-import { sapName } from "../core/assess-helpers.js";
+import { sapName } from "../guard/assess-helpers.js";
 import { lastSegment, parentId } from "../core/ids.js";
 import { SECRET_NAME } from "../act/ledger.js";
-import { isVariable, MASKED, masker } from "../core/mask.js";
+import { isVariable, MASKED, masker } from "../mask/mask.js";
 import { evaluate } from "./checks.js";
-import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "../screen/format.js";
-import { fioriHandle, generatedId } from "../screen/fiori-screen.js";
-import { type Control, handleOn, type ParsedScreen } from "../screen/screen.js";
+import { type Check, parametriseStep, type Proposal, sameControl, type SapTest, type Step, withVariable } from "../view/format.js";
+import { fioriHandle, generatedId } from "../view/fiori-screen.js";
+import { type Control, handleOn, type ParsedScreen } from "../view/screen.js";
 
 const MAX_FIELDS = 5;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
@@ -117,7 +117,7 @@ function fieldName(c: Check): string {
  * Does `f` show the label of another field on its screen? SAP GUI scripting names a field with no label of its own
  * (and no tooltip) by the label left of it on its row: VA03's currency VBAK-WAERK reads "Net value", the text of
  * lblVBAK-NETWR, and VBAK-NETWR is on the screen (SAP-67). The label, the field it is named after and `f` are in one
- * container: a label of the screen around a subscreen may name a field there (sapgui/format.ts ownLabels).
+ * container: a label of the screen around a subscreen may name a field there (surfaces/sapgui/format.ts ownLabels).
  */
 function borrowsLabel(controls: readonly Control[], f: Control): boolean {
   const home = parentId(f.id);

@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { doctorReport } from "../../src/cli/doctor.js";
 import type { Surface } from "../../src/core/types.js";
 import { routesOf } from "../../src/cli/route.js";
-import { sessionFromTasklist, sharedSession, windowsSession } from "../../src/sapgui-diag/remote-session.js";
-import { diagNotStarted, surfacesFromEnv } from "../../src/surfaces.js";
+import { sessionFromTasklist, sharedSession, windowsSession } from "../../src/surfaces/diag/remote-session.js";
+import { diagNotStarted, surfacesFromEnv } from "../../src/surfaces/index.js";
 
 describe("SAP_SURFACES and SAP_GUI_METHOD (review, 2026-11-24)", () => {
   test("any case, spaces and empty entries are ignored, each surface once", () => {

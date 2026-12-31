@@ -23,15 +23,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, resolve } from "node:path";
 import { menuSid } from "../../../src/core/ids.js";
 import type { Action } from "../../../src/core/types.js";
-import type { DiagScreen } from "../../../src/diag/index.js";
-import type { Screen } from "../../../src/sapgui/facts.js";
-import { listsOnly } from "../../../src/sapgui/format.js";
+import type { DiagScreen } from "../../../src/surfaces/diag/decoder/index.js";
+import type { Screen } from "../../../src/surfaces/sapgui/facts.js";
+import { listsOnly } from "../../../src/surfaces/sapgui/format.js";
 import { onlyFilter } from "../fidelity/corpus.js";
-import { resolveStrict } from "../../../src/sapgui/resolve.js";
-import { idsOf, resolveTarget, type Target, tableCell } from "../../../src/sapgui-diag/index.js";
-import { namedControl } from "../../../src/sapgui-diag/plan.js";
-import { findControl, parseView } from "../../../src/webgui/assess.js";
-import { resolveIn, viewIds } from "../../../src/webgui/screen.js";
+import { resolveStrict } from "../../../src/surfaces/sapgui/resolve.js";
+import { idsOf, resolveTarget, type Target, tableCell } from "../../../src/surfaces/diag/index.js";
+import { namedControl } from "../../../src/surfaces/diag/plan.js";
+import { findControl, parseView } from "../../../src/surfaces/webgui/assess.js";
+import { resolveIn, viewIds } from "../../../src/surfaces/webgui/screen.js";
 import { diagFcodeBoxes, diagItems, diagJudge, diagKeys, type Item, menusFromSapgui, sapguiItems, sapguiJudge, sapguiMenus, screenKeys, urlLanguage, type Verdict, webguiItems, webguiJudge } from "../guard-inventory/judge.js";
 import { diagViews, sapguiViews, type Views, webguiReplayer } from "./replay.js";
 

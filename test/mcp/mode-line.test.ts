@@ -6,8 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { modeLine, withMode } from "../../src/core/mode.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { modeLine, withMode } from "../../src/guard/mode.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { recorderOptionsFromEnv } from "../../src/record/recorder.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSap } from "../helpers/record-fakes.js";

@@ -2,9 +2,9 @@
  * The SAP GUI surface over a host that always shows one made-up screen: what a test of the driver needs when the
  * screen does not change. No SAP GUI and no SAP data.
  */
-import type { Control, Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import type { Control, Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 
 /** A driver over a host that always shows `screen`, and the actions it was sent. */
 export async function on(screen: Screen) {

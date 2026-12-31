@@ -116,7 +116,7 @@ export interface Assessment {
    * The action ends SAP sessions or the whole logon (/nex, /nend, /i, Log Off
    * and Yes on its popup). Such an action is also rated "commit" (unsaved data
    * is lost), but the guard refuses it on its own rule, SAP_ALLOW_LOGOFF,
-   * whatever SAP_WRITE allows (core/guard.ts `decide`).
+   * whatever SAP_WRITE allows (guard/guard.ts `decide`).
    */
   closes?: boolean;
   /**
@@ -128,7 +128,7 @@ export interface Assessment {
   resolved?: string;
   /**
    * A toolbar action's button as the guard judged it, when the action named it by its text (SAP GUI's "Open" for
-   * OPEN in CJ20N): the act, the ledger and the recording carry this function code (core/guard.ts `asJudged`).
+   * OPEN in CJ20N): the act, the ledger and the recording carry this function code (guard/guard.ts `asJudged`).
    */
   button?: string;
   /**
@@ -139,13 +139,13 @@ export interface Assessment {
   /**
    * The id of the control the user presses for this action, when it has one of its own that is not the action's id:
    * a Web GUI toolbar's button (SM59's `.../btnDELETE` for a "toolbar" call on the tree's toolbar). Text only: the
-   * hand-over of a refused write names it (core/guard.ts stepOf); the act keeps the action's id.
+   * hand-over of a refused write names it (guard/guard.ts stepOf); the act keeps the action's id.
    */
   userPresses?: string;
   /**
    * The intent an open action named by an app's title or business object stands for, read from the user's
    * launchpad ("Manage Customer Master" -> "#Customer-manage"). The server opens it, and the transaction lists
-   * judge it, as if the agent had written it (core/guard.ts `asJudged`, `decide`).
+   * judge it, as if the agent had written it (guard/guard.ts `asJudged`, `decide`).
    */
   app?: string;
   /**
@@ -158,35 +158,35 @@ export interface Assessment {
   /**
    * Where the action goes when that is not the session's own system, as far as the surface can tell (with
    * SAP_WRITE_SYSTEMS set only): a Fiori open or link whose target the launchpad resolves to another origin or a
-   * system alias, or does not resolve ({}). SAP_WRITE_SYSTEMS judges a write there by it (core/guard.ts `decide`).
+   * system alias, or does not resolve ({}). SAP_WRITE_SYSTEMS judges a write there by it (guard/guard.ts `decide`).
    */
   writesTo?: InnerApp;
   /**
    * The title of the popup (modal window) the action is judged on, when one is open. SAP takes no command
-   * (not /n either) and no Back while it is, so a refusal there says to close it first (core/guard.ts `decide`).
+   * (not /n either) and no Back while it is, so a refusal there says to close it first (guard/guard.ts `decide`).
    */
   popup?: string;
   /**
    * For a function refused only because it is not known to be safe: the way the same function reads, when the
    * surface knows one ("switch to display mode first": a view button of BP's change screen). The refusal says it
-   * in place of the general way round it (core/guard.ts `UNSURE`, `decide`).
+   * in place of the general way round it (guard/guard.ts `UNSURE`, `decide`).
    */
   instead?: string;
   /**
    * Whether the screen holds a document or input open for change, when the surface read it: false where the main
    * window's Save is greyed out or missing (a display screen, a list), on a selection screen (its Save keeps a variant)
    * and on a Fiori page with no draft. Text only: a refusal speaks of saving and of a lock only when it is not false
-   * (core/guard.ts decide); no verdict depends on it.
+   * (guard/guard.ts decide); no verdict depends on it.
    */
   editing?: boolean;
   /**
    * The action changes or deletes a draft on the server (a Fiori draft keeps each change at once), and the guard runs
-   * it as no write: the session's own draft with writes off, any draft with writes on (fiori/driver.ts foreignDraft).
+   * it as no write: the session's own draft with writes off, any draft with writes on (surfaces/fiori/driver.ts foreignDraft).
    * Ledger only: the ledger marks it "may write" (SAP-199); no verdict depends on it.
    */
   changesDraft?: boolean;
   /**
-   * With writes off, the whole refusal in place of the hand-off of a write to the user (core/guard.ts `decide`):
+   * With writes off, the whole refusal in place of the hand-off of a write to the user (guard/guard.ts `decide`):
    * for an action that is no write the user could save, such as /h, which starts the ABAP Debugger.
    */
   refusal?: string;
@@ -194,12 +194,12 @@ export interface Assessment {
    * An okcode of a code alone ("UER1") sent inside a transaction: SAP runs it as a function code of the screen,
    * not as a transaction (that is only on SAP Easy Access and the older start menus, MENU_PROGRAMS). Set by the
    * surface that read the screen's program; SAP_ALLOW_TCODES then does not judge it, SAP_BLOCK_TCODES still does
-   * (core/guard.ts `decide`, SAP-211).
+   * (guard/guard.ts `decide`, SAP-211).
    */
   functionCode?: boolean;
   /**
-   * The screen runs as on macOS (Web GUI, webgui/keys.ts macPage): SAP's Ctrl is the Cmd key there. Text only: a
-   * refusal names a key with Cmd ("Cmd+S"), as the user presses it (core/guard.ts stepOf); no verdict depends on it.
+   * The screen runs as on macOS (Web GUI, surfaces/webgui/keys.ts macPage): SAP's Ctrl is the Cmd key there. Text only: a
+   * refusal names a key with Cmd ("Cmd+S"), as the user presses it (guard/guard.ts stepOf); no verdict depends on it.
    */
   mac?: boolean;
 }
@@ -230,7 +230,7 @@ export interface LookOptions {
   /**
    * Without `id`: the whole page, also what is scrolled out of view, for a search (sap_look "query"). A surface
    * whose view already holds the whole screen ignores it; Fiori marks each line drawn outside the viewport
-   * (core/query.ts OFF_SCREEN).
+   * (view/query.ts OFF_SCREEN).
    */
   page?: boolean;
   /**
@@ -305,7 +305,7 @@ export interface Driver {
    * before the act (`look` with `fresh` and `recalled`) has read the screen whole and found it that very read.
    */
   recall?(): Recalled | undefined;
-  /** Classify an action before it runs, from the current screen. The action is normalised (core/action.ts). */
+  /** Classify an action before it runs, from the current screen. The action is normalised (guard/action.ts). */
   assess(action: Action, options?: AssessOptions): Promise<Assessment>;
   /** Run one action, the same normalised object `assess` saw; returns a one-line note of what was done. Throws ActionError when it cannot. */
   act(action: Action): Promise<string>;
@@ -328,7 +328,7 @@ export interface Driver {
   outsideWindows?(): Promise<{ id: string; title: string }[]>;
   /**
    * SAP GUI: closes the Performance Assistant by its id, as a person's click on its x; true when it is gone. Any other
-   * window is refused. Help only (core/help.ts).
+   * window is refused. Help only (session/help.ts).
    */
   closeOutside?(id: string): Promise<boolean>;
   /**
@@ -342,8 +342,8 @@ export interface Driver {
   /** The id of the control with the keyboard focus, as the full view writes it; undefined when none (`pick`). A read. */
   focused?(): Promise<string | undefined>;
   /**
-   * Web GUI and Fiori: one OData read from inside the tab (browser/odata.ts), with its logon; its method is fixed, the
-   * only header is the Accept of `as`. Only the SDK's `sap.odata` calls it, after the guard (guard.ts decideOData).
+   * Web GUI and Fiori: one OData read from inside the tab (surfaces/browser/odata.ts), with its logon; its method is fixed, the
+   * only header is the Accept of `as`. Only the SDK's `sap.odata` calls it, after the guard (guard/guard.ts decideOData).
    */
   odataGet?(url: string, as: "json" | "text" | "xml", ms: number): Promise<ODataAnswer>;
   /**
@@ -407,7 +407,7 @@ export interface PersonWatcher {
 }
 
 /**
- * A person recording that ended with nothing to read (sapgui/person.ts): the message says why, never what was recorded.
+ * A person recording that ended with nothing to read (surfaces/sapgui/person.ts): the message says why, never what was recorded.
  * @experimental
  */
 export class RecordingLost extends Error {
@@ -511,7 +511,7 @@ export class ActionError extends Error {
 
 /**
  * An action not sent: SAP moved after the guard judged it (batch.ts `sinceJudged`), or a person recorded in the tab
- * acted there meanwhile (fiori/driver.ts). `view`: the screen read then.
+ * acted there meanwhile (surfaces/fiori/driver.ts). `view`: the screen read then.
  * @experimental
  */
 export class NotRun extends ActionError {
@@ -538,7 +538,7 @@ export class NotAsRecalled extends ActionError {
 
 /**
  * An action that ran nothing because what it asked for is a list, and the answer is that list: an open by words of an
- * app's title that several apps have (fiori/driver.ts). Not a failure: the answer is no error (act-engine.ts failedOn,
+ * app's title that several apps have (surfaces/fiori/driver.ts). Not a failure: the answer is no error (act-engine.ts failedOn,
  * batch-runner.ts). M5 field test: 3 deliberate word searches listed the right apps, each answered as an error.
  * @experimental
  */
@@ -547,7 +547,7 @@ export class AppsListed extends ActionError {
 }
 
 /**
- * An open of an object's address that shows SAP's message page in place of the object (fiori/driver.ts, SAP-256); the
+ * An open of an object's address that shows SAP's message page in place of the object (surfaces/fiori/driver.ts, SAP-256); the
  * message says what the page shows. Nothing follows it in the call: the answer is no error (act-engine.ts failedOn,
  * batch-runner.ts), as the open's answer was before. A step after it does not run, as after any failure.
  * @experimental

@@ -5,8 +5,8 @@
  * replayed through the guard in the page loaded again, where UI5 numbers its ids anew: with writes off it stops
  * PREPARED at the Save, with writes on the Save runs once.
  *
- * Development only: it loads OpenUI5 from a CDN, so no CI job runs it; test/fiori/person-chrome.test.ts runs the
- * listeners on a synthetic page, and test/record/fiori-person.test.ts the recording. Run it when fiori/person.ts changes:
+ * Development only: it loads OpenUI5 from a CDN, so no CI job runs it; test/surfaces/fiori/person-chrome.test.ts runs the
+ * listeners on a synthetic page, and test/record/fiori-person.test.ts the recording. Run it when surfaces/fiori/person.ts changes:
  *
  *   SAP_TEST_CHROME=/path/to/chrome SAP_TEST_UI5_CDN=https://sdk.openui5.org/1.120.30 bun test ./scripts/dev/fiori-person-ui5.test.ts
  */
@@ -15,10 +15,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
-import type { SapTest } from "../../src/screen/format.js";
+import type { ChromeTab } from "../../src/surfaces/browser/chrome.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
+import type { SapTest } from "../../src/view/format.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";

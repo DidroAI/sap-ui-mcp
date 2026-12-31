@@ -9,19 +9,19 @@
  */
 import { describe, expect, test } from "bun:test";
 import { type BatchContext, batchRefusal } from "../../src/mcp/batch-runner.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, leavesTransaction, listRefusal, okcodeKind, policyFromEnv, tcodeOf } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, leavesTransaction, listRefusal, okcodeKind, policyFromEnv, tcodeOf } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import { okcodeKind as entryKind } from "../../src/core/words.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import { okcodeKind as entryKind } from "../../src/guard/words.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag } from "../../src/surfaces/diag/index.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 import { btn, com, REFUSED, RUNS, web, webRated, win } from "../helpers/guard-screens.js";
-import { screen } from "../sapgui/fixtures.js";
-import { fioriIntentOfOkcode } from "../../src/fiori/open.js";
-import type { MenuEntry } from "../../src/webgui/page/menus.js";
+import { screen } from "../surfaces/sapgui/fixtures.js";
+import { fioriIntentOfOkcode } from "../../src/surfaces/fiori/open.js";
+import type { MenuEntry } from "../../src/surfaces/webgui/page/menus.js";
 
 const WEB = 'TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host\nWINDOW wnd[0]  "Change Synthetic Order: Overview"\nwnd[0]/tbar[0]/okcd  command-field';
 const EASY_WEB = 'TRANSACTION SMEN  PROGRAM SAPLSMTR_NAVIGATION  SCREEN 101  SYSTEM XYZ (100)\nWINDOW wnd[0]  "SAP Easy Access"';
@@ -199,7 +199,7 @@ describe('"select" with a value on a dropdown is "combo" (bench 2026-12-09): jud
 // code alone everywhere, and anything with a start (/n, /o, *) or a parameter is judged as a transaction as before.
 //
 // What UER1 is in a sales document is no longer assumed (GitHub #236: it is the tab "Sales" of VA21's overview, not its
-// incompletion log): the Web GUI tests of #236 in test/webgui.
+// incompletion log): the Web GUI tests of #236 in test/surfaces/webgui.
 
 describe("SAP-211: a code alone inside a transaction is a function code of the screen", () => {
   const LOG = { EN: "Incompletion log", DE: "Unvollständigkeitsprotokoll" } as const;
@@ -327,7 +327,7 @@ describe("SAP-211: a code alone inside a transaction is a function code of the s
 // okcode the server cannot classify says nothing was sent, not that a document stays locked.
 
 describe("A transaction code with a slash (V/08, V/10) is a transaction", () => {
-  // An entry as core/words.ts reads it: the guard's okcodeKind (above) has no "unknown".
+  // An entry as guard/words.ts reads it: the guard's okcodeKind (above) has no "unknown".
   const okcodeKind = entryKind;
   const OVKK_WEB = [
     "TRANSACTION OVKK  PROGRAM SAPL080Z  SCREEN 100  SYSTEM ABA (800) host",

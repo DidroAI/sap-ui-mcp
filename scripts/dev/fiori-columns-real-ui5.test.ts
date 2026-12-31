@@ -3,8 +3,8 @@
  * controls: a V2 smart table and a V2 smart chart (on a mock OData service) and a V4 table (sap.ui.mdc.Table on JSON
  * data), each in a component with flexibility on, so that UI5 saves as it does on a system. Every request to the
  * layered repository (/sap/bc/lrep) is kept: a verdict "navigate" must send none, and a table or chart judged to save
- * its settings at once posts them. test/fiori/columns.test.ts holds the same cases on synthetic controls laid out as
- * these. The driver waits as the product does by default (fiori/index.ts fioriSurface), and the first test prints how
+ * its settings at once posts them. test/surfaces/fiori/columns.test.ts holds the same cases on synthetic controls laid out as
+ * these. The driver waits as the product does by default (surfaces/fiori/index.ts fioriSurface), and the first test prints how
  * long the call took.
  *
  * Development only: it loads SAPUI5 from a CDN (sap.ui.comp is not part of OpenUI5), so no CI job runs it. Run it
@@ -21,10 +21,10 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import type { ChromeTab } from "../../src/browser/chrome.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import type { ChromeTab } from "../../src/surfaces/browser/chrome.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
 import { openTestPage, rejected } from "../../test/helpers/shared-chrome.js";
 
 const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
@@ -184,7 +184,7 @@ describe.skipIf(!process.env.SAP_TEST_CHROME || !CDN)("Fiori: a table's columns 
     });
     await page.goto("https://ui5.test/#Items-manage");
     await page.waitForFunction(() => (window as unknown as { ready?: boolean }).ready, undefined, { timeout: 90_000 });
-    // The waits the product uses by default (fiori/index.ts fioriSurface).
+    // The waits the product uses by default (surfaces/fiori/index.ts fioriSurface).
     const driver = new FioriDriver({ id: "T1", title: "App", url: page.url(), page } as unknown as ChromeTab, { id: "chrome:T1", surface: "fiori", where: "browser tab 1", client: "100" }, 1, { recordReplay: true, idleTimeoutMs: 30_000 });
     // The table has its rows (the chart its toolbar), and SAPUI5 1.71's own posts at start (its favourites) are over.
     await page.waitForFunction((sel) => document.querySelectorAll(sel).length > 0, chart ? ".sapUiCompSmartChart .sapMBtn" : ".sapMListTblRow, .sapUiTableRow", { timeout: 30_000 });

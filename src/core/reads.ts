@@ -13,7 +13,7 @@ import { ActionError } from "./types.js";
 
 /**
  * How an action's note ends when the screen read after it may not be where its step leads: Web GUI still showed its
- * loading sign, or a request of the page was still open, when the server stopped waiting (webgui/reader.ts). The
+ * loading sign, or a request of the page was still open, when the server stopped waiting (surfaces/webgui/reader.ts). The
  * server sends such a screen nothing on its own (act-engine.ts reportRows: no scroll for the rows of a list).
  */
 export const MAY_GO_ON = "not what the step should lead to, look again in a moment.)";
@@ -26,14 +26,14 @@ export interface ReadArgs {
   rows?: string;
   cols?: string;
   full?: boolean;
-  /** Only the lines that hold this text (core/query.ts). */
+  /** Only the lines that hold this text (view/query.ts). */
   query?: string;
 }
 
 /**
  * A control with this many rows or fewer shows them all in a view of the screen, while the view stays within
- * VIEW_BUDGET characters: the same cap on every classic view (core/compact.ts for SAP GUI scripting and Web GUI,
- * diag/view.ts for DIAG). One more call costs some 20k tokens; 120 rows of a list cost far less.
+ * VIEW_BUDGET characters: the same cap on every classic view (view/compact.ts for SAP GUI scripting and Web GUI,
+ * surfaces/diag/decoder/view.ts for DIAG). One more call costs some 20k tokens; 120 rows of a list cost far less.
  */
 export const ROW_CAP = 120;
 /** The rows a control longer than ROW_CAP shows; a line after them names the call that reads the others. */
@@ -44,7 +44,7 @@ export const VIEW_BUDGET = 30_000;
 /** The most rows one read takes (the server scrolls page by page). */
 export const MAX_READ_ROWS = 200;
 
-/** The most rows one search reads (core/rowsearch.ts): a longer control is searched in parts. */
+/** The most rows one search reads (view/rowsearch.ts): a longer control is searched in parts. */
 export const SEARCH_ROWS = 1000;
 
 /** A maintenance view's Position button (SM30, VOV4): it goes to a key at once, where a search reads 1,000 rows a call. */
@@ -181,7 +181,7 @@ export function readCols(cols: string): string[] {
 
 /**
  * "cols":"*": every column (GitHub #303). A grid's read and SAP GUI's table control hold every column already; Web
- * GUI draws a table control's columns in view only, and the read scrolls it sideways to the others (core/rows.ts).
+ * GUI draws a table control's columns in view only, and the read scrolls it sideways to the others (view/rows.ts).
  */
 export const ALL_COLUMNS = "*";
 /** Does `cols` ask for every column: "*" alone? */
@@ -245,7 +245,7 @@ export interface RowControl {
 }
 
 /**
- * The controls with rows on a compact view: the format of core/compact.ts
+ * The controls with rows on a compact view: the format of view/compact.ts
  * (`<handle>  grid  ...`), and the DIAG view's (`r5  table NAME ...`,
  * `grid GRID1 (shell 3)  ...`, `list  54 rows`).
  */
@@ -588,8 +588,8 @@ export function startScreenNote(action: { do: string }, before: string, view: st
 /**
  * The popup window in front of a SAP GUI or Web GUI view: the view's last window, when it is `wnd[1]` or above.
  * No other surface's popup. Web Dynpro's (`WINDOW popup1`) names a button without a stable id by its place:
- * `popup1/btn[12]` is its 13th such button, whatever it does, and no F12 (webdynpro/view.ts wdaIds; review of #339).
- * A Fiori view's POPUP: the answer says already that the page behind it waits until it is closed (views.ts
+ * `popup1/btn[12]` is its 13th such button, whatever it does, and no F12 (surfaces/webdynpro/view.ts wdaIds; review of #339).
+ * A Fiori view's POPUP: the answer says already that the page behind it waits until it is closed (view/views.ts
  * fioriPopupFirst), and its Cancel is a line of the popup.
  */
 function frontPopup(view: string): { head: string; lines: string[] } | undefined {
@@ -620,7 +620,7 @@ function popupCancel(popup: string[]): string | undefined {
 
 /**
  * A Web GUI value help's OK (btnCOPY) that SAP shows greyed out: the hit list takes no row, as SAP draws it when the
- * field it was opened for takes no input (webgui/popups.ts showOnlyHint; WE20, FB03, SM59, SE38's attributes). The
+ * field it was opened for takes no input (surfaces/webgui/popups.ts showOnlyHint; WE20, FB03, SM59, SE38's attributes). The
  * compact view names it in the window's "greyed out (...)" line, the full view on its own line.
  */
 const COPY_GREYED = /^greyed out \(.*[{/]btnCOPY\}|^(?:\S*\/)?btnCOPY {2}button {2}.*\(greyed out\b|[{/]btnCOPY\} \(greyed out\)/;

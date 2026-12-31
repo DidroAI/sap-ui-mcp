@@ -22,9 +22,9 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { NormalizedAction } from "../core/action.js";
+import type { NormalizedAction } from "../guard/action.js";
 import { atomicWrite } from "../core/files.js";
-import { parseTest, type SapTest, serializeTest, type Step } from "../screen/format.js";
+import { parseTest, type SapTest, serializeTest, type Step } from "../view/format.js";
 import type { Phase, Repair } from "../record/repair.js";
 import { replay, type ReplayResult, sentOf, type StepResult } from "../record/replay.js";
 import { registry } from "./collect.js";

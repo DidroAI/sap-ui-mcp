@@ -23,13 +23,13 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { fail, STILL_BUSY, text } from "./answers.js";
 import type { BatchContext } from "./batch-runner.js";
 import { isLook, lostAnswer, NotRun } from "../act/batch.js";
-import { normalizeAction, READ_TABLE } from "../core/action.js";
-import { asJudged, sessionRefusal } from "../core/guard.js";
-import { MASKED, masker, refusePlaceholder } from "../core/mask.js";
+import { normalizeAction, READ_TABLE } from "../guard/action.js";
+import { asJudged, sessionRefusal } from "../guard/guard.js";
+import { MASKED, masker, refusePlaceholder } from "../mask/mask.js";
 import { ALL_COLUMNS, allColumns, capRows, MAX_READ_ROWS, readCols, rowControls } from "../core/reads.js";
 import { ActionError, type Driver, messageOf } from "../core/types.js";
 import { refusedOn } from "../act/ledger.js";
-import { stillWorking } from "../screen/screen.js";
+import { stillWorking } from "../view/screen.js";
 
 /** Is this `{"do":"readTable",...}`, in any case? */
 export const isReadTable = (raw: unknown): boolean =>

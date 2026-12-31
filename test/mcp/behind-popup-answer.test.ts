@@ -7,8 +7,8 @@
  * Cancel and the step again opens the same popup. Synthetic views, no SAP data.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { behindPopup as webguiBehind } from "../../src/webgui/popups.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { behindPopup as webguiBehind } from "../../src/surfaces/webgui/popups.js";
 
 describe("Web GUI: a step behind a popup that asks something", () => {
   // MD-07 shape: btn[17] opened "Key Combination"; the next step of the batch was sent behind it.

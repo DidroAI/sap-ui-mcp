@@ -22,11 +22,11 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { disconnectChrome } from "../browser/chrome.js";
-import { helpTarget } from "../core/help.js";
-import { listHint } from "../core/views.js";
+import { disconnectChrome } from "../surfaces/browser/chrome.js";
+import { helpTarget } from "../session/help.js";
+import { listHint } from "../view/views.js";
 import { pickLines } from "./pick.js";
-import { surfacesFromEnv } from "../surfaces.js";
+import { surfacesFromEnv } from "../surfaces/index.js";
 import { ledgerFromEnv, stateHome } from "../act/ledger.js";
 import {
   AGENT_FEATURE,

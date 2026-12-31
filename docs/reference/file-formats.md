@@ -31,7 +31,7 @@ so a crash loses nothing. Each load checks the file against the schema, and
 every action in it must be one `sap_act` accepts today. Fields the schema
 does not name are ignored.
 
-Source: [`src/screen/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/screen/format.ts), [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts), [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts).
+Source: [`src/view/format.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/view/format.ts), [`src/record/recorder.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/recorder.ts), [`src/record/replay.ts`](https://github.com/DidroAI/sap-ui-mcp/blob/main/src/record/replay.ts).
 
 A recording made on SAP GUI for Windows: display a sales order in VA03 and
 check its sold-to party (system and numbers are samples).

@@ -1,0 +1,335 @@
+<?xml version="1.0"?>
+<!--
+  A stand-in for SAP GUI's scripting object, for tests on Windows without SAP GUI.
+
+  It serves test/surfaces/sapgui/fixtures/world.json (a made-up SAP GUI) as COM objects
+  with the members of SAP GUI scripting that the server uses. The test host
+  (test/surfaces/sapgui/fake-host.ps1) binds it in place of the running SAP GUI; the
+  shipped host cannot. The world file is named by:
+
+    SAPGUI_MCP_FAKE_WORLD=C:\path\to\world.json
+
+  Actions change the fake screen a little, so a test can see them: a set
+  changes the field, and every other action is written to the status bar.
+
+  A window with "keysOff" refuses those virtual keys, as SAP GUI does where a
+  screen has the key off ("The virtual key is not enabled": the ALV Details
+  popup has no F12). A button with "closes" closes its window when pressed.
+  The text of an error the fake throws does not reach PowerShell, only an
+  HRESULT ("Exception from HRESULT: 0x800A139E"): a check on SAP GUI's own
+  words belongs in the bun tests (key-off-popup.test.ts).
+
+  A session with "stopped": true answers no call, as one stopped in the ABAP
+  Debugger: reaching it (its connection's ElementAt, the engine's FindById)
+  waits 30 s. The host reads sessions on threads of their own with a time
+  limit (fake-host.ps1 with SAPGUI_MCP_FAKE_THREADS=1); each thread binds its
+  own fake, built from the same world file.
+
+  SAPGUI_MCP_FAKE_ENGINE stands for a SAP system that makes SAP GUI ask the
+  person on each GetScriptingEngine call (sapgui/user_scripting_force_notification):
+  "once" answers the first call and blocks every later one for 70 s, as a
+  notice nobody answers; "asks" shows a dialog box on every call, from a
+  wscript.exe of its own (for 60 s, or until it is answered), then answers; "restart" gives an engine whose
+  first check fails, as one of a SAP Logon that was closed and started again.
+
+  SAPGUI_MCP_FAKE_RECORDING=<file name> stands for SAP GUI's recorder, turned on in /app/con[0]/ses[0] by another
+  process (the CLI's record start --person, or the person with Alt+F12): its Record is on, into that file.
+-->
+<component>
+<public>
+  <property name="GetScriptingEngine"><get/></property>
+</public>
+<script language="JScript">
+<![CDATA[
+var engine = null;
+
+// A session stopped in the ABAP Debugger: the call waits (without using the processor), then answers.
+function hang() {
+  new ActiveXObject("WScript.Shell").Run("ping -n 31 127.0.0.1", 0, true);
+}
+
+function coll(arr) {
+  return { Count: arr.length, ElementAt: function (i) { return arr[i]; }, Item: function (i) { return arr[i]; } };
+}
+
+var LEAF = { GuiTextField: 1, GuiCTextField: 1, GuiPasswordField: 1, GuiLabel: 1, GuiCheckBox: 1, GuiRadioButton: 1,
+  GuiComboBox: 1, GuiButton: 1, GuiOkCodeField: 1, GuiStatusPane: 1 };
+
+function control(node, ses, index) {
+  var o = {}, k;
+  for (k in node) if (k != "kids" && k != "label" && k != "Entries" && k != "Columns" && k != "grid" && k != "tree" && k != "toolbar") o[k] = node[k];
+  index[o.Id] = o;
+  if (node.label !== undefined) o.LeftLabel = { Text: node.label };
+  if (node.Entries) {
+    var es = [];
+    for (k = 0; k < node.Entries.length; k++) es.push({ Key: node.Entries[k][0], Value: node.Entries[k][1] });
+    o.Entries = coll(es);
+  }
+  if (node.Columns) {
+    var cs = [];
+    for (k = 0; k < node.Columns.length; k++) cs.push({ Title: node.Columns[k] });
+    o.Columns = coll(cs);
+  }
+  if (o.Type == "GuiTableControl") {
+    // A table control scrolls with its scrollbar; the fake keeps the position and shows the same cells.
+    var vis = o.VisibleRowCount || 1, max = (o.RowCount || 0) - vis;
+    o.VerticalScrollbar = { Position: 0, Maximum: max > 0 ? max : 0, PageSize: vis };
+  }
+  if (!LEAF[o.Type]) {
+    var kids = [];
+    for (k = 0; k < node.kids.length; k++) kids.push(control(node.kids[k], ses, index));
+    o.Children = coll(kids);
+    // SAP GUI holds the body of the open tab only: that tab is the strip's SelectedTab.
+    if (o.Type == "GuiTabStrip") for (k = 0; k < kids.length; k++) if (kids[k].Children.Count) { o.SelectedTab = kids[k]; break; }
+  }
+  var say = function (what) { ses.say(what + " " + o.Id.substr(ses.Id.length + 1)); };
+  o.Press = function () {
+    say("Press");
+    if (o.closes) ses.closeWindow(o.Id);
+  };
+  o.Select = function () { say("Select"); };
+  o.SetFocus = function () { ses.focus = o.Id.substr(ses.Id.length + 1); };
+  if (o.Type == "GuiMainWindow" || o.Type == "GuiModalWindow") {
+    o.SendVKey = function (n) {
+      for (var v = 0; o.keysOff && v < o.keysOff.length; v++) if (o.keysOff[v] == n) throw new Error("The virtual key is not enabled.");
+      var ok = ses.find("wnd[0]/tbar[0]/okcd"), code = ok ? ok.Text : "";
+      if (ok) ok.Text = "";
+      ses.say("SendVKey " + n + " on " + o.Name + (code ? " okcode " + code : "") + (ses.focus ? " focus " + ses.focus : ""));
+    };
+    o.HardCopy = function (file, format) {
+      // A 1x1 bitmap: the host has to convert it to PNG.
+      var bytes = [66, 77, 58, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0, 40, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 4, 0, 0, 0,
+        19, 11, 0, 0, 19, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 48, 0];
+      var f = new ActiveXObject("Scripting.FileSystemObject").CreateTextFile(file, true, false), s = "";
+      for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+      f.Write(s);
+      f.Close();
+      return file;
+    };
+  }
+  var g = node.grid, t = node.tree, tb = node.toolbar;
+  if (g) {
+    var ids = [], titles = {}, pos = {};
+    for (k = 0; k < g.cols.length; k++) { ids.push(g.cols[k][0]); titles[g.cols[k][0]] = g.cols[k][1]; pos[g.cols[k][0]] = k; }
+    o.ColumnOrder = coll(ids);
+    o.RowCount = g.rows.length;
+    o.SelectedRows = "";
+    // Scrolling: the grid shows twenty rows from the first visible one.
+    o.FirstVisibleRow = 0;
+    o.VisibleRowCount = 20;
+    // A grid with "held" does not move (an error in the status bar holds it); one with "opens" opens its session's
+    // "later" window when it moves (an editable grid's check of a changed cell). Both play out in ses.FindById, as
+    // a property set cannot run code here: the host finds the grid again after each scroll.
+    o.held = !!g.held;
+    o.opens = !!g.opens;
+    o.snaps = 0;
+    o.GetDisplayedColumnTitle = function (c) { return titles[c]; };
+    // SAP GUI fills a row as it comes into view: a row in `unshown` reads as its number from the third cell on
+    // until the grid has shown it (live, ECC VA05, 2026-12-12: "0000000069" in row 68).
+    var shown = {};
+    o.GetCellValue = function (r, c) {
+      if (r >= o.FirstVisibleRow && r < o.FirstVisibleRow + o.VisibleRowCount) shown[r] = true;
+      for (var u = 0; g.unshown && u < g.unshown.length; u++)
+        if (g.unshown[u] == r && !shown[r] && pos[c] >= 2) return ("000000000" + (r + 1)).slice(-10);
+      return g.rows[r][pos[c]];
+    };
+    // A column's sort, total and filter, a row's total level, as world.json gives them by column ("sort", "total",
+    // "filtered") and by row ("levels"), in SAP GUI's words: None, Ascending, Descending; None, Total, Subtotal.
+    o.GetColumnSortType = function (c) { return (g.sort && g.sort[c]) || "None"; };
+    o.GetColumnTotalType = function (c) { return (g.total && g.total[c]) || "None"; };
+    o.IsColumnFiltered = function (c) { return !!(g.filtered && g.filtered[c]); };
+    o.GetRowTotalLevel = function (r) { return g.levels && g.levels[r] !== undefined ? g.levels[r] : 0; };
+    o.SetCurrentCell = function (r, c) { o.cell = r + "," + c; };
+    o.DoubleClickCurrentCell = function () { say("DoubleClickCurrentCell " + o.cell + " in"); };
+    // As SAP GUI: SelectColumn adds the column to those selected, ClearSelection empties rows and columns. The
+    // collection is made anew each time: a property read cannot run code here.
+    var picked = [];
+    o.SelectedColumns = coll(picked);
+    o.SelectColumn = function (c) {
+      var i, has = false;
+      for (i = 0; i < picked.length; i++) if (picked[i] == c) has = true;
+      if (!has) picked.push(c);
+      o.SelectedColumns = coll(picked);
+      say("SelectColumn " + c + " in");
+    };
+    o.ClearSelection = function () {
+      picked = [];
+      o.SelectedColumns = coll(picked);
+      o.SelectedRows = "";
+      say("ClearSelection at " + o.FirstVisibleRow + " in");
+    };
+  }
+  if (t) {
+    var by = {}, keys = [];
+    for (k = 0; k < t.nodes.length; k++) { by[t.nodes[k].key] = t.nodes[k]; keys.push(t.nodes[k].key); }
+    var level = function (key) { return by[key].parent ? 1 + level(by[key].parent) : 0; };
+    // Read as a value with no argument, JScript hands out the function itself
+    // instead of calling it: the function then has to be the collection.
+    o.GetAllNodeKeys = function () { return coll(keys); };
+    o.GetAllNodeKeys.Count = keys.length;
+    o.GetAllNodeKeys.ElementAt = function (i) { return keys[i]; };
+    o.GetParent = function (key) { return by[key].parent; };
+    o.IsFolder = function (key) { return !!by[key].folder; };
+    o.IsFolderExpanded = function (key) { return !!by[key].expanded; };
+    o.GetHierarchyLevel = function (key) { return level(key); };
+    // A tree with "noNodeText" keeps its nodes' texts in an item only (SPRO, live ECC 2026-12-15): the node's own text is empty.
+    o.GetNodeTextByKey = function (key) { return t.noNodeText ? "" : by[key].text; };
+    o.GetColumnNames = null;
+    if (t.columns) {
+      var names = [];
+      for (k = 0; k < t.columns.length; k++) names.push(t.columns[k][0]);
+      o.GetColumnNames = function () { return coll(names); };
+      o.GetColumnNames.Count = names.length;
+      o.GetColumnNames.ElementAt = function (i) { return names[i]; };
+    }
+    o.GetColumnTitleFromName = function (c) {
+      for (var i = 0; i < t.columns.length; i++) if (t.columns[i][0] == c) {
+        // A column with no title (SPRO's icon columns): SAP GUI raises.
+        if (t.columns[i][1] === null) throw new Error("The column has no title.");
+        return t.columns[i][1];
+      }
+      return "";
+    };
+    o.GetItemText = function (key, c) { return (by[key].items && by[key].items[c]) || ""; };
+    // Scrolling: TopNode is the node at the top; a tree with "height" shows height / nodeHeight nodes (SPRO's IMG).
+    // A set cannot run code here (see FindById): the view reads TopNode as it is, and the act sets it.
+    o.TopNode = keys[0];
+    o.Height = t.height || 400;
+    o.GetNodeHeight = function (key) { return t.nodeHeight || 20; };
+    o.GetItemToolTip = function (key, c) { return (by[key].tips && by[key].tips[c]) || ""; };
+    // Item types: 5 is a link (SPRO's documentation and activity icons), 2 a text.
+    o.GetItemType = function (key, c) {
+      for (var i = 0; by[key].links && i < by[key].links.length; i++) if (by[key].links[i] == c) return 5;
+      return 2;
+    };
+    // A column not shown ("hidden") has width 0; so has every item of a node above the top one (off screen, as
+    // SAP GUI gives it: live ECC 2026-12-15).
+    o.GetItemWidth = function (key, c) {
+      for (var i = 0; t.hidden && i < t.hidden.length; i++) if (t.hidden[i] == c) return 0;
+      for (var j = 0; j < keys.length && keys[j] != o.TopNode; j++) if (keys[j] == key) return 0;
+      return 23;
+    };
+    o.EnsureVisibleHorizontalItem = function (key, c) { };
+    o.ClickLink = function (key, c) { say("ClickLink [" + key + "] " + c + " top [" + o.TopNode + "] in"); };
+    o.SelectItem = function (key, c) { say("SelectItem [" + key + "] " + c + " in"); };
+    o.ExpandNode = function (key) { by[key].expanded = true; };
+    o.CollapseNode = function (key) { by[key].expanded = false; };
+    o.SelectNode = function (key) { say("SelectNode [" + key + "] top [" + o.TopNode + "] in"); };
+    // A server communication is said in the session's Info when it says them (RoundTrips), as SAP GUI does: for the
+    // last one, not a running count, so a round trip often leaves RoundTrips as it was (1); ResponseTime changes.
+    // A tree with "itemOnly" hears a double-click on an item only (a view cluster's dialog structure): one on a node
+    // sends nothing and says nothing. A tree with "localToggle" opens or closes a folder by itself on a node's
+    // double-click, with no round trip (a column tree whose children are loaded).
+    var trip = function () { if (ses.Info && ses.Info.RoundTrips !== undefined) { ses.Info.RoundTrips = 1; ses.Info.Flushes = 1; ses.Info.ResponseTime = (ses.Info.ResponseTime || 0) + 37; } };
+    o.DoubleClickNode = function (key) {
+      if (t.itemOnly) return;
+      if (t.localToggle && by[key].folder) { by[key].expanded = !by[key].expanded; say("DoubleClickNode [" + key + "] toggled in"); return; }
+      trip(); say("DoubleClickNode [" + key + "] in");
+    };
+    o.DoubleClickItem = function (key, c) { trip(); say("DoubleClickItem [" + key + "] " + c + " in"); };
+  }
+  if (tb) {
+    o.ButtonCount = tb.length;
+    o.GetButtonId = function (i) { return tb[i][0]; };
+    o.GetButtonText = function (i) { return tb[i][1]; };
+    o.GetButtonTooltip = function (i) { return tb[i][2]; };
+    o.PressToolbarButton = function (id) { say("PressToolbarButton " + id + " in"); };
+  }
+  return o;
+}
+
+function session(spec) {
+  var index = {}, wins = [], i;
+  var ses = { Id: spec.Id, Type: "GuiSession", Name: "ses", Busy: false, Info: spec.Info, focus: "", stopped: !!spec.stopped,
+    Record: false, RecordFile: "" };
+  ses.find = function (id) { return index[id.charAt(0) == "/" ? id : spec.Id + "/" + id] || null; };
+  ses.say = function (text) {
+    var bar = ses.find("wnd[0]/sbar");
+    if (bar) { bar.Text = "fake: " + text; bar.MessageType = "S"; }
+  };
+  for (i = 0; i < spec.windows.length; i++) wins.push(control(spec.windows[i], ses, index));
+  ses.Children = coll(wins);
+  // The window of control `id` closes (a button with "closes" was pressed): gone with its controls, the one behind it active.
+  ses.closeWindow = function (id) {
+    var m = /^(.*\/wnd\[\d+\])/.exec(id), left = [], gone = [], k;
+    if (!m) return;
+    for (k = 0; k < wins.length; k++) if (wins[k].Id != m[1]) left.push(wins[k]);
+    wins = left;
+    ses.Children = coll(wins);
+    ses.ActiveWindow = wins[wins.length - 1];
+    for (k in index) if (k == m[1] || k.indexOf(m[1] + "/") == 0) gone.push(k);
+    for (k = 0; k < gone.length; k++) delete index[gone[k]];
+  };
+  ses.ActiveWindow = ses.find(spec.active);
+  ses.FindById = function (id, raise) {
+    var o = ses.find(id);
+    if (!o && raise !== false) throw new Error("The control could not be found by id.");
+    if (o && o.held && o.FirstVisibleRow != 0) {
+      o.FirstVisibleRow = 0;
+      o.snaps++;
+      ses.say("held " + o.snaps + "x:");
+    }
+    if (o && o.opens && o.FirstVisibleRow != 0 && spec.later && spec.later.length) {
+      var w = control(spec.later.shift(), ses, index);
+      wins.push(w);
+      ses.Children = coll(wins);
+      ses.ActiveWindow = w;
+    }
+    return o;
+  };
+  return ses;
+}
+
+function build() {
+  var shell = new ActiveXObject("WScript.Shell");
+  var path = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_WORLD%");
+  var file = new ActiveXObject("Scripting.FileSystemObject").OpenTextFile(path, 1, false, 0);
+  var world = eval("(" + file.ReadAll() + ")");
+  file.Close();
+  var cons = [], all = {}, c, s;
+  for (c = 0; c < world.connections.length; c++) {
+    var spec = world.connections[c], sessions = [];
+    for (s = 0; s < spec.sessions.length; s++) {
+      var one = session(spec.sessions[s]);
+      sessions.push(one);
+      all[one.Id] = one;
+    }
+    var kids = coll(sessions);
+    kids.ElementAt = (function (list) { return function (i) { if (list[i] && list[i].stopped) hang(); return list[i]; }; })(sessions);
+    cons.push({ Id: spec.Id, Type: "GuiConnection", Description: spec.Description, DisabledByServer: spec.DisabledByServer, Children: kids });
+  }
+  var recording = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_RECORDING%");
+  if (recording && recording.charAt(0) != "%" && all["/app/con[0]/ses[0]"]) { all["/app/con[0]/ses[0]"].Record = true; all["/app/con[0]/ses[0]"].RecordFile = recording; }
+  return {
+    Type: "GuiApplication", Children: coll(cons), ActiveSession: all[world.active] || null,
+    FindById: function (id, raise) {
+      if (all[id] && all[id].stopped) hang();
+      if (!all[id] && raise !== false) throw new Error("The control could not be found by id.");
+      return all[id] || null;
+    }
+  };
+}
+
+var asks = 0;
+function get_GetScriptingEngine() {
+  var shell = new ActiveXObject("WScript.Shell");
+  var mode = shell.ExpandEnvironmentStrings("%SAPGUI_MCP_FAKE_ENGINE%");
+  asks++;
+  if (mode == "once" && asks > 1) shell.Run("ping -n 71 127.0.0.1", 0, true);
+  // The box is shown by a process of its own, as SAP GUI shows it in its own: it stays when the host is stopped.
+  if (mode == "asks") {
+    var file = shell.ExpandEnvironmentStrings("%TEMP%") + "\\sapgui-mcp-fake-notice.js";
+    var out = new ActiveXObject("Scripting.FileSystemObject").CreateTextFile(file, true);
+    out.WriteLine('new ActiveXObject("WScript.Shell").Popup("Allow scripting access to this connection? (fake)", 60, "SAP GUI Scripting (fake)", 1);');
+    out.Close();
+    shell.Run('wscript.exe //nologo "' + file + '"', 1, true);
+  }
+  if (!engine) engine = build();
+  // The engine of a SAP Logon that is gone: the same objects, but the host's check (its Type) fails. (A JScript
+  // function member read with no arguments is the function itself, not its call: so a member that is missing.)
+  if (mode == "restart" && asks == 1) return { Children: engine.Children, ActiveSession: engine.ActiveSession, FindById: engine.FindById };
+  return engine;
+}
+]]>
+</script>
+</component>

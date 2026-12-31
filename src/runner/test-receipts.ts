@@ -19,7 +19,7 @@ import { z } from "zod";
 import { privateDir } from "../core/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { readRegular } from "../core/files.js";
-import { policyFromEnv } from "../core/guard.js";
+import { policyFromEnv } from "../guard/guard.js";
 import { fileKey, fullPath } from "../record/receipts.js";
 import type { RunResult, TestResult } from "./run.js";
 

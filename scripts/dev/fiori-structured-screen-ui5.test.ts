@@ -1,5 +1,5 @@
 /**
- * The structured screen (screen/fiori-screen.ts) on real OpenUI5 controls (SAP-230): an error message box, a filter's
+ * The structured screen (view/fiori-screen.ts) on real OpenUI5 controls (SAP-230): an error message box, a filter's
  * tokens, a field in error, a dropdown, a checkbox, a button, and a field whose data has not come (T): bound by a
  * relative path with no object to read it from, then bound to one; a resource model's text is no such field.
  *
@@ -10,9 +10,9 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import type { BrowserContext, Page } from "playwright-core";
-import { locate, parseScreen } from "../../src/screen/screen.js";
+import { locate, parseScreen } from "../../src/view/screen.js";
 import { openTestPage } from "../../test/helpers/shared-chrome.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { ui5Look } from "../../src/surfaces/fiori/page/look.js";
 
 const CDN = process.env.SAP_TEST_UI5_CDN ?? "";
 

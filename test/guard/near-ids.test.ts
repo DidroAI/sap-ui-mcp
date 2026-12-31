@@ -8,19 +8,19 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { asJudged, decide, policyFromEnv } from "../../src/core/guard.js";
+import { asJudged, decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import { FORMAT, type SapTest } from "../../src/screen/format.js";
+import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
+import { FORMAT, type SapTest } from "../../src/view/format.js";
 import { replay } from "../../src/record/replay.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Screen, Transport } from "../../src/sapgui/facts.js";
-import { HostError } from "../../src/sapgui/host.js";
-import { sapguiSurface } from "../../src/sapgui/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Screen, Transport } from "../../src/surfaces/sapgui/facts.js";
+import { HostError } from "../../src/surfaces/sapgui/host.js";
+import { sapguiSurface } from "../../src/surfaces/sapgui/index.js";
 import { connect, Refused } from "../../src/sdk/index.js";
 import { createServer } from "../../src/mcp/server.js";
-import { assessAction, assessAction as webAssess } from "../../src/webgui/assess.js";
-import { resolveIn } from "../../src/webgui/screen.js";
+import { assessAction, assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
+import { resolveIn } from "../../src/surfaces/webgui/screen.js";
 import { FakeSurface } from "../helpers/fakes.js";
 import { lines, refusedOff as refusedText } from "../helpers/guard-screens.js";
 

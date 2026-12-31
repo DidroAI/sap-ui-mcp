@@ -1,6 +1,6 @@
 /**
- * Fiori: the real Fiori driver (src/fiori/driver.ts) on a fake Chrome tab
- * whose frame runs the driver's in-page functions (src/fiori/page/look.ts) for
+ * Fiori: the real Fiori driver (src/surfaces/fiori/driver.ts) on a fake Chrome tab
+ * whose frame runs the driver's in-page functions (src/surfaces/fiori/page/look.ts) for
  * real, against a small stand-in for SAPUI5 and the DOM (test/helpers/fiori-fixtures.ts)
  * that draws the scenario's app. What Playwright does with the element the
  * driver marked (fill, press, click) is done to that control; Enter and a
@@ -10,9 +10,9 @@
  * logon probe are answered without running them: they read the shell and the
  * network, not the app.
  */
-import type { ChromeTab } from "../../../src/browser/chrome.js";
+import type { ChromeTab } from "../../../src/surfaces/browser/chrome.js";
 import type { SessionInfo } from "../../../src/core/types.js";
-import { FioriDriver } from "../../../src/fiori/driver.js";
+import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
 import { FakeControl, FakeEl, installPage, removePage } from "../../helpers/fiori-fixtures.js";
 import { expect } from "bun:test";
 import { Refused } from "../../../src/sdk/session.js";
@@ -33,7 +33,7 @@ function labelled(f: Field, editable: boolean, parent?: FakeControl, path?: stri
   return [label, input];
 }
 
-/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/fiori/table-rows.test.ts; `bound` false: its binding gives no length. */
+/** A responsive table of the items (sap.m.Table with ColumnListItems), as in test/surfaces/fiori/table-rows.test.ts; `bound` false: its binding gives no length. */
 function table(name: string, t: Items, bound = true): FakeControl[] {
   const columns = t.columns.map((title) => ({ getVisible: () => true, getHeader: () => ({ getText: () => title }) }));
   const items: FakeControl[] = [];
@@ -101,7 +101,7 @@ export class FioriWorld {
       const entity = `/SalesOrder(SalesOrder='4711',DraftUUID=guid'${draft ? "0a1b2c3d-0000-0000-0000-000000000001" : "00000000-0000-0000-0000-000000000000"}',IsActiveEntity=${draft ? "false" : "true"})`;
       if (draft) this.hash = this.quiet ? "#SalesOrder-display&/SalesOrder('4711')" : "#SalesOrder-display&/SalesOrder(SalesOrder='4711',DraftUUID=guid'00000000-0000-0000-0000-000000000000',IsActiveEntity=false)";
       const button = (id: string, text: string) => new FakeControl({ type: "sap.m.Button", id: `${APP}${id}`, isA: ["sap.m.Button"], props: { text, enabled: true }, handlers: { press: ["onPress"] } });
-      // The object page's layout, whose "ui" model says whether it is in edit mode (fiori/page/draft.ts ui5Editing).
+      // The object page's layout, whose "ui" model says whether it is in edit mode (surfaces/fiori/page/draft.ts ui5Editing).
       const ui = { getProperty: (p: string) => (p === "/editable" ? draft : undefined) };
       const layout = new FakeControl({ type: "sap.uxap.ObjectPageLayout", id: `${APP}ObjectPageLayout`, methods: { getModel: (m: string) => (m === "ui" ? ui : undefined) } });
       const own = draft ? [button("activate", "Save"), ...(this.quiet ? [] : [button("discard", "Discard Draft")])] : [button("edit", "Edit")];

@@ -78,7 +78,7 @@ jobs:
           fi
           echo "SAP_TEST_CHROME=$browser" >> "$GITHUB_ENV"
       # Microsoft Edge where the runner image has it: the extension's store build is checked in it too
-      # (test/browser/extension/store-build-chrome.test.ts).
+      # (test/surfaces/browser/extension/store-build-chrome.test.ts).
       - name: Microsoft Edge for the store build's test
         if: matrix.node == 24 && matrix.os != 'macos-latest'
         shell: bash
@@ -122,7 +122,7 @@ jobs:
               "dist/cli.js",
               "dist/index.js",
               "dist/runner/index.js",
-              "dist/sapgui/ps/host.ps1",
+              "dist/surfaces/sapgui/ps/host.ps1",
               "plugin/agents/sap-ui-test-planner.md",
               "plugin/skills/sap-ui-automation/SKILL.md",
               "docs/getting-started/installation.md",
@@ -183,10 +183,10 @@ jobs:
           grep -q "SU3 shows my user" "$RUNNER_TEMP/list.txt"
           echo "::endgroup::"
       # The built server against the fake SAP GUI (COM, through Windows PowerShell): a broken
-      # host, COM call or fake fails the build. See test/sapgui/README.md.
+      # host, COM call or fake fails the build. See test/surfaces/sapgui/README.md.
       - name: SAP GUI surface end to end, against the fake SAP GUI
         if: matrix.os == 'windows-latest'
-        run: node test/sapgui/e2e.mjs
+        run: node test/surfaces/sapgui/e2e.mjs
 
   docs:
     runs-on: ubuntu-latest

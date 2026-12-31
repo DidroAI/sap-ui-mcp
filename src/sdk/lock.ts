@@ -29,14 +29,14 @@
  * `if` has one per branch taken). `repairs` are overlays: repairs that
  * worked, applied by later runs only where the same drift shows again.
  */
-import { MASKED, masker } from "../core/mask.js";
+import { MASKED, masker } from "../mask/mask.js";
 import { mkdir, readFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { updateFileExclusive } from "../core/file-update.js";
-import type { NormalizedAction } from "../core/action.js";
-import { vkeyNumber } from "../sapgui/keys.js";
+import type { NormalizedAction } from "../guard/action.js";
+import { vkeyNumber } from "../core/sapgui-keys.js";
 
 export const LOCK_FORMAT = "sap-gui-lock/1";
 
@@ -187,7 +187,7 @@ function initialLookupRoute(t: LockTest) {
 
 /** The exclusive temporary file serializes writers; rename publishes and releases it in one operation. */
 export async function writeLockEntry(file: string, key: string, given: LockTest, baseline: LockTest | undefined, signal?: AbortSignal): Promise<void> {
-  // SAP_MASK_FIELDS: the lock keeps no listed value, and is compared as it is kept (core/mask.ts).
+  // SAP_MASK_FIELDS: the lock keeps no listed value, and is compared as it is kept (mask/mask.ts).
   const entry = masker().json(given);
   if (equivalent(baseline, entry) && equivalent((await readLock(file))?.tests[key], entry)) return;
   await mkdir(dirname(file), { recursive: true });
@@ -222,7 +222,7 @@ export function lockPathFor(file: string): string {
  * @experimental
  */
 export function identity(given: NormalizedAction | Record<string, unknown>): string {
-  // A key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (core/mask.ts): by the list only, not by the
+  // A key chosen in a field of SAP_MASK_FIELDS is [masked] on both sides (mask/mask.ts): by the list only, not by the
   // values learned so far, which grow during a run (sameIdentity for the lock's own placeholders).
   const a: Record<string, unknown> = masker().action({ ...given });
   const parts: string[] = [String(a.do)];

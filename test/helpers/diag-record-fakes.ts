@@ -1,7 +1,7 @@
 /**
  * A small SAP in memory, read the way the DIAG method reads SAP GUI
  * (SAP_GUI_METHOD=diag): screens are DiagScreen models, the view is
- * src/diag/view.ts's, ids and the guard's rating are src/sapgui-diag's
+ * src/surfaces/diag/decoder/view.ts's, ids and the guard's rating are src/surfaces/diag's
  * (resolveTarget, assessDiag). Only the keyboard and mouse are faked. Synthetic: no SAP data.
  *
  *   ZA03  display: screen 0100 (order) -> Enter -> screen 0300 with the order's fields,
@@ -11,11 +11,11 @@
  * As on the real method, a typed value reaches SAP (and the view) at the next Enter or function key.
  * Drifts a test can switch on: another field name or screen number, popups after Enter.
  */
-import type { DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/diag/index.js";
-import { diagView } from "../../src/diag/index.js";
+import type { DiagElement, DiagKey, DiagScreen, DiagTable, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { diagView } from "../../src/surfaces/diag/decoder/index.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface } from "../../src/core/types.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { vkeyNumber } from "../../src/sapgui/keys.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { vkeyNumber } from "../../src/core/sapgui-keys.js";
 
 export interface DiagPopup {
   title: string;

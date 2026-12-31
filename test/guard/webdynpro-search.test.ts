@@ -5,11 +5,11 @@
  * POWL's Apply (it keeps the quick criteria in the user's query) stay refused. Synthetic pages.
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { decide } from "../../src/core/guard.js";
-import { commitWord } from "../../src/core/words.js";
-import type { WdaControl, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
-import { assessPress } from "../../src/webdynpro/risk.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { decide } from "../../src/guard/guard.js";
+import { commitWord } from "../../src/guard/words.js";
+import type { WdaControl, WdaPage, WdaWindow } from "../../src/surfaces/webdynpro/page.js";
+import { assessPress } from "../../src/surfaces/webdynpro/risk.js";
 import { off, REFUSED, RUNS } from "../helpers/guard-screens.js";
 
 // ---- Cancel Search, and the OK of the select options (field test of 2026-12-15) --------------------------------------

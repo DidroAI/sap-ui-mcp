@@ -24,10 +24,10 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { compact, type CompactOptions } from "../../src/core/compact.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { compact, type CompactOptions } from "../../src/view/compact.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { createServer } from "../../src/mcp/server.js";
-import { webguiSurface } from "../../src/webgui/index.js";
+import { webguiSurface } from "../../src/surfaces/webgui/index.js";
 import { countTokens, tokenModel } from "./tokens.js";
 
 const [mode, dir] = process.argv.slice(2);
@@ -115,7 +115,7 @@ const RULES: { name: string; off: CompactOptions }[] = [
 ];
 
 const beforeAt = process.argv.indexOf("--before");
-const before = beforeAt > 0 ? ((await import(`${process.argv[beforeAt + 1]}/src/core/compact.ts`)) as { compact: (full: string) => string }).compact : undefined;
+const before = beforeAt > 0 ? ((await import(`${process.argv[beforeAt + 1]}/src/view/compact.ts`)) as { compact: (full: string) => string }).compact : undefined;
 
 const files = readdirSync(dir)
   .filter((f) => f.endsWith(".txt"))

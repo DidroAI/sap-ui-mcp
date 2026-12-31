@@ -29,7 +29,7 @@ import { pathToFileURL } from "node:url";
 import { workflowOf, validateInputs, workflowRevision, workflowRevisionPath } from "./workflow.js";
 import { loadTestFilesAsModules } from "../sdk/esm.js";
 import type { SessionInfo, Surface } from "../core/types.js";
-import { parseTest, slug } from "../screen/format.js";
+import { parseTest, slug } from "../view/format.js";
 import { clearErrorContext, ERROR_CONTEXT, testContextPath, testFailureContext, writeErrorContext } from "./error-context.js";
 import { failedAt } from "./reporters.js";
 import { lockPathFor, type writeLockEntry } from "../sdk/lock.js";

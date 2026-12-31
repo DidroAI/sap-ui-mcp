@@ -6,7 +6,7 @@
  * screen to the person (0.9.0 hunt: runner-prepared-block-says-leave-without-saving). Text only: no verdict changes.
  */
 import { describe, expect, test } from "bun:test";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
 import { connect, Refused } from "../../src/sdk/index.js";
 import { withPollMs } from "../../src/sdk/session.js";

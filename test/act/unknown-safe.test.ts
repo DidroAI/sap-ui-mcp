@@ -3,28 +3,28 @@
  * "Add Row", a toggle), when SAP showed no message and no new popup after it. Since #162 every such step ended the
  * batch (0.7.1 check: 18 of 21 Fiori write stops were no save). A write named by its words, id, key or handler (Save,
  * Post, Ctrl+S) still stops, whatever SAP shows; so does an unknown-safe step after which SAP said something.
- * The assessments are the surfaces' own on synthetic facts: Fiori's (fiori/risk.ts), Web GUI's (webgui/assess.ts) and
- * Web Dynpro's (webdynpro/assess.ts) rate the pages' buttons; SAP GUI's (sapgui/assess.ts, sapgui-diag) are checked by
+ * The assessments are the surfaces' own on synthetic facts: Fiori's (surfaces/fiori/risk.ts), Web GUI's (surfaces/webgui/assess.ts) and
+ * Web Dynpro's (surfaces/webdynpro/assess.ts) rate the pages' buttons; SAP GUI's (surfaces/sapgui/assess.ts, surfaces/diag) are checked by
  * `merelyUnknown` below. No SAP.
  */
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { normalizeAction } from "../../src/core/action.js";
-import { notSafe } from "../../src/core/assess-helpers.js";
-import { decide, merelyUnknown, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { notSafe } from "../../src/guard/assess-helpers.js";
+import { decide, merelyUnknown, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action, Assessment, SurfaceName } from "../../src/core/types.js";
-import { assessAction as fioriAssess } from "../../src/fiori/risk.js";
-import { assessAction as webguiAssess } from "../../src/webgui/assess.js";
-import { assessWda } from "../../src/webdynpro/assess.js";
-import type { WdaControl, WdaPage, WdaWindow } from "../../src/webdynpro/page.js";
-import { assess as sapguiAssess } from "../../src/sapgui/assess.js";
-import type { Control as GuiControl, Screen } from "../../src/sapgui/facts.js";
-import { assessDiag } from "../../src/sapgui-diag/index.js";
-import type { DiagScreen, DiagWindow } from "../../src/diag/index.js";
+import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
+import { assessAction as webguiAssess } from "../../src/surfaces/webgui/assess.js";
+import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
+import type { WdaControl, WdaPage, WdaWindow } from "../../src/surfaces/webdynpro/page.js";
+import { assess as sapguiAssess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control as GuiControl, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { assessDiag } from "../../src/surfaces/diag/index.js";
+import type { DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
-import type { ControlFacts } from "../../src/fiori/page/types.js";
+import type { ControlFacts } from "../../src/surfaces/fiori/page/types.js";
 
 const EN = { language: "en-US" };
 const fiori = (action: Action, f: ControlFacts): Assessment => fioriAssess(normalizeAction(action), f, EN);
@@ -63,7 +63,7 @@ describe("merelyUnknown: a write only because nothing says it is safe", () => {
   });
 
   test("each surface's own reason for a button no word says is safe reaches it; a refusal of its own does not", () => {
-    // Web Dynpro: the default rule, and a popup's button (webdynpro/risk.ts).
+    // Web Dynpro: the default rule, and a popup's button (surfaces/webdynpro/risk.ts).
     const wdaBtn = (sid: string, label: string): WdaControl => ({ sid, dom: sid, kind: "button", label, states: [] });
     const main: WdaWindow = { name: "main", title: "Supplier", controls: [wdaBtn("applybtn", "Add Row")] };
     const popup: WdaWindow = { name: "popup1", title: "Rows", controls: [{ sid: "", dom: "t", kind: "text", label: "", value: "Rows will be copied", states: [] }, wdaBtn("adjustbtn", "Adjust"), wdaBtn("cancelbtn", "Cancel")] };
@@ -95,7 +95,7 @@ describe("merelyUnknown: a write only because nothing says it is safe", () => {
     // SAP-97 added Finalize, Transfer, Commit, Sign, Generate and Convert.
     for (const t of ["Save", "Post", "Park", "Release", "Approve", "Delete", "Reverse", "Finalize", "Transfer", "Commit", "Sign", "Generate", "Convert"])
       for (const a of [fiori({ do: "press", id: "x" }, button("app--x", t)), web(t)]) expect([t, a.risk, merelyUnknown(a)]).toEqual([t, "commit", false]);
-    // Words that sound like a write but are not in the commit words (core/words.ts COMMIT_WORDS): with writes on, a
+    // Words that sound like a write but are not in the commit words (guard/words.ts COMMIT_WORDS): with writes on, a
     // batch goes on past one when SAP shows nothing after it. "Order" and "Copy" name objects and lines too often
     // ("Purchase Order", "Copy Item" of an unsaved document). Adding one to the commit words changes this line.
     for (const t of ["Order", "Copy", "Add Row"])

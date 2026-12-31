@@ -5,9 +5,9 @@
  * - scriptedDriver: each in-page function is answered by name from a script, and the keys pressed are kept.
  * Box is an element that holds other elements (a row and its cells), as a click's target is found in them.
  */
-import type { ChromeTab } from "../../src/browser/chrome.js";
+import type { ChromeTab } from "../../src/surfaces/browser/chrome.js";
 import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
 import { type FakeControl, FakeEl, installPage } from "./fiori-fixtures.js";
 
 /** An element that holds other elements: a row and its cells, a cell and the link in it. */

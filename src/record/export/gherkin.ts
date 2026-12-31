@@ -1,5 +1,5 @@
 /** A Gherkin feature: the step list in Given / When / Then, for Cucumber-style tools and for reading. */
-import type { SapTest } from "../../screen/format.js";
+import type { SapTest } from "../../view/format.js";
 import { doing, expected, human, refuseUnmapped, SECRET_VALUE, surfaceName, systemOf } from "./words.js";
 
 export function exportGherkin(test: SapTest): string {

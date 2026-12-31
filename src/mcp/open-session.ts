@@ -2,14 +2,14 @@
  * Opens a new session of the user's (`newSession`, `/o`), and checks that it is of the same logon.
  */
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { type NormalizedAction } from "../core/action.js";
+import { type NormalizedAction } from "../guard/action.js";
 import { popupPart, shortNote } from "../act/batch.js";
 import { fail, reasonOf, text } from "./answers.js";
-import { currentTcode, sessionRefusal, tcodeOf } from "../core/guard.js";
-import { lockDesktopOpen } from "../sapgui/open-lock.js";
+import { currentTcode, sessionRefusal, tcodeOf } from "../guard/guard.js";
+import { lockDesktopOpen } from "../surfaces/sapgui/open-lock.js";
 import { type Driver, type SessionInfo } from "../core/types.js";
-import { parseScreen } from "../screen/screen.js";
-import { codeOf } from "../screen/code.js";
+import { parseScreen } from "../view/screen.js";
+import { codeOf } from "../view/code.js";
 import { screenOf, withData } from "./structured.js";
 import { originOf } from "./texts.js";
 import type { ServerState } from "./server-state.js";

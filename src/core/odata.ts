@@ -1,13 +1,13 @@
 /**
  * OData reads from the logged-on tab (SAP-49), for test setup and checks: the SDK's `sap.odata(service).get(...)`,
- * never an MCP tool. The request runs inside the Web GUI or Fiori tab (browser/odata.ts), so the user's logon, client
+ * never an MCP tool. The request runs inside the Web GUI or Fiori tab (surfaces/browser/odata.ts), so the user's logon, client
  * and authorisations apply and no password is needed.
  *
  * Owner rule (2026-12-21): GET only, with writes on or off. No other method is in this code path: the request object
  * holds the method a caller asked only so that the guard can refuse it, and the tab's fetch has its method fixed.
  *
- *   normalise (normalizeOData) → assess (assessOData, by the service's $metadata) → guard (guard.ts decideOData) → act
- *   (Driver `odataGet`), each request written to the ledger, its answer masked (core/mask.ts `data`).
+ *   normalise (normalizeOData) → assess (assessOData, by the service's $metadata) → guard (guard/guard.ts decideOData) → act
+ *   (Driver `odataGet`), each request written to the ledger, its answer masked (mask/mask.ts `data`).
  *
  * What reads: a GET of an entity set, an entity, its navigation or a property, `$count`, `$value`, and `$metadata`,
  * below a SAP Gateway service root (/sap/opu/odata/ or /sap/opu/odata4/). Refused, with writes on too: another

@@ -4,13 +4,13 @@
  * after sorting or new lines it is still that row. No row or several rows with those cells: the step fails and
  * nothing is sent. A cell whose value a recording never keeps is not one of them. The guard judges the action with the row found, as any other.
  */
-import { CELL_ROW_VERBS, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { compact } from "../core/compact.js";
+import { CELL_ROW_VERBS, normalizeAction, type NormalizedAction } from "../guard/action.js";
+import { compact } from "../view/compact.js";
 import { isTableCell, parentId } from "../core/ids.js";
 import type { LookOptions } from "../core/types.js";
-import { fill, type Step } from "../screen/format.js";
-import type { Control, ParsedScreen } from "../screen/screen.js";
-import { columnOf, type GridState, oneRow, parseGrid, type RowKey, rowsWhere, keyText } from "../screen/grid.js";
+import { fill, type Step } from "../view/format.js";
+import type { Control, ParsedScreen } from "../view/screen.js";
+import { columnOf, type GridState, oneRow, parseGrid, type RowKey, rowsWhere, keyText } from "../view/grid.js";
 
 /** The most cells the recorder looks for a key of, and the cells it keeps when the row has them. */
 const MAX_KEY = 3;
@@ -35,7 +35,7 @@ function firstRow(view: string, table: string): number | undefined {
 /**
  * The grid or table an action acts on a row of, and that row (from 0, in the whole control): a grid, table or list
  * named with "row", or a table control's cell (its row counted on the screen: the view says the first row shown).
- * Only the verbs that act on a row's cell (core/action.ts CELL_ROW_VERBS). `id`: the control's full id, when known.
+ * Only the verbs that act on a row's cell (guard/action.ts CELL_ROW_VERBS). `id`: the control's full id, when known.
  */
 export function rowTarget(action: { do?: unknown; id?: unknown; row?: unknown }, id = typeof action.id === "string" ? action.id : "", view?: string): { table: string; row?: number } | undefined {
   if (!id || !CELL_ROW_VERBS.test(String(action.do))) return undefined;

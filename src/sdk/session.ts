@@ -10,7 +10,7 @@
  *   await sap.close();
  *
  * It runs over the same `Registry` and `Driver`s as the MCP server, and every
- * action goes through the same guard (core/guard.ts): with SAP_WRITE=off a
+ * action goes through the same guard (guard/guard.ts): with SAP_WRITE=off a
  * save is refused in a script exactly as it is for an agent; with "on", the
  * default, it runs.
  *
@@ -18,28 +18,28 @@
  * busy indicators, a page that redraws). Assertions (`expect`) retry on top
  * of that until their timeout.
  */
-import { useMasker } from "../core/mask.js";
-import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../core/action.js";
-import { namedToolbarButton, ratedAgain } from "../core/toolbars.js";
-import { namedTree } from "../core/trees.js";
-import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../core/guard.js";
+import { useMasker } from "../mask/mask.js";
+import { actionText, homeOkcode, normalizeAction, opensWdaInWebgui, type NormalizedAction } from "../guard/action.js";
+import { namedToolbarButton, ratedAgain } from "../view/toolbars.js";
+import { namedTree } from "../view/trees.js";
+import { asJudged, checkedList, commandFieldRefusal, decide, type Policy, policyFromEnv, policyOn, preparedStep, sessionRefusal, stayRefusal, systemWithin, userSees, type WriteMode, writeSystemsWithin, writesOn } from "../guard/guard.js";
 import { judgedAgain } from "../act/late-change.js";
-import { sapWindowHeadless } from "../browser/launch.js";
+import { sapWindowHeadless } from "../surfaces/browser/launch.js";
 import { type Ledger, ledgerFromEnv, refusedOn } from "../act/ledger.js";
-import { namesNoSession, Registry } from "../core/registry.js";
-import { queryView } from "../core/query.js";
-import { hasRows, positionButton, searchRows } from "../core/rowsearch.js";
+import { namesNoSession, Registry } from "../session/registry.js";
+import { queryView } from "../view/query.js";
+import { hasRows, positionButton, searchRows } from "../view/rowsearch.js";
 import { type Action, ActionError, type Assessment, type Driver, type SessionInfo, type Surface, type SurfaceName } from "../core/types.js";
-import { isStartScreen } from "../core/words.js";
+import { isStartScreen } from "../guard/words.js";
 import { Recorder } from "../record/recorder.js";
 import { cancelPopup, detour, popupOf } from "../record/replay.js";
-import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../screen/screen.js";
+import { type ParsedScreen, parseScreen, readSettled, savedMessage, type StatusMessage, stillWorking } from "../view/screen.js";
 import { lostAnswer, sinceJudged, where } from "../act/batch.js";
-import { callOf, codeOf, draftTest } from "../screen/code.js";
+import { callOf, codeOf, draftTest } from "../view/code.js";
 import { callSite, type Performed, Verifier, type VerifyHost, type VerifyOptions, type VerifySend } from "./verify.js";
 import { ButtonLocator, ControlLocator, GridLocator, type StatusState, StatusLocator } from "./locators.js";
 import { OData } from "../act/odata.js";
-import { notLoadedTodo } from "../screen/grid.js";
+import { notLoadedTodo } from "../view/grid.js";
 
 /** Where `sap.at` asks the session to be: "SAPLATP4/0500", "SAPLATP4", or the parts by name. */
 export type Place = string | { program?: string; screen?: string; transaction?: string };
@@ -301,14 +301,14 @@ async function surfacesOf(o: ConnectOptions): Promise<{ surfaces: Surface[]; our
   if (o.surfaces) return { surfaces: o.surfaces, ours: false };
   const env = { ...(o.env ?? process.env) };
   if (o.surface) env.SAP_SURFACES = ([] as SurfaceName[]).concat(o.surface).join(",");
-  const { surfacesFromEnv } = await import("../surfaces.js");
+  const { surfacesFromEnv } = await import("../surfaces/index.js");
   return { surfaces: surfacesFromEnv(env), ours: true };
 }
 
 /** Attaches to an SAP session that is open now (it never logs on). */
 export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const policy = policyOf(options);
-  // SAP_MASK_FIELDS of the script's environment: its traces, locks and ledger hide the listed values (core/mask.ts).
+  // SAP_MASK_FIELDS of the script's environment: its traces, locks and ledger hide the listed values (mask/mask.ts).
   useMasker({ ...process.env, ...(options.env ?? {}) });
   const { surfaces, ours } = await surfacesOf(options);
   // The ledger (src/act/ledger.ts) of a script on the real surfaces; surfaces a test passes in are no SAP.
@@ -321,7 +321,7 @@ export async function connect(options: ConnectOptions = {}): Promise<Sap> {
   const [sys, cl] = (options.system ?? "").toUpperCase().split("/");
   const fits = (s: SessionInfo) => wanted.includes(s.surface) && (!sys || (s.system ?? "").toUpperCase() === sys) && (!cl || (s.client ?? "") === cl);
   let info: SessionInfo | undefined;
-  // "", "active", "current", "default" or "*" name no session (core/registry.ts namesNoSession): as when left out.
+  // "", "active", "current", "default" or "*" name no session (session/registry.ts namesNoSession): as when left out.
   if (options.session !== undefined && !namesNoSession(options.session)) {
     info = registry.resolve(options.session);
     if (info && !fits(info)) info = undefined;
@@ -517,7 +517,7 @@ export class Sap {
   async look(options: { full?: boolean; id?: string; rows?: { from: number; to: number }; cols?: string[]; query?: string } = {}): Promise<string> {
     await this.checkpoint();
     const d = await this.driver();
-    // A query in a grid, table control, tree or list: its rows that hold it, among all of them (core/rowsearch.ts).
+    // A query in a grid, table control, tree or list: its rows that hold it, among all of them (view/rowsearch.ts).
     // With `rows`, among those rows (the range an answer names to search on), as sap_look does.
     if (options.query !== undefined && options.id) {
       const id = options.id;
@@ -594,7 +594,7 @@ export class Sap {
   /**
    * OData reads from this session's Web GUI or Fiori tab, with its logon, for test setup and checks:
    * `sap.odata("/sap/opu/odata/sap/API_SALES_ORDER_SRV").get("A_SalesOrder('4711')")`. GET only, through the guard
-   * (core/guard.ts decideOData), with writes on or off; each request in the ledger, the answer masked.
+   * (guard/guard.ts decideOData), with writes on or off; each request in the ledger, the answer masked.
    * @experimental
    */
   odata(service: string): OData {
@@ -1019,7 +1019,7 @@ export class Sap {
     if (this.recorder?.recording) trace = (await this.recorder.stop().catch(() => undefined))?.path;
     await this.registry.closeAll();
     if (this.ownsSurfaces) {
-      const { disconnectChrome } = await import("../browser/chrome.js");
+      const { disconnectChrome } = await import("../surfaces/browser/chrome.js");
       await disconnectChrome().catch(() => {});
     }
     return trace ? { trace } : {};

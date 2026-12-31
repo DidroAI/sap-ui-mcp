@@ -9,10 +9,10 @@
 import { afterEach, describe, expect as bunExpect, test } from "bun:test";
 import { type Action, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
 import { captureValue, evaluate } from "../../src/record/checks.js";
-import { parseScreen } from "../../src/screen/screen.js";
+import { parseScreen } from "../../src/view/screen.js";
 import { connect, expect, findButton, parseGrid } from "../../src/sdk/index.js";
 import { FakeControl, installPage, removePage } from "../helpers/fiori-fixtures.js";
-import { ui5Look } from "../../src/fiori/page/look.js";
+import { ui5Look } from "../../src/surfaces/fiori/page/look.js";
 
 const OBJ = "test.orders::OrderObjectPage--fe";
 const FIELD = `${OBJ}::Supplier::Field`;
@@ -77,7 +77,7 @@ class Page implements Surface {
 
 const quick = { timeout: 300 };
 
-describe("T: the view says a field's value has not loaded (fiori/page/look.ts)", () => {
+describe("T: the view says a field's value has not loaded (surfaces/fiori/page/look.ts)", () => {
   afterEach(removePage);
   const odata = { isA: (t: string) => t === "sap.ui.model.odata.v2.ODataModel", getMetadata: () => ({ getName: () => "sap.ui.model.odata.v2.ODataModel" }) };
   const i18n = { isA: (t: string) => t === "sap.ui.model.resource.ResourceModel", getMetadata: () => ({ getName: () => "sap.ui.model.resource.ResourceModel" }) };
@@ -133,7 +133,7 @@ describe("T: the view says a field's value has not loaded (fiori/page/look.ts)",
   });
 });
 
-describe("T: the screen parsed keeps it (screen/fiori-screen.ts)", () => {
+describe("T: the screen parsed keeps it (view/fiori-screen.ts)", () => {
   test("the field and its wrapper are not loaded; a loaded one is", () => {
     const c = parseScreen(objectPage("not loaded")).controls.find((x) => x.id === FIELD);
     bunExpect(c?.notLoaded).toBe(true);

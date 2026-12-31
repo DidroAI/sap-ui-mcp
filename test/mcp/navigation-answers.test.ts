@@ -3,7 +3,7 @@
  * Field test 2026-12-13: two answers that did not tell the truth.
  * - okcode "/nSMEN": SAP left the transaction, then answered "Cannot start transaction SMEN" in a popup (6 runs,
  *   SAP GUI and Web GUI). In a transaction the server sends "/n", which goes back to SAP Easy Access, and says so
- *   (only there: test/sapgui/home-okcode.test.ts).
+ *   (only there: test/surfaces/sapgui/home-okcode.test.ts).
  * - A tab select answered "selected tabpPAYM" while SAP kept Basic data open after "E: Enter valid date" (FB70 in
  *   Web GUI, FB50 in SAP GUI). The answer says the tab did not change, and a batch stops before steps meant for it.
  * Synthetic views only.
@@ -12,11 +12,11 @@ import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { parseBatch, stopAfter } from "../../src/act/batch.js";
-import { homeOkcode, normalizeAction, setAsOkcode } from "../../src/core/action.js";
-import { decide, listRefusal, policyFromEnv } from "../../src/core/guard.js";
+import { homeOkcode, normalizeAction, setAsOkcode } from "../../src/guard/action.js";
+import { decide, listRefusal, policyFromEnv } from "../../src/guard/guard.js";
 import { okcodePopup, tabReadBack } from "../../src/core/reads.js";
 import { ActionError, AppsListed, type SurfaceName } from "../../src/core/types.js";
-import type { ParsedScreen } from "../../src/screen/screen.js";
+import type { ParsedScreen } from "../../src/view/screen.js";
 import { createServer } from "../../src/mcp/server.js";
 import { FakeSurface } from "../helpers/fakes.js";
 
@@ -106,7 +106,7 @@ describe("okcode /nSMEN", () => {
  * SAP-123 (field test 2026-12-14): on S/4, SAP Easy Access is SMEN on Web GUI and SESSION_MANAGER on SAP GUI. A batch
  * expects an okcode to land on the transaction it names, and compared the two literally: "/nSESSION_MANAGER" on Web GUI
  * answered "Action 1: expected transaction SESSION_MANAGER (it is SMEN)", and the agent sent it three times. The home
- * screens (SMEN, SESSION_MANAGER, S000) are one, as the guard already reads them (core/guard.ts sameTransaction).
+ * screens (SMEN, SESSION_MANAGER, S000) are one, as the guard already reads them (guard/guard.ts sameTransaction).
  * The note for "/nSMEN" sent as "/n" quoted SAP's "Cannot start transaction SMEN": three runs read it as an error.
  * The real server on a fake surface; synthetic screens.
  */

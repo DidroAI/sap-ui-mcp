@@ -1,8 +1,8 @@
 /**
  * Parses a compact (or full) screen view into the common model (model.ts):
  * one parser for the line grammar of Web GUI and SAP GUI scripting
- * (`<id>  <type>  <text>`, src/core/compact.ts), one for DIAG's row grammar
- * (`r<row>  label  NAME@col=[value]`, src/diag/view.ts).
+ * (`<id>  <type>  <text>`, src/view/compact.ts), one for DIAG's row grammar
+ * (`r<row>  label  NAME@col=[value]`, src/surfaces/diag/decoder/view.ts).
  *
  * It reads the views of the 2026-12-04 readers and of today's; what it
  * cannot place goes to `unparsed`. DIAG prints no label next to a field: a
@@ -106,7 +106,7 @@ export function parseClassic(text: string, method: Method): ViewModel {
       block = inList = undefined;
       continue;
     }
-    // DIAG's compact view (src/diag/view.ts since 2026-12-06): the shared grammar, with DIAG's own control blocks.
+    // DIAG's compact view (src/surfaces/diag/decoder/view.ts since 2026-12-06): the shared grammar, with DIAG's own control blocks.
     if (diag) {
       if (/^(cursor:|note |\(blocked by the popup| {2}\(\d+ more lines? behind the popup)/.test(line)) continue;
       if (line.startsWith("keys  keys  ")) {

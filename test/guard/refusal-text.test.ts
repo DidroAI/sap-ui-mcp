@@ -8,20 +8,20 @@
  * what to do instead. Text only: every verdict stays as it was. Synthetic screens, no SAP data.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { namesExecute } from "../../src/core/assess-helpers.js";
-import { decide, policyFromEnv, stepOf, UNSURE, unknownEffect } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { namesExecute } from "../../src/guard/assess-helpers.js";
+import { decide, policyFromEnv, stepOf, UNSURE, unknownEffect } from "../../src/guard/guard.js";
 import type { Action, Assessment } from "../../src/core/types.js";
-import type { DiagKey, DiagScreen, DiagWindow } from "../../src/diag/index.js";
-import { assessDiag, resolveTarget } from "../../src/sapgui-diag/index.js";
-import { assess } from "../../src/sapgui/assess.js";
-import type { Control, Screen } from "../../src/sapgui/facts.js";
-import { resolve } from "../../src/sapgui/resolve.js";
-import { assessAction as webAssess } from "../../src/webgui/assess.js";
+import type { DiagKey, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
+import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assess } from "../../src/surfaces/sapgui/assess.js";
+import type { Control, Screen } from "../../src/surfaces/sapgui/facts.js";
+import { resolve } from "../../src/surfaces/sapgui/resolve.js";
+import { assessAction as webAssess } from "../../src/surfaces/webgui/assess.js";
 import { openFiori } from "../contract/methods/fiori.js";
 import { ORDER_EN } from "../contract/scenario.js";
 import { refusedOff } from "../helpers/guard-screens.js";
-import { ui5Editing } from "../../src/fiori/page/draft.js";
+import { ui5Editing } from "../../src/surfaces/fiori/page/draft.js";
 import { writeRule } from "../../src/mcp/texts.js";
 
 const off = policyFromEnv({ SAP_WRITE: "off" });

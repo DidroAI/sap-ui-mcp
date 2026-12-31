@@ -18,7 +18,7 @@ const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const CODE_LENGTH = 26;
 const MAX_MESSAGE = 64 * 1024;
 
-// The same as extension/code.js and src/browser/extension/pairing.ts (test/browser/extension/pairing.test.ts checks it).
+// The same as extension/code.js and src/surfaces/browser/extension/pairing.ts (test/surfaces/browser/extension/pairing.test.ts checks it).
 export const normalizeCode = (s) =>
   String(s || "")
     .toUpperCase()
@@ -27,7 +27,7 @@ export const normalizeCode = (s) =>
     .replace(/[^0-9A-Z]/g, "");
 export const formatCode = (c) => normalizeCode(c).replace(/(.{5})(?=.)/g, "$1-");
 
-// The same file as src/browser/extension/pairing.ts (pairingFile).
+// The same file as src/surfaces/browser/extension/pairing.ts (pairingFile).
 function configDir(platform = process.platform, env = process.env, home = homedir()) {
   if (platform === "win32") return win32.join(env.APPDATA || win32.join(home, "AppData", "Roaming"), SERVICE);
   if (platform === "darwin") return posix.join(home, "Library", "Application Support", SERVICE);
@@ -136,7 +136,7 @@ export const DPAPI_GET_PS =
   "$c=[Convert]::FromBase64String([Console]::In.ReadToEnd().Trim());" +
   "$p=[System.Security.Cryptography.ProtectedData]::Unprotect($c,$null,[System.Security.Cryptography.DataProtectionScope]::CurrentUser);" +
   "[Console]::Out.Write([Convert]::ToBase64String($p))";
-// Windows PowerShell 5.1 by its full path, as src/sapgui/host.ts (powershellExe): not whatever is first on PATH.
+// Windows PowerShell 5.1 by its full path, as src/surfaces/sapgui/host.ts (powershellExe): not whatever is first on PATH.
 export function powershellExe(env = process.env) {
   const root = env.SystemRoot ?? env.windir;
   return root ? win32.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe") : "powershell.exe";

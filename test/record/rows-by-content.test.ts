@@ -5,12 +5,12 @@
  * recorded number. Synthetic lists only (rows-fakes.ts).
  */
 import { describe, expect, test } from "bun:test";
-import { normalizeAction } from "../../src/core/action.js";
-import { compact } from "../../src/core/compact.js";
-import { decide, policyFromEnv } from "../../src/core/guard.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { compact } from "../../src/view/compact.js";
+import { decide, policyFromEnv } from "../../src/guard/guard.js";
 import type { Action } from "../../src/core/types.js";
 import { exportTest } from "../../src/record/export/index.js";
-import { capturedKey, parametriseStep, parseTest, type SapTest, serializeTest, type Step } from "../../src/screen/format.js";
+import { capturedKey, parametriseStep, parseTest, type SapTest, serializeTest, type Step } from "../../src/view/format.js";
 import { tidy } from "../../src/record/tidy.js";
 import { Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
@@ -20,7 +20,7 @@ import { GridLocator } from "../../src/sdk/locators.js";
 import type { Sap } from "../../src/sdk/session.js";
 import { FTABLE, GRID, RowsSap, TBL } from "../helpers/rows-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";
-import { columnOf, parseGrid, rowsWhere } from "../../src/screen/grid.js";
+import { columnOf, parseGrid, rowsWhere } from "../../src/view/grid.js";
 
 const tmp = tempDirs();
 const on = policyFromEnv({ SAP_WRITE: "on" });
@@ -464,7 +464,7 @@ describe("the SDK: sap.grid(id).row({ ... })", () => {
     const row = (n: number) => `  row ${n}: ${Array.from({ length: 20 }, (_, i) => (i === 4 ? "" : `v${n}_${i}`)).join(" | ")}`;
     const full = [`${GRID}  grid  3 rows; columns: ${cols}`, row(0), row(1), row(2)].join("\n");
     const asked: unknown[] = [];
-    // A read of rows answers every column (core/rows.ts); without, the compact view.
+    // A read of rows answers every column (view/rows.ts); without, the compact view.
     const sap = { settled: async () => true, look: async (o: { rows?: unknown }) => (asked.push(o.rows), o.rows ? full : compact(full)) } as unknown as Sap;
     const row1 = new GridLocator(sap, GRID).row({ C0: "v1_0" });
     expect(await row1.cell("C18")).toBe("v1_18");

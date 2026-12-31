@@ -1,9 +1,9 @@
 import { expect } from "bun:test";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { SessionQueue } from "../../src/core/queue.js";
-import { Registry } from "../../src/core/registry.js";
+import { Registry } from "../../src/session/registry.js";
 import type { Driver, Surface } from "../../src/core/types.js";
 import { resolveConfig } from "../../src/runner/config.js";
 import { runIsolatedWorkflow } from "../../src/runner/isolated-workflow.js";

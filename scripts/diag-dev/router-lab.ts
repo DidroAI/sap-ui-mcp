@@ -36,11 +36,11 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { diagRouterCommand } from "../../src/cli/diag-router.js";
 import { alive } from "../../src/core/local.js";
-import { sapguiDiagSurface } from "../../src/sapgui-diag/index.js";
-import { diagPort } from "../../src/sapgui-diag/port.js";
-import { buildRoute, niFrame } from "../../src/sapgui-diag/router.js";
-import { askRouter, routerAddress, type RouterStatus, statusLines } from "../../src/sapgui-diag/shared.js";
-import { END, message, screenHead } from "../../test/diag/build.js";
+import { sapguiDiagSurface } from "../../src/surfaces/diag/index.js";
+import { diagPort } from "../../src/surfaces/diag/port.js";
+import { buildRoute, niFrame } from "../../src/surfaces/diag/router.js";
+import { askRouter, routerAddress, type RouterStatus, statusLines } from "../../src/surfaces/diag/shared.js";
+import { END, message, screenHead } from "../../test/surfaces/diag/decoder/build.js";
 
 const SELF = fileURLToPath(import.meta.url);
 const [mode = "", ...rest] = process.argv.slice(2);

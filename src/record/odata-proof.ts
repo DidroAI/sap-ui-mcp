@@ -20,14 +20,14 @@
  * (ReplayOptions.odata): OData reads are never an MCP tool's.
  */
 import { createHash } from "node:crypto";
-import type { Policy } from "../core/guard.js";
-import { MASKED, masker } from "../core/mask.js";
+import type { Policy } from "../guard/guard.js";
+import { MASKED, masker } from "../mask/mask.js";
 import type { Driver } from "../core/types.js";
 import { SECRET_NAME } from "../act/ledger.js";
 import { OData } from "../act/odata.js";
-import { actionWith, type SapTest, type Step, usedIn } from "../screen/format.js";
-import { fioriControl, labelShape, locateFiori } from "../screen/fiori-screen.js";
-import type { Control, ParsedScreen } from "../screen/screen.js";
+import { actionWith, type SapTest, type Step, usedIn } from "../view/format.js";
+import { fioriControl, labelShape, locateFiori } from "../view/fiori-screen.js";
+import type { Control, ParsedScreen } from "../view/screen.js";
 
 /** What the read shows. */
 export type SaveProof =

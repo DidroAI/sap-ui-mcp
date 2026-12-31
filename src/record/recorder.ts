@@ -13,20 +13,20 @@
 import { lstat, mkdir, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { isTableCell, lastSegment } from "../core/ids.js";
-import { codeOf } from "../screen/code.js";
-import type { NormalizedAction } from "../core/action.js";
+import { codeOf } from "../view/code.js";
+import type { NormalizedAction } from "../guard/action.js";
 import { type Action, type Driver, type ObservedStep, type PersonWatcher, RecordingLost, type SessionInfo } from "../core/types.js";
 import { ledgerOf, SECRET_NAME } from "../act/ledger.js";
 import { captureValue, evaluate, evaluateCell, nowOf, readCell } from "./checks.js";
 import { fioriGrid, gridIn, keyOf, rowTarget } from "./rows.js";
-import { isVariable, masker } from "../core/mask.js";
+import { isVariable, masker } from "../mask/mask.js";
 import { atomicWrite, NotRegularFile, readRegular } from "../core/files.js";
-import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "../screen/format.js";
+import { type Capture, capturedIn, capturedKey, byTitle, type Check, checkProblem, CONTROL_CHECKS, duration, FILE_SUFFIX, FORMAT, type Op, parametriseStep, parseTest, sameControl, type SapTest, serializeTest, slug, type Step, type Subject, withVariable, YES_NO_CHECKS } from "../view/format.js";
 import { detour, openable } from "./replay.js";
-import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "../screen/fiori-screen.js";
+import { fioriHandle, fioriType, generatedId, keptByClass, popupTitle } from "../view/fiori-screen.js";
 import { acceptProposals, acceptWhich, fioriSuccess, propose, proposalList } from "./propose.js";
-import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "../screen/screen.js";
-import { type GridState, parseGrid, type RowKey, keyText } from "../screen/grid.js";
+import { type Control, dialogOf, handleOn, isPopupId, locate, parseScreen, type ParsedScreen, readSettled, refOf, withoutUser } from "../view/screen.js";
+import { type GridState, parseGrid, type RowKey, keyText } from "../view/grid.js";
 
 /** @experimental */
 export interface RecorderOptions {
@@ -77,7 +77,7 @@ export interface CaptureInput {
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HOME = new Set(["SESSION_MANAGER", "SMEN", "S000"]);
 
-export { handleOn } from "../screen/screen.js";
+export { handleOn } from "../view/screen.js";
 
 const NOT_IN_VIEW = " On Fiori only the part of the page in view is read: scroll to the control first.";
 /** The id a check or capture keeps. Fiori: as the agent wrote it, as a step does: a whole id may hold parts generated on each load (`__xmlview3--`). */
@@ -96,7 +96,7 @@ async function screenOf(driver: Driver, pollMs?: number): Promise<ParsedScreen> 
  */
 export function secretField(action: Action, control: Control | undefined, password = false): "password" | "secret" | "masked" | undefined {
   const id = String(action.id ?? "");
-  // SAP_MASK_FIELDS: a listed field's value is never kept either, nor one that is hidden and typed elsewhere (core/mask.ts).
+  // SAP_MASK_FIELDS: a listed field's value is never kept either, nor one that is hidden and typed elsewhere (mask/mask.ts).
   const m = masker();
   if (m.on && (action.do === "set" || action.do === "combo")) {
     const typed = [action.value, action.key].filter((v) => typeof v === "number" || (typeof v === "string" && v && !isVariable(v))).map(String);
@@ -189,7 +189,7 @@ function fioriRowIn(screen: ParsedScreen, row: Control): FioriRow | undefined {
 }
 
 /**
- * A person's step on a Fiori control, which the page names by its whole id (fiori/person.ts): a table's row by its
+ * A person's step on a Fiori control, which the page names by its whole id (surfaces/fiori/person.ts): a table's row by its
  * cells, as an agent's is (fioriRowOf); a control on a screen read around it by the handle a replay finds it by
  * (fioriHandle); one on neither (a click faster than the read) by what the page said of it. `unlabelled`: its label is
  * not known, so with SAP_MASK_FIELDS set a value typed there is not kept.
@@ -671,7 +671,7 @@ export class Recorder {
 
   /**
    * Starts a person recording on a session: what the person does there is recorded, step by step, until `stop`.
-   * Web GUI, and SAP GUI through scripting (its own recorder, read at `stop`: sapgui/person.ts). `busy` says when this
+   * Web GUI, and SAP GUI through scripting (its own recorder, read at `stop`: surfaces/sapgui/person.ts). `busy` says when this
    * server acts on the session itself: those steps are recorded by `act`.
    */
   async watch(driver: Driver, info: SessionInfo, name: string, options: { busy: () => boolean; description?: string | undefined; replace?: boolean }): Promise<string> {

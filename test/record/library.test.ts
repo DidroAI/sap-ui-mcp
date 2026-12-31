@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { commandsOf, libraryCommand, NO_COMMAND, renderLibraryHtml, scanLibrary, shellArg, type LibraryEntry, writeLibrary } from "../../src/cli/library.js";
 import { exportSapTs } from "../../src/record/export/sap-ts.js";
 import { libraryWriter, panelRecorder } from "../../src/mcp/record-panel.js";
@@ -16,7 +16,7 @@ import { workflowRevisionPath } from "../../src/runner/workflow.js";
 import { esc } from "../../src/trace/html.js";
 import type { ReplayResult } from "../../src/record/replay.js";
 import { tempDirs } from "../helpers/tmp.js";
-import { Masker, masker, resetMasker, setMasker } from "../../src/core/mask.js";
+import { Masker, masker, resetMasker, setMasker } from "../../src/mask/mask.js";
 
 const tmp = tempDirs();
 

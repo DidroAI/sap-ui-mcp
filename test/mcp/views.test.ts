@@ -2,13 +2,13 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import { ActionError } from "../../src/core/types.js";
-import { type ViewMode, WHOLE_SCREEN } from "../../src/core/views.js";
+import { type ViewMode, WHOLE_SCREEN } from "../../src/view/views.js";
 import { readRange as parseRows } from "../../src/core/reads.js";
 import { createServer } from "../../src/mcp/server.js";
-import { timeoutText } from "../../src/sapgui/host.js";
-import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
+import { timeoutText } from "../../src/surfaces/sapgui/host.js";
+import { maskerFromEnv, resetMasker } from "../../src/mask/mask.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
 import { FakeSe16n } from "../helpers/se16n-fake.js";
 

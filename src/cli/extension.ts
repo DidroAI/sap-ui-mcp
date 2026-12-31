@@ -36,7 +36,7 @@ export interface ExtensionOptions {
 
 /** Where `install` copied the extension last: kept next to the pairing file, for `uninstall`. */
 async function folderFile(o: ExtensionOptions): Promise<string> {
-  const { pairingFile } = await import("../browser/extension/pairing.js");
+  const { pairingFile } = await import("../surfaces/browser/extension/pairing.js");
   return join(dirname(pairingFile(process.platform, o.env ?? process.env, o.home ?? homedir())), "extension-folder");
 }
 async function rememberFolder(dir: string, o: ExtensionOptions): Promise<void> {
@@ -92,13 +92,13 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
   const home = o.home ?? homedir();
   const sub = args[0];
   if (sub === "pair") {
-    const { extensionPairCommand } = await import("../browser/extension/index.js");
+    const { extensionPairCommand } = await import("../surfaces/browser/extension/index.js");
     for (const l of await extensionPairCommand()) out(l);
     return 0;
   }
   // The extension from the Chrome Web Store needs only its helper: no unpacked copy.
   if (sub === "helper") {
-    const { installNativeHost } = await import("../browser/extension/native.js");
+    const { installNativeHost } = await import("../surfaces/browser/extension/native.js");
     try {
       const host = installNativeHost({ home, env: o.env ?? process.env });
       if (!host.registered.length) {
@@ -136,7 +136,7 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
     cpSync(from, to, { recursive: true, filter: (p) => !/(?:STORE|REVIEW)\.md$/i.test(p) });
     out(`Copied the extension to ${to}`);
     await rememberFolder(to, o);
-    const { installNativeHost } = await import("../browser/extension/native.js");
+    const { installNativeHost } = await import("../surfaces/browser/extension/native.js");
     let paired = false;
     try {
       const host = installNativeHost({ home, env: o.env ?? process.env });
@@ -153,7 +153,7 @@ export async function extensionCommand(args: string[], out: (l: string) => void 
     return 0;
   }
   if (sub === "uninstall") {
-    const { uninstallNativeHost } = await import("../browser/extension/native.js");
+    const { uninstallNativeHost } = await import("../surfaces/browser/extension/native.js");
     const to = resolve(args[1] ?? (await rememberedFolder(o)) ?? join(home, "sap-ui-automation-extension"));
     const r = uninstallNativeHost({ home, env: o.env ?? process.env, ...(o.keychain === false ? { keychain: false } : {}) });
     for (const x of r.removed) out(`Removed ${x}`);

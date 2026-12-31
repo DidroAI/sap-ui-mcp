@@ -3,7 +3,7 @@
  * 13 to 24 Shift+F1 to Shift+F12, 25 to 36 Ctrl+F1 to Ctrl+F12, 37 to 48 Ctrl+Shift+F1 to Ctrl+Shift+F12, and the
  * keys SAP numbers from 70 (Ctrl+E) to 86 (Ctrl+P). Names are SAP's English ("Shift+F3", "Ctrl+PageUp"); each
  * caller spells them its own way (scripting "Control+s", Playwright "Control+e", a tester "F8 (Execute)").
- * Which keys a surface can send is the surface's own: sapgui/keys.ts SAPGUI_VKEYS, webgui/keys.ts WEBGUI_VKEYS.
+ * Which keys a surface can send is the surface's own: core/sapgui-keys.ts SAPGUI_VKEYS, surfaces/webgui/keys.ts WEBGUI_VKEYS.
  */
 
 const MODIFIERS = ["", "Shift+", "Ctrl+", "Ctrl+Shift+"] as const;

@@ -1,23 +1,23 @@
 /**
  * SAP-230: a native Fiori page read as controls, and what that gives: a recorded section select that loads again,
  * field, title and state checks, the SDK's field, button, popup and status, a replay that fails on an error SAP shows,
- * and a clean start under the guard. The views are written as fiori/page/look.ts writes the full view; synthetic, no SAP data.
+ * and a clean start under the guard. The views are written as surfaces/fiori/page/look.ts writes the full view; synthetic, no SAP data.
  * What broke live on 2026-12-21 (SAP-50) is named B1, B5... in the test names.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { normalizeAction } from "../../src/core/action.js";
-import { asFresh, asJudged, isFresh, orAppOf, policyFromEnv } from "../../src/core/guard.js";
-import { resetMasker, useMasker } from "../../src/core/mask.js";
+import { normalizeAction } from "../../src/guard/action.js";
+import { asFresh, asJudged, isFresh, orAppOf, policyFromEnv } from "../../src/guard/guard.js";
+import { resetMasker, useMasker } from "../../src/mask/mask.js";
 import { type Action, ActionError, type Assessment, type Driver, type LookOptions, type SessionInfo, type Surface } from "../../src/core/types.js";
-import { assessAction } from "../../src/fiori/risk.js";
+import { assessAction } from "../../src/surfaces/fiori/risk.js";
 import { evaluate } from "../../src/record/checks.js";
-import { parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { hints, Recorder } from "../../src/record/recorder.js";
 import { replay } from "../../src/record/replay.js";
-import { editableOf, locate, parseScreen } from "../../src/screen/screen.js";
+import { editableOf, locate, parseScreen } from "../../src/view/screen.js";
 import { replayFailureContext } from "../../src/runner/error-context.js";
 import { connect } from "../../src/sdk/index.js";
 

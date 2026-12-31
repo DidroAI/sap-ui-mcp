@@ -1,7 +1,7 @@
 /** A recorded step in a tester's words, shared by the exports people read (Cloud ALM, Gherkin) and the comments of the others. */
 import { functionKeyName } from "../../core/vkeys.js";
 import { tickOf } from "../../core/tick.js";
-import type { Check, SapTest, Step } from "../../screen/format.js";
+import type { Check, SapTest, Step } from "../../view/format.js";
 import { lastSegment } from "../../core/ids.js";
 
 /** SAP's virtual keys as a tester knows them. */
@@ -122,7 +122,7 @@ function doingAt(s: Step): string {
       return `Press the button ${what}`;
     case "select":
       // A column and no row: a Web GUI table's column selected by its header; a Fiori table's columns selected in its
-      // settings, which shows them (fiori/driver.ts showColumns).
+      // settings, which shows them (surfaces/fiori/driver.ts showColumns).
       if (a.row === undefined && typeof a.col === "string" && a.col.trim() && !s.target?.type?.startsWith("tab")) return `Select the column "${a.col.trim()}" of ${what}`;
       if (s.target?.type === "tabs" && typeof a.value === "string") return `Open the tab "${a.value}"`;
       return s.target?.type === "tab" ? `Open the tab ${what}` : `Select ${a.row !== undefined ? `row ${Number(a.row) + 1} of ` : ""}${what}`;

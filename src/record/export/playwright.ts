@@ -18,9 +18,9 @@
  * A Fiori recording is written with UI5 id suffixes (`[id$="..."]`); that
  * output is a starting point and has not been run against a launchpad.
  */
-import { literal as q, templateSafe } from "../../screen/code.js";
+import { literal as q, templateSafe } from "../../view/code.js";
 import { tickOf } from "../../core/tick.js";
-import type { Capture, Check, SapTest, Step } from "../../screen/format.js";
+import type { Capture, Check, SapTest, Step } from "../../view/format.js";
 import { doing, envName, human, oneLine, refuseUnmapped } from "./words.js";
 
 export interface PlaywrightOptions {
@@ -220,7 +220,7 @@ function fioriAction(s: Step, known: ReadonlySet<string>): string[] {
   const a = s.action;
   if (!a) return [];
   if (onRow(s)) return fixme(s, NO_ROW_ID);
-  // select with "col" and no row shows columns through the table's settings (fiori/driver.ts showColumns): several presses, not one.
+  // select with "col" and no row shows columns through the table's settings (surfaces/fiori/driver.ts showColumns): several presses, not one.
   if (a.do === "select" && typeof a.col === "string" && a.col.trim()) return fixme(s, "columns are shown in the table's settings: press its Settings button, tick the columns, then OK");
   const loc = `ui5(page, ${tsString(String(a.id ?? ""), known)})`;
   switch (a.do) {

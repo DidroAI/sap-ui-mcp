@@ -19,18 +19,18 @@
  * lifetime of its own since PR #47) is not probed, so doctor shows its
  * own checks for it instead.
  */
-import { chromeTabs, disconnectChrome, extensionMode } from "../browser/chrome.js";
-import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../browser/classify.js";
-import { STORE_URL } from "../browser/extension/native.js";
-import { inspectAddress } from "../browser/inspect.js";
-import { browserMode, chromeHeadless, INSTALL_BROWSER, sapWindowStatus } from "../browser/launch.js";
-import { ORIGIN, originOf, type Policy, policyFromEnv, systemAllowed, unnamedLaunchpad } from "../core/guard.js";
+import { chromeTabs, disconnectChrome, extensionMode } from "../surfaces/browser/chrome.js";
+import { allowedOrigins, classify, isLaunchpadUrl, originAllowed, tabSigns } from "../surfaces/browser/classify.js";
+import { STORE_URL } from "../surfaces/browser/extension/native.js";
+import { inspectAddress } from "../surfaces/browser/inspect.js";
+import { browserMode, chromeHeadless, INSTALL_BROWSER, sapWindowStatus } from "../surfaces/browser/launch.js";
+import { ORIGIN, originOf, type Policy, policyFromEnv, systemAllowed, unnamedLaunchpad } from "../guard/guard.js";
 import { type DoctorCheck, NotOpenYet, type SessionInfo, type Surface } from "../core/types.js";
-import { isLogonScreen } from "../core/words.js";
-import { fioriSurface } from "../fiori/index.js";
-import { sapguiSurface } from "../sapgui/index.js";
-import { webguiSurface } from "../webgui/index.js";
-import { webdynproSurface } from "../webdynpro/index.js";
+import { isLogonScreen } from "../guard/words.js";
+import { fioriSurface } from "../surfaces/fiori/index.js";
+import { sapguiSurface } from "../surfaces/sapgui/index.js";
+import { webguiSurface } from "../surfaces/webgui/index.js";
+import { webdynproSurface } from "../surfaces/webdynpro/index.js";
 import { type Style, style } from "./style.js";
 
 type Env = Record<string, string | undefined>;
@@ -62,8 +62,8 @@ const READ_TIMEOUT_MS = 20_000;
 const MAX_READS = 4;
 
 /**
- * Checks that say the server does not reach the browser or SAP GUI at all (src/browser/chrome.ts,
- * src/browser/extension/index.ts, src/sapgui/index.ts): when one failed, the route is at installed
+ * Checks that say the server does not reach the browser or SAP GUI at all (src/surfaces/browser/chrome.ts,
+ * src/surfaces/browser/extension/index.ts, src/surfaces/sapgui/index.ts): when one failed, the route is at installed
  * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
  */
 const REACH_CHECKS = new Set(["Browser", "Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);
@@ -341,7 +341,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
     let view: string;
     let fresh = info;
     try {
-      // As the agent's first look goes (core/registry.ts): open the session, check it is still there, read it.
+      // As the agent's first look goes (session/registry.ts): open the session, check it is still there, read it.
       const driver = await within(surface.open(info), READ_TIMEOUT_MS, info.where);
       try {
         fresh = await within(driver.refresh(), READ_TIMEOUT_MS, info.where);
@@ -351,7 +351,7 @@ export async function probeRoute(route: RouteId, surfaces: Surface[], o: ProbeOp
       }
     } catch (e) {
       const message = (e as Error).message;
-      // A launchpad whose logon expired says so (fiori/session.ts FIORI_LOGGED_OFF): the user logs on again.
+      // A launchpad whose logon expired says so (surfaces/fiori/session.ts FIORI_LOGGED_OFF): the user logs on again.
       if (/not logged on to SAP any more/.test(message)) logon ??= { info, ended: true };
       else unread ??= { info, why: firstSentence(message) };
       continue;

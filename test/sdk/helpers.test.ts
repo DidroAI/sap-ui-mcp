@@ -1,8 +1,8 @@
 /** The SDK helpers that code made from recordings uses: step, at, popup, button, save, dismissInfo, capture. */
 import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
-import { parseTest } from "../../src/screen/format.js";
-import { parseScreen } from "../../src/screen/screen.js";
+import { parseTest } from "../../src/view/format.js";
+import { parseScreen } from "../../src/view/screen.js";
 import { connect, expect, ExpectError, findButton, isAt, Refused } from "../../src/sdk/index.js";
 import { FakeSap } from "../helpers/record-fakes.js";
 import { tempDirs } from "../helpers/tmp.js";

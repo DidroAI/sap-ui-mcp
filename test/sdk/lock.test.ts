@@ -3,7 +3,7 @@ import { describe, expect as bunExpect, test } from "bun:test";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ActionError } from "../../src/core/types.js";
-import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/screen/format.js";
+import { FORMAT, parseTest, type SapTest, serializeTest } from "../../src/view/format.js";
 import { connect, Drift, expect, identity, lockPathFor, parseLock, type ReplayDrift, runVerified, type Sap } from "../../src/sdk/index.js";
 import { configFor } from "../../src/runner/config.js";
 import { runTests } from "../../src/runner/run.js";

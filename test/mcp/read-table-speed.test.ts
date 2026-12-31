@@ -9,8 +9,8 @@
 import { describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
-import { maskerFromEnv, resetMasker } from "../../src/core/mask.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
+import { maskerFromEnv, resetMasker } from "../../src/mask/mask.js";
 import { ANSWER_BY_MS } from "../../src/mcp/read-table.js";
 import { createServer } from "../../src/mcp/server.js";
 import { companies, type FakeTable, FakeSe16n } from "../helpers/se16n-fake.js";

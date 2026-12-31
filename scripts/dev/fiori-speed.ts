@@ -10,9 +10,9 @@
  */
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { policyFromEnv } from "../../src/core/guard.js";
+import { policyFromEnv } from "../../src/guard/guard.js";
 import type { SessionInfo } from "../../src/core/types.js";
-import { FioriDriver } from "../../src/fiori/driver.js";
+import { FioriDriver } from "../../src/surfaces/fiori/driver.js";
 import { createServer } from "../../src/mcp/server.js";
 import { surfaceOf } from "../../test/contract/contract.js";
 import { FioriWorld } from "../../test/contract/methods/fiori.js";

@@ -11,9 +11,9 @@
  * Nothing here runs anything: the result is a file, and its replay goes
  * through the guard like every other.
  */
-import { normalizeAction } from "../core/action.js";
-import { entryCode } from "../sapgui/assess.js";
-import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "../screen/format.js";
+import { normalizeAction } from "../guard/action.js";
+import { entryCode } from "../surfaces/sapgui/assess.js";
+import { FORMAT, parseTest, type Capture, type Check, type SapTest, type Step, serializeTest } from "../view/format.js";
 import { lastSegment } from "../core/ids.js";
 import { isSave } from "./tidy.js";
 
@@ -240,7 +240,7 @@ const DROP_ID_PREFIX = /^\/app\/con\[\d+\]\/ses\[\d+\]\//i;
 const OKCODE_FIELD = /^wnd\[\d+\]\/tbar\[0\]\/okcd$/i;
 const ENTER_BUTTON = /^wnd\[\d+\]\/tbar\[0\]\/btn\[0\]$/i;
 const WINDOW = /^wnd\[\d+\]$/i;
-/** A password field: its id starts with "pwd" (as sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
+/** A password field: its id starts with "pwd" (as surfaces/sapgui/index.ts tells one; `pwd/NS/FIELD` too). */
 const PASSWORD_ID = /(^|\/)pwd[^/]*$/i;
 /** A cell of a table control or a classic list: what a button or a key after it does depends on the row the cursor is on. */
 const ROW_CELL = /\[\d+,\d+\]$/;
@@ -292,7 +292,7 @@ function lineName(code: string): string {
  * The test a recorder's `.vbs` holds. `at`: when it was recorded (the file's time). Throws VbsImportError with the
  * line number for a line that cannot be mapped.
  *
- * `recorded`: the script SAP GUI just wrote for a person recording (sapgui/person.ts), deleted since: nobody can
+ * `recorded`: the script SAP GUI just wrote for a person recording (surfaces/sapgui/person.ts), deleted since: nobody can
  * correct it and import again, so nothing stops the import. A line that cannot be mapped is a step `unmapped`, where
  * a replay stops; a password line is dropped with a note on the step after it; a grid's scrolling is no step. The
  * cursor on a row is kept: a "focus" step before the step that acts there.

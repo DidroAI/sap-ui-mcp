@@ -34,15 +34,15 @@
  * written in. Nothing is saved; the person decides.
  */
 import { z } from "zod";
-import { actionText, normalizeAction, type NormalizedAction } from "../core/action.js";
-import { okcodeKind } from "../core/guard.js";
-import { safeWord } from "../core/words.js";
+import { actionText, normalizeAction, type NormalizedAction } from "../guard/action.js";
+import { okcodeKind } from "../guard/guard.js";
+import { safeWord } from "../guard/words.js";
 import { ActionError, type Assessment, type Driver, NotRun } from "../core/types.js";
-import { vkeyNumber } from "../sapgui/keys.js";
+import { vkeyNumber } from "../core/sapgui-keys.js";
 import { lostAnswer } from "../act/batch.js";
 import { captureValue } from "./checks.js";
-import { type Capture, fill, parametriseStep, type SapTest, type Step } from "../screen/format.js";
-import { dialogOf, locate, type ParsedScreen, refOf, savedMessage, stillWorking } from "../screen/screen.js";
+import { type Capture, fill, parametriseStep, type SapTest, type Step } from "../view/format.js";
+import { dialogOf, locate, type ParsedScreen, refOf, savedMessage, stillWorking } from "../view/screen.js";
 
 export const MAX_REPAIR_ACTIONS = 4;
 
@@ -179,7 +179,7 @@ const deedOf = (action: NormalizedAction, screen: ParsedScreen | undefined): str
   return JSON.stringify([popup ?? "", action.do, action.do === "key" ? (vkeyNumber(action.key ?? action.value) ?? action.key) : (action.id ?? action.value ?? "")]);
 };
 
-/** The driver's error says that nothing of the action was sent: its control is not there (webgui/controls.ts noControlAct), SAP GUI has its key off, or the screen moved before it. */
+/** The driver's error says that nothing of the action was sent: its control is not there (surfaces/webgui/controls.ts noControlAct), SAP GUI has its key off, or the screen moved before it. */
 export const nothingWasSent = (e: unknown): boolean => e instanceof NotRun || (e instanceof ActionError && (/^no control\b/i.test(e.message) || /virtual key is not enabled/i.test(e.message)));
 
 /** What is kept of a step's write from one run to the next (replay.ts SentStep). */

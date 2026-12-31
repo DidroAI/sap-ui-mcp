@@ -1,10 +1,10 @@
 /**
- * The word tables of core/words.ts: the words that write (commit), that only move or show (safe), that act beyond the
+ * The word tables of guard/words.ts: the words that write (commit), that only move or show (safe), that act beyond the
  * screen, function codes and what an entry in the command field is, the logon screen, what a popup or a menu is about,
  * and an ISO date in the user's date format. Each surface reads its labels through these tables.
  */
 import { describe, expect, test } from "bun:test";
-import { actWord, commitBesides, commitCode, commitWord, discardsInput, displayTitle, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, listTitle, okcodeKind, okcodeStart, plainText, safeCode, safeWord } from "../../src/core/words.js";
+import { actWord, commitBesides, commitCode, commitWord, discardsInput, displayTitle, endsLogon, isGotoMenu, isoDateAs, isLogonScreen, languageCode, languageCovered, listTitle, okcodeKind, okcodeStart, plainText, safeCode, safeWord } from "../../src/guard/words.js";
 
 describe("words: commit", () => {
   test("verbs that write, in seven languages", () => {

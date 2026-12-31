@@ -9,16 +9,16 @@
  *
  * Built only from what the run already holds (the result and its trace): it
  * reads nothing from SAP and runs nothing. Every file goes through
- * writeErrorContext, where SAP_MASK_FIELDS applies (core/mask.ts).
+ * writeErrorContext, where SAP_MASK_FIELDS applies (mask/mask.ts).
  */
 import { rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { atomicWrite } from "../core/files.js";
-import { masker } from "../core/mask.js";
-import type { SapTest } from "../screen/format.js";
+import { masker } from "../mask/mask.js";
+import type { SapTest } from "../view/format.js";
 import type { ReplayResult } from "../record/replay.js";
-import { locate, parseScreen } from "../screen/screen.js";
-import { literal } from "../screen/code.js";
+import { locate, parseScreen } from "../view/screen.js";
+import { literal } from "../view/code.js";
 import { refText } from "../sdk/lock.js";
 import { screenLabel, stepCode } from "../trace/summary.js";
 import type { TestResult } from "./run.js";
@@ -105,7 +105,7 @@ export const TYPED_SHOWN = "…";
 const FIORI_COMPACT = /^(?:[+~=-] )?\s*(?:POPUP )?[A-Za-z][\w.]* #(\S+)(.*)$/;
 
 /**
- * Does the control `id` names show `v` on the screen, on its own line? The control a replay acts on (screen/screen.ts
+ * Does the control `id` names show `v` on the screen, on its own line? The control a replay acts on (view/screen.ts
  * locate: SAP GUI, Web GUI, DIAG, Web Dynpro, Fiori's full view), else the line of Fiori's compact view whose handle
  * is the id or its tail after "--" or "::". Another field with the same value, or the "[1]" of tbar[1], is not it.
  */

@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readdir, writeFile, mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { renderLibraryHtml, scanLibrary, type LibraryEntry } from "../../src/cli/library.js";
-import { FORMAT, serializeTest } from "../../src/screen/format.js";
+import { FORMAT, serializeTest } from "../../src/view/format.js";
 import { testCommand } from "../../src/runner/cli.js";
 import { readTestReceipt, testReceiptsDir } from "../../src/runner/test-receipts.js";
 import { FakeSap } from "../helpers/record-fakes.js";

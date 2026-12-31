@@ -9,8 +9,8 @@
  */
 import type { Action, Assessment, Driver, SessionInfo, Surface, SurfaceName } from "../../src/core/types.js";
 import { ActionError } from "../../src/core/types.js";
-import { vkeyNumber } from "../../src/sapgui/keys.js";
-import { nothingSent } from "../../src/webgui/keys.js";
+import { vkeyNumber } from "../../src/core/sapgui-keys.js";
+import { nothingSent } from "../../src/surfaces/webgui/keys.js";
 
 /** What the fake's screenshot holds: the PNG signature, then "png". The trace page inlines only files that start as an image. */
 export const FAKE_PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from("png")]);

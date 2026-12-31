@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { installNativeHost } from "../../src/browser/extension/native.js";
+import { installNativeHost } from "../../src/surfaces/browser/extension/native.js";
 import { bundledExtensionDir, extensionCommand } from "../../src/cli/extension.js";
 
 // Every test gets its own home and config folder: nothing here touches the real

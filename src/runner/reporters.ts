@@ -8,14 +8,14 @@
  *
  * junit, json and html write a file (`outputFile`, default in outputDir).
  */
-import { masker } from "../core/mask.js";
+import { masker } from "../mask/mask.js";
 import { renderTraceHtml, type TraceFailure } from "../trace/html.js";
 import { atomicWrite } from "../core/files.js";
 import { realpathSync } from "node:fs";
 import { mkdir, readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseTest } from "../screen/format.js";
+import { parseTest } from "../view/format.js";
 import { xml } from "../record/replay.js";
 import type { ReporterName, ReporterOptions, ResolvedConfig } from "./config.js";
 import type { RunResult, Status, TestResult } from "./run.js";
@@ -268,7 +268,7 @@ async function write(path: string, text: string): Promise<string> {
  */
 export function reporters(config: ResolvedConfig, ctx: ReportContext = {}): Reporter[] {
   const print = ctx.print ?? ((l: string) => console.log(l));
-  // SAP_MASK_FIELDS: errors, captured outputs and screens quoted in a report hide the listed values (core/mask.ts).
+  // SAP_MASK_FIELDS: errors, captured outputs and screens quoted in a report hide the listed values (mask/mask.ts).
   const masked = (run: RunResult): RunResult => (masker().on ? { ...run, tests: masker().json(run.tests) } : run);
   return config.reporter.map(([kind, opts]: [ReporterName, ReporterOptions]): Reporter => {
     if (kind === "list") return { onTestEnd: (r) => print(masker().text(listLine(r))), onEnd: async (run) => (print(listSummary(masked(run))), []) };

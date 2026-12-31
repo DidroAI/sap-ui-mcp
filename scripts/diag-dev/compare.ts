@@ -12,14 +12,14 @@
  *
  *   bun scripts/diag-dev/compare.ts <capture.bin> <ranges.json> [base-ref]
  *
- * The base decoder is taken with `git archive <base-ref> src/diag` into a
+ * The base decoder is taken with `git archive <base-ref> src/surfaces/diag/decoder` into a
  * temporary folder, so the working tree is not touched.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import * as mine from "../../src/diag/index.js";
+import * as mine from "../../src/surfaces/diag/decoder/index.js";
 
 const [capture, rangesFile, baseRef = "main"] = process.argv.slice(2);
 if (!capture || !rangesFile) {
@@ -98,9 +98,9 @@ let before: Out;
 let after: Out;
 // The temporary folder goes, whatever fails (an unknown base-ref, a decoder that throws).
 try {
-  const tar = execFileSync("git", ["-C", root, "archive", baseRef, "src/diag"]);
+  const tar = execFileSync("git", ["-C", root, "archive", baseRef, "src/surfaces/diag/decoder"]);
   execFileSync("tar", ["-x", "-C", dir], { input: tar });
-  const base = (await import(join(dir, "src/diag/index.ts"))) as Diag;
+  const base = (await import(join(dir, "src/surfaces/diag/decoder/index.ts"))) as Diag;
   before = replay(base);
   after = replay(mine);
 } finally {

@@ -27,9 +27,9 @@ import { z } from "zod";
 import { privateDir } from "../core/local.js";
 import { updateFileExclusive } from "../core/file-update.js";
 import { readRegular } from "../core/files.js";
-import { masker } from "../core/mask.js";
-import { slug } from "../screen/format.js";
-import type { SapTest } from "../screen/format.js";
+import { masker } from "../mask/mask.js";
+import { slug } from "../view/format.js";
+import type { SapTest } from "../view/format.js";
 import type { ReplayResult } from "./replay.js";
 
 const run = z.object({
