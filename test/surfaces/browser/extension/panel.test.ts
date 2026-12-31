@@ -1,5 +1,5 @@
 /**
- * The side panel as a person uses it (extension/panel.js, and the parts of background.js it reads), a
+ * The side panel as a person uses it (extension/panel.js, and the parts of the service worker it reads), a
  * function at a time: the status and the recording box are drawn every second, and only what changed is
  * written (a button keeps the keyboard focus; a live region is not read again); a note says what went wrong
  * in the user's words, not the agent's; one state request at a time; the steps it shows; an open form that
@@ -8,11 +8,12 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { workerSource } from "../../../helpers/extension-worker.js";
 
 const dir = resolve(import.meta.dir, "../../../../extension");
 const js = readFileSync(resolve(dir, "panel.js"), "utf8");
 const css = readFileSync(resolve(dir, "panel.css"), "utf8");
-const bg = readFileSync(resolve(dir, "background.js"), "utf8");
+const bg = workerSource();
 
 /** The source from `from` to the end of the function `fn` (a top-level function ends at "\n}\n"). */
 function slice(from: string, fn: string): string {
@@ -280,7 +281,7 @@ describe("the panel's notes", () => {
 // gone from the server, so a step in any other state (an older server's `waiting` or `declined`)
 // is never recorded: shown as a plain row, it would say a save ran that did not.
 
-/** background.js's onServerNote, run on its own with a stand-in for chrome.storage.session. */
+/** The worker's onServerNote, run on its own with a stand-in for chrome.storage.session. */
 function notes() {
   const start = bg.indexOf("function onServerNote(");
   const fn = bg.slice(start, bg.indexOf("\n}\n", start) + 2);

@@ -54,7 +54,7 @@ export interface ExtensionTab {
   openerTabId?: number;
 }
 
-/** A SAP system registered in the extension, as the server sees it (extension/background.js, systemsForServer). */
+/** A SAP system registered in the extension, as the server sees it (extension/worker/requests.js, systemsForServer). */
 export interface ExtensionSystem {
   id: string;
   name: string;

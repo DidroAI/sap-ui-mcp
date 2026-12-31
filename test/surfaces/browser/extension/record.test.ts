@@ -25,6 +25,7 @@ import { createServer } from "../../../../src/mcp/server.js";
 import { PersonWatch, type Post } from "../../../../src/surfaces/webgui/observe.js";
 import { CODE, FakeExtension, type Msg } from "../../../helpers/extension-fake.js";
 import { FakeSap } from "../../../helpers/record-fakes.js";
+import { swapInWorker, workerSource } from "../../../helpers/extension-worker.js";
 
 const ext = resolve(import.meta.dir, "../../../../extension");
 const record = (await import(resolve(ext, "record.js"))) as {
@@ -78,7 +79,7 @@ describe("the extension asks, the server answers", () => {
   });
 
   test("the extension asks only what the server's hello says it answers: an older server fails at once", async () => {
-    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    const bg = workerSource();
     const fn = (name: string) => {
       const start = bg.search(new RegExp(`^(async )?function ${name}\\(`, "m"));
       return bg.slice(start, bg.indexOf("\n}\n", start) + 2);
@@ -235,7 +236,7 @@ describe("recordingDisabled", () => {
   test("in the schema, read from managed storage, and checked on Start before the panel asks the server", () => {
     const schema = JSON.parse(readFileSync(resolve(ext, "managed_schema.json"), "utf8"));
     expect(schema.properties.recordingDisabled.type).toBe("boolean");
-    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    const bg = workerSource();
     expect(bg).toContain("recordingDisabled: managed.recordingDisabled === true,");
     const handler = bg.slice(bg.indexOf('case "record": {'), bg.indexOf("case \"clearActivity\":"));
     expect(handler.indexOf("throw new Error(RECORDING_OFF)")).toBeGreaterThan(0);
@@ -594,7 +595,7 @@ describe("the side panel", () => {
     // Add checks sends the ticked boxes for the recording the Stop named.
     expect(panel).toContain('send({ cmd: "record", action, name: recordProposed.name, accept })');
     expect(panel).toContain('send({ cmd: "record", action, tabId: activeTabId, ...(name ? { name } : {}) })');
-    const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+    const bg = workerSource();
     expect(bg).toContain('if (m.type === "recording") return noteRecording(recordingOf(m), conn);');
     expect(bg).toMatch(/setBadgeText\(\{ text: on \? "REC" : "" \}\)/);
     // The server gone, its recording is gone: no badge left behind.
@@ -651,11 +652,8 @@ describe.skipIf(!exe)("Start and Stop recording in Chromium", () => {
 
     const ext = join(dir, "ext");
     cpSync(resolve(import.meta.dir, "../../../../extension"), ext, { recursive: true });
-    const bg = readFileSync(join(ext, "background.js"), "utf8");
-    const read = "return (await chrome.storage.managed.get(null)) || {};";
-    if (!bg.includes(read)) throw new Error("getManaged() changed: update this test's stand-in policy");
     const policy = { pairingCode: CODE, port: relay.port, allowedOrigins: ["http://127.0.0.1/*"] };
-    writeFileSync(join(ext, "background.js"), bg.replace(read, `return { ...${JSON.stringify(policy)}, ...(globalThis.testPolicy || {}) };`));
+    swapInWorker(ext, "return (await chrome.storage.managed.get(null)) || {};", `return { ...${JSON.stringify(policy)}, ...(globalThis.testPolicy || {}) };`);
 
     context = await chromium.launchPersistentContext(join(dir, "profile"), {
       executablePath: exe ?? "",

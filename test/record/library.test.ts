@@ -17,6 +17,7 @@ import { esc } from "../../src/trace/html.js";
 import type { ReplayResult } from "../../src/record/replay.js";
 import { tempDirs } from "../helpers/tmp.js";
 import { Masker, masker, resetMasker, setMasker } from "../../src/mask/mask.js";
+import { workerSource } from "../helpers/extension-worker.js";
 
 const tmp = tempDirs();
 
@@ -437,7 +438,7 @@ const ext = resolve(import.meta.dir, "../../extension");
 const record = (await import(resolve(ext, "record.js"))) as {
   recordView(s: unknown, said?: string, proposed?: { name: string; checks: { n: number; text: string }[] } | null, library?: boolean): { hidden: boolean; on: boolean; name: boolean; library: boolean; button: { action: string; disabled: boolean } | null; checks?: { n: number; text: string }[] };
 };
-const bg = readFileSync(resolve(ext, "background.js"), "utf8");
+const bg = workerSource();
 const from = bg.indexOf("function libraryUrl(");
 const libraryUrl = new Function(`${bg.slice(from, bg.indexOf("\n}\n", from) + 3)}\nreturn libraryUrl;`)() as (u: unknown) => string;
 

@@ -18,6 +18,7 @@ import { inflateRawSync } from "node:zlib";
 import { type BrowserContext, chromium, type Page } from "playwright-core";
 import { ExtensionRelay, type PanelRecordRequest } from "../../../../src/surfaces/browser/extension/relay.js";
 import { CODE } from "../../../helpers/extension-fake.js";
+import { workerFiles } from "../../../helpers/extension-worker.js";
 
 const root = resolve(import.meta.dir, "../../../..");
 const WEBGUI = "/sap/bc/gui/sap/its/webgui";
@@ -62,7 +63,7 @@ describe("the store zip holds the record button", () => {
     const dir = mkdtempSync(join(tmpdir(), "sap-store-zip-"));
     try {
       const names = unzip(packStoreZip(dir), join(dir, "store"));
-      for (const f of ["manifest.json", "background.js", "panel.html", "panel.js", "record.js"]) expect(names).toContain(f);
+      for (const f of ["manifest.json", "background.js", "panel.html", "panel.js", "record.js", ...workerFiles()]) expect(names).toContain(f);
       for (const f of ["STORE.md", "REVIEW.md", "PROTOCOL.md", "README.md"]) expect(names).not.toContain(f);
       const manifest = JSON.parse(readFileSync(join(dir, "store", "manifest.json"), "utf8"));
       expect(manifest.key).toBeUndefined();

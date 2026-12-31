@@ -25,7 +25,7 @@ is the contract both sides implement; change both together.
     Without it (another user's copy on a shared host, any other program):
     `{"server":"sap-ui-automation","version"}` only.
   - Any other path or plain HTTP: 404. `GET /json/version` is NOT served.
-- **Extension** (service worker `background.js`): tries every port of the range
+- **Extension** (service worker `background.js`, with `worker/`): tries every port of the range
   at once (or the one port set in its options), connects to each relay that
   answers and authenticates, then executes each relay's requests with
   `chrome.debugger` on allowed tabs only.

@@ -11,13 +11,14 @@
  * Runs when SAP_TEST_CHROME names a Chromium binary.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
 import { EXTENSION_IDS } from "../../../../src/surfaces/browser/extension/native.js";
 import { ExtensionRelay } from "../../../../src/surfaces/browser/extension/relay.js";
+import { swapInWorker } from "../../../helpers/extension-worker.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 declare const chrome: { tabs: { query(q: Record<string, unknown>): Promise<{ id: number; url?: string }[]> } };
@@ -56,11 +57,8 @@ describe.skipIf(!exe)("a site shared by IT's policy, without Chrome's grant", ()
     // No host permission at all: the site is shared by the policy alone.
     const ext = join(dir, "ext");
     cpSync(resolve(import.meta.dir, "../../../../extension"), ext, { recursive: true });
-    const bg = readFileSync(join(ext, "background.js"), "utf8");
-    const read = "return (await chrome.storage.managed.get(null)) || {};";
-    if (!bg.includes(read)) throw new Error("getManaged() changed: update this test's stand-in policy");
     const policy = { pairingCode: CODE, port: relay.port, allowedOrigins: ["http://127.0.0.1/*"] };
-    writeFileSync(join(ext, "background.js"), bg.replace(read, `return ${JSON.stringify(policy)};`));
+    swapInWorker(ext, "return (await chrome.storage.managed.get(null)) || {};", `return ${JSON.stringify(policy)};`);
 
     context = await chromium.launchPersistentContext(join(dir, "profile"), {
       executablePath: exe ?? "",

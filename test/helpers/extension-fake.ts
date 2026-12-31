@@ -143,7 +143,7 @@ export class FakeExtension {
       else throw new Error(`unknown ${req.type}`);
       this.client.send({ id: req.id, result });
     } catch (e) {
-      // As the extension answers (background.js errorOf): a reason (other_copy) and the copy that holds the tab, when it says.
+      // As the extension answers (extension/worker/util.js errorOf): a reason (other_copy) and the copy that holds the tab, when it says.
       const { reason, copy } = e as { reason?: string; copy?: number };
       this.client.send({ id: req.id, error: { message: (e as Error).message, code: (e as { code?: number }).code ?? -32000, ...(reason ? { reason } : {}), ...(copy ? { copy } : {}) } });
     }

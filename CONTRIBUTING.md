@@ -96,7 +96,7 @@ in `surfacesFromEnv`.
 | `src/session/` | the registry of sessions, SAP's own help, a session that stopped answering |
 | `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
 | `src/surfaces/index.ts` | which surfaces run on this machine |
-| `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
+| `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension (its service worker: `background.js` and `worker/`, a file per topic) and its helper |
 | `src/surfaces/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
 | `src/surfaces/diag/`, `src/surfaces/diag/decoder/` | SAP GUI without scripting: the local SAProuter and input through PowerShell; the DIAG decoder, which works without the rest |
 | `src/surfaces/webgui/`, `src/surfaces/webdynpro/`, `src/surfaces/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself. Web GUI: `reader.ts` reads, `act.ts` acts, with one file for each kind of action in `actions/` |

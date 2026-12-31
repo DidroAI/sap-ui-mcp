@@ -26,6 +26,8 @@ without it they are skipped. PowerShell scripts are parse-checked on Windows onl
 - `src/surfaces/`: one folder each, `src/surfaces/sapgui`, `src/surfaces/webgui`, `src/surfaces/webdynpro`,
   `src/surfaces/fiori`; `src/surfaces/browser`: Chrome and the extension for the last three; `src/surfaces/diag`
   (with `src/surfaces/diag/decoder`): SAP GUI read from its network traffic (DIAG).
+- `extension/`: the Chrome extension, no build step; `background.js` is its service worker, with a file per topic in
+  `extension/worker/`. `native-host/`: its helper.
 - A folder imports only from the folders listed for it in `test/repo/import-cycles.test.ts`, lowest first: core, mask,
   guard, view, session, act, surfaces, record, sdk, runner, mcp, cli. What two folders need goes into one below both.
 - `test/`: a folder per module, as in `src/` (plus `contract`, `repo`); shared fakes in
