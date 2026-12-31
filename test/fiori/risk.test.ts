@@ -820,6 +820,81 @@ describe("review round 3, verifier: allow lists that fail closed", () => {
     expect(assessControl({ type: "sap.m.StandardListItem", id: "z--it", text: "Order", ...box("", "", { kind: "sap.m.ViewSettingsDialog" }) }, EN).risk).toBe("navigate");
   });
 
+  test("Close beside a Cancel or No is judged as the dialog's OK; its Cancel or No still declines", () => {
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    const press = normalizeAction({ do: "press", id: "z--b" });
+    const ruled = (f: ControlFacts, ctx = EN): [string, boolean] => {
+      const a = assessAction(press, f, ctx);
+      return [a.risk, decide(off, press, a).run];
+    };
+    const REFUSED: [string, boolean] = ["commit", false];
+    const RUNS: [string, boolean] = ["navigate", true];
+    const order = (buttons: string[], more: Partial<NonNullable<ControlFacts["dialog"]>> = {}, type?: string) => box("Close Order", "Close order 4711? It can no longer be changed.", { buttons, ...more }, type);
+    // Both ways, in every language of the word table, whatever the button's type.
+    for (const [close, cancel, language] of [
+      ["Close", "Cancel", "en-US"],
+      ["Close", "No", "en-US"],
+      ["Exit", "Cancel", "en-US"],
+      ["Schließen", "Abbrechen", "de-DE"],
+      ["Beenden", "Nein", "de-DE"],
+      ["Fermer", "Annuler", "fr-FR"],
+      ["Fermer", "Non", "fr-FR"],
+      ["Cerrar", "Cancelar", "es-ES"],
+      ["Cerrar", "No", "es-ES"],
+      ["Close", "Abbrechen", "en-US"],
+    ] as const)
+      for (const buttonType of ["Default", "Emphasized"])
+        for (const buttons of [[close, cancel], [cancel, close], ["Details", close, cancel]]) {
+          expect([close, buttons, buttonType, ruled(button(close, { buttonType, ...order(buttons) }), { language })]).toEqual([close, buttons, buttonType, REFUSED]);
+          expect([cancel, buttons, buttonType, ruled(button(cancel, { buttonType, ...order(buttons) }), { language })]).toEqual([cancel, buttons, buttonType, RUNS]);
+        }
+    // A message box, a popover, a dialog that states instead of asking, a handler named for it, and an id an app gave it.
+    const both = ["Close", "Cancel"];
+    for (const f of [
+      button("Close", order(both, { icon: "question-mark" }, "sap.m.MessageBox")),
+      button("Close", order(both, {}, "sap.m.Popover")),
+      button("Close", box("Order 4711", "The order will be completed.", { buttons: both })),
+      button("Close", { handlers: ["onConfirmClose"], ...order(both, { asks: true }) }),
+      button("Close", { id: "app--close", ...order(both) }),
+      button("Close", { id: "app--back", handlers: ["onConfirmClose"], ...order(both) }),
+      // The buttons of a popover's content are not listed: the end of its text says them.
+      button("Close", box("", "Close order 4711? Close Cancel", { buttonCount: 2 }, "sap.m.Popover")),
+      button("Close", box("", "Close order 4711? No Close", { buttonCount: 2 }, "sap.m.Popover")),
+    ])
+      expect([f.id, f.dialog?.type, ruled(f)]).toEqual([f.id, f.dialog?.type, REFUSED]);
+    expect(ruled(button("Cancel", { id: "app--cancel", ...order(both) }))).toEqual(RUNS);
+    // Language the word table does not cover: an app's own "--close" does not decide there either.
+    expect(ruled(button("Chiudi", { id: "app--close", ...order(["Chiudi", "Annulla"]) }), { language: "it-IT" })).toEqual(REFUSED);
+    expect(ruled(button("Annulla", { id: "app--cancel", ...order(["Chiudi", "Annulla"]) }), { language: "it-IT" })).toEqual(RUNS);
+    // Enter presses the emphasized Close; the refusal names the way out.
+    const enter = normalizeAction({ do: "key", key: "Enter" });
+    const asked = button("Close", { buttonType: "Emphasized", ...order(both) });
+    expect(decide(off, enter, assessAction(enter, undefined, { ...EN, dialogDefault: asked })).run).toBe(false);
+    expect(assessControl(asked, EN).reason).toContain("press its Cancel or No, or key Escape");
+
+    // Close still declines or only closes: the only button, no Cancel or No beside it (or none shown), a value help,
+    // a settings dialog, no dialog at all.
+    for (const [name, f] of [
+      ["only button", button("Close", { buttonType: "Emphasized", ...box("Error", "Order 4711 is locked.", { icon: "error", buttons: ["Close"] }, "sap.m.MessageBox") })],
+      ["only button of a warning", button("Close", { buttonType: "Emphasized", ...box("Warning", "Order 4711 is locked.", { icon: "alert", buttons: ["Close"] }, "sap.m.MessageBox") })],
+      ["beside a harmless button", button("Close", box("Details", "Order 4711", { buttons: ["Show Log", "Close"] }))],
+      ["beside a Save", button("Close", box("Note", "Order 4711", { buttons: ["Save", "Close"] }))],
+      ["a Cancel that is not shown", button("Close", box("Note", "Order 4711 Close", { buttons: ["Save", "Cancel", "Close"], hidden: [0, 1] }))],
+      ["value help", button("Close", { inValueHelp: true, ...box("Customer", "Items (3)", { buttons: both }) })],
+      ["view settings by class", button("Close", box("", "", { buttons: both, kind: "sap.m.ViewSettingsDialog" }))],
+      ["settings by title", button("Close", { buttonType: "Emphasized", ...box("Columns", "Columns Close Cancel", { buttons: both }) })],
+      ["popover without a Cancel", button("Close", box("", "Order 4711 is blocked. Close", { buttonCount: 1 }, "sap.m.Popover"))],
+      ["a Close that is no button of the dialog's own", button("Close", box("Items", "Items", { buttons: ["OK", "Cancel"] }))],
+      ["no dialog", button("Close", { id: "app--close" })],
+    ] as [string, ControlFacts][])
+      expect([name, decide(off, press, assessAction(press, f, EN)).run]).toEqual([name, true]);
+    // Leaving a page with unsaved input: as its OK, only where the dialog says nothing else.
+    const leave = (text: string, more: Partial<ControlFacts> = {}) => ruled(button("Close", { ...more, ...box("Warning", `Warning ${text} Close Cancel`, { buttons: both }) }));
+    expect(leave("Your entries will be lost when you leave this page.")).toEqual(RUNS);
+    expect(leave("Your entries will be lost when you leave this page. The task will be reassigned.")).toEqual(REFUSED);
+    expect(leave("Your entries will be lost when you leave this page.", { handlers: ["onTransferStock"] })).toEqual(REFUSED);
+  });
+
   test("dialogs known to be safe: a one-button message box, a settings dialog by its class or title", () => {
     expect(assessControl(button("OK", box("Alert", "Order 4711 is locked.", { buttons: ["OK"] }, "sap.m.MessageBox")), EN).risk).toBe("navigate");
     for (const t of ["View Settings", "Select Columns", "Columns", "Group", "Define Conditions", "Table Settings", "Personalization"])

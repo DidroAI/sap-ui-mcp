@@ -17,8 +17,9 @@
  * is safe by its id alone. OK, Continue, Yes or any other button of a dialog,
  * a message box or a popover is a commit unless the dialog is known to be safe
  * (a message that only tells, with one button; a value help; a filter, sort or
- * layout dialog) or the button declines (No, Cancel, Close), whatever its text
- * asks or says. "Close" is safe only with what names a part of the screen
+ * layout dialog) or the button declines (No, Cancel; Close where the dialog has
+ * no No or Cancel beside it), whatever its text asks or says. "Close" is safe
+ * only with what names a part of the screen
  * ("Close Dialog", not "Close Previous Period"); a link's press handler only
  * moves when its name says so word for word ("onNavToDetail", not "onReopen",
  * "onPayLinkPress" or a handler with no name), names only the link's own text
@@ -188,6 +189,27 @@ const agrees = (f: ControlFacts, ctx: RuleContext) => /^ok$/i.test(f.text.trim()
 /** No, Cancel, Back, Close, Help, Show Details: the button declines what a dialog asks, or only shows more of it. */
 const DECLINES = new Set(["no", "cancel", "back", "exit", "help", "display"]);
 const declines = (f: ControlFacts, ctx: RuleContext) => DECLINES.has(safeWord(ctx.language, f.text) ?? "") && safeText(f, ctx);
+/** "Close" or "Exit" and no more than a part of the screen, in any language the rules know, whatever the page's language. */
+const closeLabel = (text: string) => (exitWord(text) !== undefined ? closesView(text) : /^(?:fechar|chiudi|sluiten)$/iu.test(text.trim()));
+/** A Cancel or a No, in any language the rules know, whatever the page's language. */
+const cancelLabel = (text: string) => /^(?:annulla|annuleren|não|nee)$/iu.test(text.trim()) || ["no", "cancel"].includes(safeWord("en", text) ?? "");
+/**
+ * Close is what its dialog asks about: another button the dialog shows is a Cancel or a No, so Close does not decline
+ * ("Close order 4711?" Close, Cancel). It is judged as the dialog's OK. Not in a value help or a settings dialog, nor a
+ * Close that is no button of the dialog's own. Where the reader could not list the buttons (a popover's, in its content),
+ * the end of its text says them.
+ */
+const closeActs = (f: ControlFacts, ctx: RuleContext) => {
+  const d = f.dialog;
+  if (!d || !BUTTON_LIKE.test(f.type) || isLink(f) || !closeLabel(f.text) || safeDialog(f, ctx)) return false;
+  if (!DIALOG_LIKE.test(d.type) && !asks(f, ctx)) return false;
+  if (d.buttons) return (d.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && d.buttons.some((b, i) => !d.hidden?.includes(i) && cancelLabel(b));
+  const own = f.text.trim();
+  const said = bodyOf(d).trim();
+  const beside = said.endsWith(own) ? said.slice(0, -own.length).trim() : said;
+  const last = /[\p{L}\p{N}]+$/u.exec(beside)?.[0] ?? "";
+  return said.includes(own) && cancelLabel(last);
+};
 const isLink = (f: ControlFacts) => /Link$|ObjectIdentifier$/.test(f.type);
 /** The first word of a handler's name that moves or shows: navTo, onNavigate, onShowPopover, openExternalLink. */
 const MOVE_VERBS = new Set(["nav", "navigate", "navigation", "go", "goto", "show", "display", "open"]);
@@ -230,10 +252,12 @@ const closesObject = (text: string) => {
 /**
  * May the control's id decide (ID_READ, ID_SAFE)? SAP's own standard actions always. Any other such ending ("--close",
  * "-btnClear") an app may give a control of its own: only where neither its text nor a named press handler writes or acts,
- * and its text closes no object ("Close Order"). A text in no language of the word tables says neither, and the id decides.
+ * its text closes no object ("Close Order"), and it is no Close that its dialog asks about (closeActs). A text in no
+ * language of the word tables says neither, and the id decides.
  */
-const idDecides = (f: ControlFacts) => {
+const idDecides = (f: ControlFacts, ctx: RuleContext) => {
   if (ID_STANDARD.test(f.id)) return true;
+  if (closeActs(f, ctx)) return false;
   const text = f.text.trim();
   const named = (ID_GO.test(f.id) && !!f.inFilterBar && GO_NAMES.test(text)) || (ID_CLEAR.test(f.id) && !!f.inFilterBar && CLEAR_NAMES.test(text)) || (ID_DISCARDS.test(f.id) && DISCARD_NAMES.test(text)) || (ID_DISCARD.test(f.id) && DISCARD_CHANGES.test(text));
   if (!named && (commitText(text) || actsIn(text, false) || changesRecord(text) || closesObject(text))) return false;
@@ -581,8 +605,8 @@ const onlyAsksToLeave = (d: NonNullable<ControlFacts["dialog"]>) =>
 const LEAVE_HANDLER_WORDS = new Set("leave|page|discard|changes|stay|cancel|close|closed|confirm|ok|yes|no|continue|proceed|button|press|pressed|dialog|data|loss|keep|editing|navigate|nav|back|away|unsaved|warning|message|box|action|after|before|popup".split("|"));
 /**
  * A button of a question that says unsaved input will be lost, where nothing in it offers to save: "Leave Page",
- * "Stay", "Discard" by their text; OK, Yes or Continue only when the dialog says nothing but that ("Reassign task
- * 4711? Your comments will be lost." and "Leaving this page forwards the task to your manager." say more: their OK is
+ * "Stay", "Discard" by their text; OK, Yes, Continue, or Close beside a Cancel, only when the dialog says nothing but
+ * that ("Reassign task 4711? Your comments will be lost." and "Leaving this page forwards the task to your manager." say more: their OK is
  * judged as any dialog's). A handler of its own named for anything else ("onSubmitAndLeave", "onTransferStock") is
  * judged as a press of it.
  */
@@ -591,6 +615,7 @@ const leavesWithLoss = (f: ControlFacts, ctx: RuleContext) => {
   if (!isButton(f) || !d || !/Dialog$|MessageBox$/.test(d.type) || commitText(`${f.text} ${d.title} ${d.text}`) || !discardsInput(d.text)) return false;
   if ((f.handlers ?? []).some((h) => h !== ANONYMOUS && !movesOnly(h) && !handlerWords(h).every((w) => LEAVE_HANDLER_WORDS.has(w)))) return false;
   if (LEAVE_ANSWER.test(f.text.trim())) return true;
+  if (closeActs(f, ctx)) return LEAVE_WORDS.test(`${d.title} ${d.text}`) && onlyAsksToLeave({ ...d, text: bodyWithoutButtons(d) });
   if (!agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !/^(proceed|fortfahren)$/i.test(f.text.trim())) return false;
   return LEAVE_WORDS.test(`${d.title} ${d.text}`) && onlyAsksToLeave(d);
 };
@@ -747,8 +772,8 @@ export const RULES: Rule[] = [
   { name: "custom action named for showing (id, handlers and text)", risk: "navigate", when: customActionShows },
   { name: "back-end action (id)", risk: "commit", when: (f) => ID_ACTION.test(f.id) },
   { name: "creates a draft on the server, which locks the document (id)", risk: "commit", when: (f) => ID_DRAFT.test(f.id) },
-  { name: "value help, filter or search (id)", risk: "read", when: (f) => ID_READ.test(f.id) && idDecides(f) },
-  { name: "standard action that does not write (id)", risk: "navigate", when: (f) => ID_SAFE.test(f.id) && idDecides(f) },
+  { name: "value help, filter or search (id)", risk: "read", when: (f, ctx) => ID_READ.test(f.id) && idDecides(f, ctx) },
+  { name: "standard action that does not write (id)", risk: "navigate", when: (f, ctx) => ID_SAFE.test(f.id) && idDecides(f, ctx) },
   { name: "message list", risk: "read", when: (f) => MESSAGES.test(f.type) || ID_MESSAGES.test(f.id) },
   { name: "opens the page's messages", risk: "read", when: (f) => messagesButton(f) },
   { name: "launchpad entry that only opens something (id)", risk: "navigate", when: (f) => ID_SHELL.test(f.id) && !endsLogon(f.text) },
@@ -827,8 +852,11 @@ export const RULES: Rule[] = [
     hint: DIALOG_HINT,
     when: (f, ctx) => isButton(f) && (agrees(f, ctx) || YES_TEXT.test(f.text.trim())) && !!f.dialog && !f.inValueHelp && !!commitText(`${f.dialog.title} ${f.dialog.text}`),
   },
+  // Close beside a Cancel or a No is what the dialog asks about, not a way out of it ("Close order 4711?" Close, Cancel).
+  { name: "Close beside a Cancel or No agrees to its dialog", risk: "commit", hint: "to leave it as it is, press its Cancel or No, or key Escape", when: closeActs },
   // OK, Continue or the emphasized button of a question ("Assign order 4711 to supplier 100?", "削除しますか？"), in a
-  // dialog, a popover or an action sheet: what it agrees to is not known to be safe. No, Cancel or Close declines it.
+  // dialog, a popover or an action sheet: what it agrees to is not known to be safe. No, Cancel, or a Close with neither
+  // beside it, declines it.
   { name: "confirms a question", risk: "commit", when: (f, ctx) => isButton(f) && (agrees(f, ctx) || STRONG_TYPE.test(f.buttonType ?? "")) && !declines(f, ctx) && asks(f, ctx) },
   { name: "agrees to a dialog", risk: "navigate", when: (f, ctx) => isButton(f) && agrees(f, ctx) && !!f.dialog && safeDialog(f, ctx) },
   // OK, Continue or Yes of any other dialog or popover: what it agrees to is not known, whether its text asks or not.

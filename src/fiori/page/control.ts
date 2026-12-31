@@ -436,6 +436,9 @@ export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult
         if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
         // A popover's buttons in its content (the draft's Discard; an app's own question): how many.
         else if (d && isA(p, "sap.m.Popover")) f.dialog.buttonCount = d.querySelectorAll(".sapMPopoverCont .sapMBtn").length;
+        // Those the app does not show now, by their place: the Cancel of a dialog in display mode declines nothing.
+        const hidden = btns.flatMap((b, i) => (prop(b, "visible") === false ? [i] : []));
+        if (hidden.length) f.dialog.hidden = hidden;
         // The control a popover was opened by (the footer's Cancel, for the question "Discard all changes?").
         let by: C = null;
         try {

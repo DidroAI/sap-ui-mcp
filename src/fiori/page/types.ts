@@ -57,7 +57,8 @@ export interface ControlFacts {
    * holds a question mark, also where `text` (its start and its end) cuts it out; `semicolon`: a ";" there, which
    * Greek writes for one. `kind`: the popup around it, where that is another control (a ViewSettingsDialog, a
    * SelectDialog around their sap.m.Dialog). `confirms`: for an entry or a button of a SelectDialog, its confirm handlers.
-   * `buttonCount`: a popover with no footer buttons, the buttons in its content.
+   * `buttonCount`: a popover with no footer buttons, the buttons in its content. `hidden`: the places in `buttons` of
+   * those the app does not show now.
    */
   dialog?: {
     type: string;
@@ -67,6 +68,7 @@ export interface ControlFacts {
     icon?: string;
     buttons?: string[];
     buttonCount?: number;
+    hidden?: number[];
     asks?: boolean;
     semicolon?: boolean;
     kind?: string;
