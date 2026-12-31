@@ -537,7 +537,7 @@ describe("replaying on the DIAG method", () => {
     sap.damageAfterEnter = 1000;
     const bad = await json({ name: "diag display" });
     expect(bad.result.passed).toBe(false);
-    // The wait ends at the step's own timeout (1 s), not at DAMAGED_MS (5 s, record/replay.ts). The step's own time is
+    // The wait ends at the step's own timeout (1 s), not at DAMAGED_MS (5 s, record/replay/send.ts). The step's own time is
     // read, not the whole call's: at least the 1 s waited, and short of the 5 s the step would wait without its timeout.
     expect(bad.result.steps[2]?.ms).toBeGreaterThanOrEqual(1000);
     expect(bad.result.steps[2]?.ms).toBeLessThan(5000);

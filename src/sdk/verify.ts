@@ -4,7 +4,7 @@
  * Each action the code runs is matched to the lock by its `sap.step` (name
  * and ordinal) and its place in that step. After it runs, the screen it led
  * to is compared with what the lock holds, as a replay compares a recording
- * (record/replay.ts): program, dynpro and transaction strictly, a popup or
+ * (record/replay/match.ts): program, dynpro and transaction strictly, a popup or
  * none, the title not at all, and no new error (E or A) in the status bar.
  * A difference is settled at the code's next action or read, not at once:
  * when the code first asks about the screen (`sap.at`, `sap.popup`,

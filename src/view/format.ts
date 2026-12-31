@@ -376,7 +376,7 @@ export function maskTest(given: SapTest): SapTest {
     Object.fromEntries(Object.entries(key).map(([k, v]) => [k, isVariable(v) || !(m.listedCell(id, k) || hidden(v)) ? v : ((n) => (n ? `\${${n}}` : MASKED))(holding(v.trim(), known))]));
   t.steps.forEach((s, i) => {
     const at = (name: string) => capturedBy.get(name) ?? -1;
-    // The row is looked for before the step's captures; its checks are judged after them (replay.ts).
+    // The row is looked for before the step's captures; its checks are judged after them (replay/step.ts, replay/checks.ts).
     if (s.row) s.row.key = cells(s.row.table, s.row.key, (name) => !captured.has(name) || at(name) < i);
     for (const c of s.expect ?? []) if (c.row) c.row = cells(c.id, c.row, (name) => !captured.has(name) || at(name) <= i);
   });

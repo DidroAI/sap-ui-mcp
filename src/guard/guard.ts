@@ -907,7 +907,7 @@ export function asJudged<A extends Action>(action: A, assessment: Assessment): A
 }
 
 /**
- * The judged open `action` as the clean start of a replay (record/replay.ts): Fiori reloads the tab at the app's address,
+ * The judged open `action` as the clean start of a replay (record/replay/start.ts): Fiori reloads the tab at the app's address,
  * so filters, tokens and apps the launchpad kept are gone. Marked here, on a judged action only, never by what an agent
  * wrote; the address is the one the guard judged.
  */

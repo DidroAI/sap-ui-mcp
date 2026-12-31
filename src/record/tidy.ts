@@ -87,7 +87,7 @@ const reEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A screen reference as the replay's screen tests read it (they only look at program and title). */
 const asScreen = (r: ScreenRefT): ParsedScreen => ({ ...(JSON.parse(JSON.stringify(r)) as Record<string, string>), windows: [], controls: [], logon: false, text: "" });
 
-/** The screen SAP shows for some data only that a recorded screen is, if it is one (replay.ts OPTIONAL_SCREENS). */
+/** The screen SAP shows for some data only that a recorded screen is, if it is one (replay/popups.ts OPTIONAL_SCREENS). */
 export function optionalScreen(r: ScreenRefT | undefined): (typeof OPTIONAL_SCREENS)[number] | undefined {
   return r ? OPTIONAL_SCREENS.find((o) => o.is(asScreen(r))) : undefined;
 }

@@ -344,7 +344,7 @@ export function withoutUser(view: string): string {
 
 /**
  * Fiori: the dialog in front, as a step's `after` keeps it (`popup`): a sap.m.Dialog that reports no error. A popover or
- * a list of suggestions asks nothing, and an error dialog is said as the error it is (replay.ts `implicit`).
+ * a list of suggestions asks nothing, and an error dialog is said as the error it is (replay/match.ts `implicit`).
  */
 export const dialogOf = (s: ParsedScreen): { popup?: string } => {
   const top = s.surface === "fiori" ? s.windows.at(-1) : undefined;

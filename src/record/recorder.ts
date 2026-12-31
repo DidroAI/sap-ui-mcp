@@ -520,7 +520,7 @@ export class Recorder {
       const handle = handleOn(before, found.control.id);
       step.target = targetOf(found.control, before, handle);
       // Web Dynpro: the action keeps the handle, as the agent reads it; the stable id whole is the target's, and a
-      // replay finds the control by it first (replay.ts).
+      // replay finds the control by it first (replay/step.ts).
       if (wda && step.action) step.action.id = handle ?? found.control.id;
     }
     // A row of a grid or table: the cells that name it, so a replay finds it again after sorting or new lines.
@@ -547,11 +547,11 @@ export class Recorder {
     if (risk) step.risk = risk;
     if (before) {
       step.on = refOf(before);
-      // The popup the step was done on: on the DIAG method its ids do not name the window (replay.ts `confirming`).
+      // The popup the step was done on: on the DIAG method its ids do not name the window (replay/popups.ts `confirming`).
       const popup = before.windows.filter((w) => isPopupId(w.id)).at(-1);
       if (popup) {
         step.on.popup = popup.id;
-        // A popup that only informs: what a replay may skip when SAP does not show it (replay.ts `confirming`).
+        // A popup that only informs: what a replay may skip when SAP does not show it (replay/popups.ts `confirming`).
         if (detour(before)?.kind === "pass") step.on.message = true;
       }
     }

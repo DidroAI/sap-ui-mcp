@@ -1,6 +1,6 @@
 /**
  * A screen that changed between the guard's judgement and the act (batch.ts `sinceJudged`), for callers with no agent
- * to look again: the SDK (sdk/session.ts) and a replay (record/replay.ts).
+ * to look again: the SDK (sdk/session.ts) and a replay (record/replay/send.ts).
  */
 import { asJudged, decide, type Policy, policyOn } from "../guard/guard.js";
 import type { NormalizedAction } from "../guard/action.js";

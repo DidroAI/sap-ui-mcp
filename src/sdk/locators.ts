@@ -391,7 +391,7 @@ export class ButtonLocator {
     const { screen, found } = await this.screenFor();
     if (found.unloaded) throw new Error(unloadedButtons(this, found.unloaded, this.sap.timeout));
     const c = this.find(screen);
-    // On the DIAG method a toolbar button is its key (record/replay.ts pressOf).
+    // On the DIAG method a toolbar button is its key (record/replay/popups.ts pressOf).
     return this.sap.act(c.vkey !== undefined && !c.id.startsWith("wnd[") ? { do: "key", key: c.vkey } : { do: "press", id: c.id });
   }
 }
