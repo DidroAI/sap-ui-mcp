@@ -63,7 +63,7 @@ const MAX_READS = 4;
 
 /**
  * Checks that say the server does not reach the browser or SAP GUI at all (src/surfaces/browser/chrome.ts,
- * src/surfaces/browser/extension/index.ts, src/surfaces/sapgui/index.ts): when one failed, the route is at installed
+ * src/surfaces/browser/extension/index.ts, src/surfaces/sapgui/doctor.ts): when one failed, the route is at installed
  * and its fix is the next action. Others (the extension's helper, SAP GUI's notices) do not keep a read from working.
  */
 const REACH_CHECKS = new Set(["Browser", "Chrome", "Chrome extension", "PowerShell may run the host", "PowerShell host", "SAP GUI is running", "Scripting is on in SAP GUI"]);

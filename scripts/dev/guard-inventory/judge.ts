@@ -397,7 +397,7 @@ export function sapguiMenus(raw: unknown): (Control & { depth: number })[] {
   return out;
 }
 
-/** surfaces/sapgui/index.ts `assess` without the host: the target as `strict` finds it, a menu entry as describe gives it. */
+/** surfaces/sapgui/driver.ts `assess` without the host: the target as `strict` finds it, a menu entry as describe gives it. */
 export function sapguiJudge(screen: Screen, menus: Control[], action: Action): Verdict {
   return judge(action, () => {
     if (isLogonScreen(screen.program, screen.screen)) throw new ActionError("logon screen");
@@ -406,7 +406,7 @@ export function sapguiJudge(screen: Screen, menus: Control[], action: Action): V
       const r = resolveStrict(screen, action.id);
       if ("several" in r) throw new ActionError(`"${action.id}" names several controls: ${r.several.join(", ")}`);
       const entry = action.id.startsWith("wnd[") ? menus.find((m) => m.id === action.id) : undefined;
-      // As the driver describes a menu entry: with the menus above it, nearest first (surfaces/sapgui/index.ts target).
+      // As the driver describes a menu entry: with the menus above it, nearest first (surfaces/sapgui/reader.ts target).
       const above = entry ? menus.filter((m) => entry.id.startsWith(`${m.id}/`)).sort((a, b) => b.id.length - a.id.length).map((m) => m.text ?? "") : [];
       target = "control" in r ? r.control : entry ? { ...entry, ...(above.length ? { above } : {}) } : undefined;
     }

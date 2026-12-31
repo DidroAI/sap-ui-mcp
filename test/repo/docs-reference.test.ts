@@ -356,7 +356,7 @@ describe("the markdown files outside docs/ name files that exist", () => {
 });
 
 describe("docs/faq.md: the SAP GUI symptoms are what doctor prints", () => {
-  const code = readFileSync(resolve(import.meta.dir, "../../src/surfaces/sapgui/index.ts"), "utf8");
+  const code = ["index.ts", "doctor.ts"].map((f) => readFileSync(resolve(import.meta.dir, "../../src/surfaces/sapgui", f), "utf8")).join("\n");
   const section = sections(page("faq.md"), 2).get("Troubleshooting: SAP GUI for Windows (scripting)") ?? "";
   /** Every `✗ <check>: <detail>` the section quotes, its line breaks undone. */
   const quoted = [...section.replace(/\s*\n\s*/g, " ").matchAll(/`✗ ([^:`]+): ([^`]+)`/g)].map((m) => ({ check: m[1] ?? "", detail: m[2] ?? "" }));

@@ -1,6 +1,6 @@
 /**
  * Table controls, ALV grids and the keyboard keys SAP GUI has no virtual key
- * for, worked out from the screen read (pure functions; index.ts acts on them).
+ * for, worked out from the screen read (pure functions; driver.ts acts on them).
  *
  * A table control's cells are controls of their own: "<table>/<prefix><FIELD>[col,row]",
  * with the row counted from the first row on screen (the scrollbar's position).
@@ -204,7 +204,7 @@ export function cellRow(screen: Screen, cell: Control, action: Action): CellRow 
 /**
  * For an id that names no control: a table control's column written as an id, without its place ("ctxtACGL_ITEM-HKONT"),
  * or a cell of a row the table does not show now ("ctxtRV45A-MABNR[1,2]" with two rows on screen). The call that
- * reaches that cell: a cell of that column on screen, by its own id, with the table's "row" (index.ts cellRow: it
+ * reaches that cell: a cell of that column on screen, by its own id, with the table's "row" (driver.ts cellRow: it
  * scrolls the row into view and acts on that row's cell, for every verb that acts on a cell), or "" when it is neither
  * or the verb acts on no cell (0.8.3 release check: 9 failed calls). `verb`: the action's own.
  */

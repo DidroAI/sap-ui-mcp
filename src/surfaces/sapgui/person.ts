@@ -7,7 +7,7 @@
  * nowhere else: no error, answer or log repeats any of it.
  *
  * SAP GUI ends a recording when the host that started it is gone: the recording is lost then (RecordingLost). So
- * each recording has a host of its own (index.ts watchPerson), which `ask` reaches and nothing else is sent to.
+ * each recording has a host of its own (driver.ts watchPerson), which `ask` reaches and nothing else is sent to.
  *
  * SAP GUI records one window, the session it was started in: what is done in another (/o<transaction>, System >
  * Create Session) is in no script. Stop says so and names the window (SAP-67 S): nothing polls SAP GUI meanwhile.

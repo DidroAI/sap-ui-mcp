@@ -661,7 +661,7 @@ function assessKey(screen: Screen, windowId: string, n: number, how: string): As
 
 /**
  * Does this action reach SAP as F2? The host double-clicks a control as SetFocus and F2 (ps/host-lib.ps1),
- * a table control's cell too ("dblclick" with "row", "grid" with how "double": index.ts tableAct). A grid's
+ * a table control's cell too ("dblclick" with "row", "grid" with how "double": driver.ts tableAct). A grid's
  * cell and a tree's node have double-click events of their own (DoubleClickCurrentCell, DoubleClickNode).
  */
 function sendsF2(action: Action, target: Control | undefined): boolean {
@@ -743,11 +743,11 @@ function columnId(grid: Control, col: string): string | undefined {
   }
 }
 
-/** What "select" acts on (index.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */
+/** What "select" acts on (driver.ts act): a tab, a radio button, a menu entry, a context menu's entry, a table control's row. */
 export const SELECT_TYPES: ReadonlySet<string> = new Set(["GuiTab", "GuiRadioButton", "GuiMenu", "GuiContextMenu", "GuiTableRow"]);
 
 /**
- * Why press, click or select cannot act on a control of this kind, as the driver says it (index.ts act), or undefined.
+ * Why press, click or select cannot act on a control of this kind, as the driver says it (driver.ts act), or undefined.
  * A table's or grid's row ("row"), a tab strip, a button and a checkbox are acted on (as the tab, a press, a tick).
  */
 export function kindRefusal(action: Action, target: Control): string | undefined {
@@ -784,7 +784,7 @@ export function kindRefusal(action: Action, target: Control): string | undefined
 }
 
 /**
- * What a press, click or select means on a control whose own verb is another one (bench M5: 15 failed calls). index.ts
+ * What a press, click or select means on a control whose own verb is another one (bench M5: 15 failed calls). driver.ts
  * takes it in act and in assess, so the action judged is the action run. A radio button or a menu entry is selected;
  * a field that takes input gets the cursor (focus); a text or a label of a table with a row selector selects that row,
  * as "check" does there (MM02's Select View(s)), and so does a select on any text cell of it. Undefined when the action
@@ -809,7 +809,7 @@ const bareLabel = (s: string | undefined) => withoutShortcut(s).replace(/\.\.\.|
 /**
  * The button of the active window a key written as its text means (FIN-09 "Process Open Items", O2C-01 "Post Goods
  * Issue"): the one button whose text or tooltip, without its key, is that text. Undefined for a key's name, and when no
- * button or several have the text. index.ts presses it, and assess judges that press.
+ * button or several have the text. driver.ts presses it, and assess judges that press.
  */
 export function buttonOfKey(screen: Screen, key: unknown): Control | undefined {
   if (typeof key !== "string" || vkeyNumber(key) !== undefined) return undefined;
@@ -876,7 +876,7 @@ export function refusedToolbarPress(e: unknown, screen: Screen, target: Control,
   return new ActionError(`No button "${button}" on ${written}: SAP GUI refused the press${why ? ` (${why})` : ""}, so nothing was pressed. ${buttonsThere(screen, target, written)}`);
 }
 
-/** How index.ts says a failure of SAP GUI it has no words of its own for (explain). */
+/** How connection.ts says a failure of SAP GUI it has no words of its own for (explain). */
 export const SAPGUI_REFUSED = "SAP GUI refused:";
 
 /** SAP GUI's own buttons in the system toolbar (a new window, a shortcut, its settings): nothing of the transaction (format.ts). */

@@ -643,7 +643,7 @@ const CELL_KIND = /^(?:ctxt|txt|cmb|chk|rad|btn|lbl|pwd)(?=[A-Z0-9_%/])/;
 /**
  * The table control (tableKey) an action's id names with a "row", in a view: the table's id, a path through it
  * ("wnd[0]/usr/tblX/txtV_TVAK-AUART"), or one of its columns ("txtV_TVAK-AUART", "V_TVAK-AUART"), which SAP GUI's
- * driver sends to that table's row (surfaces/sapgui/index.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
+ * driver sends to that table's row (surfaces/sapgui/driver.ts, tableOfColumn). A cell with its place ("...[0,3]") is a row of
  * the view, not a table's row: undefined, as for an id no table of the view holds or more than one does.
  */
 export function rowTable(id: string, view: string): string | undefined {

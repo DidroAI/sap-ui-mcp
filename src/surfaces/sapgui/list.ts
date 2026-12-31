@@ -8,7 +8,7 @@
  * takes it, also with the list scrolled (SAP-253). Scrolled to line `first`, row n below the title rows is on screen
  * row n - first. The view writes each cell's column in braces. An agent names a line by the list, "row" and "col"
  * (the number in braces; without it the line's first text): `listAction` turns that into the action on the cell, and
- * a click or select on a cell into the cursor on it. Both assess and act take the same translation (index.ts), so the
+ * a click or select on a cell into the cursor on it. Both assess and act take the same translation (driver.ts), so the
  * action judged is the action sent; a row off the screen is judged as the action on a cell of that list, and its
  * cell again once the driver has scrolled to it.
  *
@@ -147,7 +147,7 @@ export interface OffRow {
 
 /**
  * The action on a list's cell that `action` means, with a note for the answer; `{ off }` when it names a row that is
- * not on the screen and the list scrolls (index.ts scrolls to it); undefined when it is not an action on a list's row
+ * not on the screen and the list scrolls (driver.ts scrolls to it); undefined when it is not an action on a list's row
  * or cell. An ActionError when it names a row of a user area that is no list, a row the list does not have, a blank
  * line, or a column that is not a number. `place`: where the list stands when it is scrolled (its rows are numbered
  * as with the list at its top); `scrolled`: the driver scrolled to the row for this action.

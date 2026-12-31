@@ -17,7 +17,7 @@ import type { Control, DebuggerFacts, Screen } from "./facts.js";
 import { vkeyNumber } from "../../core/sapgui-keys.js";
 import { cellParts, localKey, tableColumn, tableOfColumn, tableCells } from "./table.js";
 
-/** How long a stop stays the agent's without the server seeing it (index.ts OWN_MS), in seconds. */
+/** How long a stop stays the agent's without the server seeing it (stops.ts OWN_MS), in seconds. */
 export const OWN_SECONDS = 60;
 
 // The debugger's programs, new (RSTPDAMAIN) and classic (SAPMSSY3), are shared with Web GUI (guard/words.ts).
@@ -230,7 +230,7 @@ function setField(screen: Screen, action: Action, target: Control | undefined): 
 /**
  * The guard's judgement of an action in the ABAP Debugger's own screen; throws ActionError for one outside the
  * allowlist. `own`: the server sent the step that stopped here (it judged that step), so moving it on is that step.
- * `expired`: the stop was the agent's, but the server has not seen it for OWN_MS (index.ts).
+ * `expired`: the stop was the agent's, but the server has not seen it for OWN_MS (stops.ts).
  * In a debugger that is not exclusive every roundtrip (a step, Exit, Enter, a tab, scrolling, a view button) may
  * commit the program's database work: judged a write, refused with writes off whoever's the stop is. Only what
  * stays in SAP GUI (the cursor, typing a name) is a read there.

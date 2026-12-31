@@ -248,7 +248,7 @@ describe("the guard, both ways: judged as the toolbar button", () => {
   };
   function com(raw: Record<string, unknown>): [string, string, boolean] {
     const a = toolbarPress(normalizeAction(raw), compact(fullView(screen)));
-    // The driver's lookup of a handle (surfaces/sapgui/index.ts target).
+    // The driver's lookup of a handle (surfaces/sapgui/reader.ts target).
     const found = a.id ? resolveStrict(screen, a.id) : undefined;
     const r = sapguiAssess(screen, a, found && "control" in found ? found.control : undefined);
     return [a.do, r.risk, decide(off, a, r).run];
