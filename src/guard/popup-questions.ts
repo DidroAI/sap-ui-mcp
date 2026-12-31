@@ -10,7 +10,7 @@
  * question than a popup's lines: it shares the words only (guard/words.ts).
  */
 import { yesText } from "./assess-helpers.js";
-import { safeTexts, withoutShortcut } from "./safe-text.js";
+import { leavesSap, safeTexts, withoutShortcut } from "./safe-text.js";
 import { actWord, asksLogoff, asksToDisplay, commitBesides, commitWord, discardsInput, dropsSave, locksDisplayOnly, quitsEditing, safeWord, spaced as clean } from "./words.js";
 
 /**
@@ -128,10 +128,14 @@ export function discardQuestion(p: PopupFacts): boolean {
   return discardsInput(p.title, ...linesOf(p, "text"), join(p.viewer ?? []), p.wraps ? says(p) : undefined) || (!p.lossOnly && quits(p));
 }
 
-/** A popup that asks to log off; `also` is what else its Yes does ("Save the changes before you log off?"). */
+/**
+ * A popup that asks to log off; `also` is what else its Yes does ("Save the changes before you log off?"), and
+ * `alsoUnsaved` what is left of that once nothing is saved ("Save the changes and post document 4711 ...": post).
+ */
 export interface LogoffQuestion {
   text: string;
   also?: string;
+  alsoUnsaved?: string;
 }
 
 /** What may ask to log off: each line but the choices and the values, and all of them together, with the title and without. */
@@ -145,31 +149,37 @@ export function logoffQuestion(p: PopupFacts): LogoffQuestion | undefined {
   // SAP wraps its text over lines: each line alone, and all of them, with the title and without.
   const { lines, whole, titled } = logoffTexts(p);
   if (!asksLogoff(p.title, ...lines, ...whole, ...titled)) return undefined;
-  const also = logoffAlso(p);
-  return { text: quoted(p), ...(also ? { also } : {}) };
+  return { text: quoted(p), ...logoffAlso(p) };
 }
 
 /** What Yes to a log-off popup does besides. "Confirm" as the title only asks; in the body it may confirm a document. */
-export function logoffAlso(p: PopupFacts): string | undefined {
+export function logoffAlso(p: PopupFacts): Pick<LogoffQuestion, "also" | "alsoUnsaved"> {
   const { lines, whole, titled } = logoffTexts(p);
-  return commitBesides(["log off", "confirm"], p.title) ?? commitBesides(["log off"], ...lines, ...whole) ?? commitBesides(["log off", "confirm"], ...titled);
+  const besides = (...skip: string[]) => commitBesides(["log off", "confirm", ...skip], p.title) ?? commitBesides(["log off", ...skip], ...lines, ...whole) ?? commitBesides(["log off", "confirm", ...skip], ...titled);
+  const also = besides();
+  if (!also) return {};
+  // `also` is the first write the texts name: a save may stand before another one, or after it.
+  const alsoUnsaved = besides("save") ?? (also === "save" ? undefined : also);
+  return { also, ...(alsoUnsaved ? { alsoUnsaved } : {}) };
 }
 
 /**
  * What an answer does to a log-off question: undefined when it only leaves the popup (No, Cancel, Back), else it ends
  * the logon, and `writes` is what it does besides (refused under every policy: assess-helpers.ts ending). No, "Don't
  * Save" or "Discard" to "Save the changes before you log off?" logs off too, without saving. "Confirm" only answers.
- * An answer whose words do more than a safe word ("Close Period") may write too. `saves`: what its key or function code
- * writes, whatever its words.
+ * An answer whose words do more than a safe word ("Close Period") may write too; one that names SAP or the session as
+ * what it leaves ("Exit SAP", "Close Session") only logs off. `saves`: what its key or function code writes, whatever
+ * its words.
  */
 export function logoffAnswer(off: LogoffQuestion, { language, texts }: Omit<PopupAnswer, "key">, declined: Declined | undefined, saves?: string): { writes?: string } | undefined {
   const own = commitBesides(["log off", "confirm"], ...texts) ?? saves;
   const drops = texts.some(dropsSave);
-  if (declined && !((drops || declined === "no") && off.also)) return undefined;
-  // "Don't Save" drops a save, not a document the popup also asks to cancel or post.
-  const without = declined === "no" || (drops && off.also === "save");
-  const more = typeof safeTexts(language, ...texts) === "string" ? "do more than answer" : undefined;
-  const writes = own ?? more ?? (without ? undefined : off.also);
+  const ends = texts.some(leavesSap);
+  if (declined && !ends && !((drops || declined === "no") && off.also)) return undefined;
+  const more = typeof safeTexts(language, ...texts.filter((t) => !leavesSap(t))) === "string" ? "do more than answer" : undefined;
+  // No declines all of it. "Don't Save" drops the save, not a document the popup also asks to cancel or post.
+  const asked = declined === "no" ? undefined : drops ? off.alsoUnsaved : off.also;
+  const writes = own ?? more ?? asked;
   return writes ? { writes } : {};
 }
 

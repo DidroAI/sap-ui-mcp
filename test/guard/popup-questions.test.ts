@@ -517,4 +517,12 @@ describe("the shared rules on plain facts", () => {
     expect(logoffAnswer(posts, pressed("Don't Save"), undefined)).toEqual({ writes: "post" });
     expect(logoffAnswer(posts, pressed("No"), "no")).toEqual({});
   });
+  test("an answer that names SAP or the session as what it leaves only logs off, also on the key of Exit", () => {
+    const plain = logoffQuestion(facts({ title: "Log Off", body: lines("text", "Do you want to log off?") }))!;
+    const saves = logoffQuestion(facts({ title: "Log Off", body: lines("text", "Save the changes before you log off?") }))!;
+    expect(logoffAnswer(plain, pressed("Exit SAP"), "leaves")).toEqual({});
+    expect(logoffAnswer(saves, pressed("Exit SAP"), undefined)).toEqual({ writes: "save" });
+    expect(logoffAnswer(plain, { ...pressed("Exit SAP"), texts: ["Exit SAP", "Close Period"] }, undefined)).toEqual({ writes: "do more than answer" });
+    expect(logoffAnswer(plain, pressed("Exit SAP   (Ctrl+S)"), undefined)).toEqual({ writes: "do more than answer" });
+  });
 });

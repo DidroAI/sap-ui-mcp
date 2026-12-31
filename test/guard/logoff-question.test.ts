@@ -205,28 +205,31 @@ describe("review: every answer and key on every surface", () => {
 });
 
 describe("one rule for the answers to a log-off question (guard/popup-questions.ts)", () => {
+  type Answered = (q: string | string[], answer: string, language?: string) => Assessment;
+  const all = (q: string | string[]) => [q].flat();
   const PLAIN = "Do you want to exit the system?";
   const SAVES = "Save the changes before you exit the system?";
-  const sapgui = (q: string, answer: string): Assessment =>
+  const sapgui = (q: string | string[], answer: string, language = "EN"): Assessment =>
     guiAssess(
-      { transaction: "ZT02", program: "SAPLSPO1", screen: "100", language: "EN", activeWindow: "wnd[1]", windows: [{ id: "wnd[0]", title: "Change Synthetic Order", controls: [] }, { id: "wnd[1]", title: "Confirm", controls: [{ id: "wnd[1]/usr/txtLINE", type: "GuiTextField", name: "LINE", text: q, tip: "" }, { id: "wnd[1]/usr/btnANSWER", type: "GuiButton", name: "ANSWER", text: answer, tip: "" }] }] },
+      { transaction: "ZT02", program: "SAPLSPO1", screen: "100", language, activeWindow: "wnd[1]", windows: [{ id: "wnd[0]", title: "Change Synthetic Order", controls: [] }, { id: "wnd[1]", title: "Confirm", controls: [...all(q).map((text, i) => ({ id: `wnd[1]/usr/txtLINE${i}`, type: "GuiTextField", name: `LINE${i}`, text, tip: "" })), { id: "wnd[1]/usr/btnANSWER", type: "GuiButton", name: "ANSWER", text: answer, tip: "" }] }] },
       { do: "press", id: "wnd[1]/usr/btnANSWER" },
       { id: "wnd[1]/usr/btnANSWER", type: "GuiButton", name: "ANSWER", text: answer, tip: "" },
     );
-  const webgui = (q: string, answer: string): Assessment =>
-    webguiAssess({ do: "press", id: "wnd[1]/usr/btnANSWER" }, ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Change Synthetic Order"', 'WINDOW wnd[1]  "Confirm"', `wnd[1]/usr/txtLINE  label  ${q}`, `wnd[1]/usr/btnANSWER  button  ${answer}`].join("\n"), [], { language: "EN" });
-  const diag = (q: string, answer: string): Assessment => {
+  const webgui = (q: string | string[], answer: string, language = "EN"): Assessment =>
+    webguiAssess({ do: "press", id: "wnd[1]/usr/btnANSWER" }, ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Change Synthetic Order"', 'WINDOW wnd[1]  "Confirm"', ...all(q).map((l, i) => `wnd[1]/usr/txtLINE${i}  label  ${l}`), `wnd[1]/usr/btnANSWER  button  ${answer}`].join("\n"), [], { language });
+  const diag = (q: string | string[], answer: string, language = "EN"): Assessment => {
     const el = (e: Partial<DiagElement>) => ({ kind: "field", name: "", text: "", row: 1, col: 2, width: 40, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
     const win = (over: Partial<DiagWindow>) => ({ index: 0, modal: false, title: "Change Synthetic Order", program: "ZPROG", dynpro: "0200", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 156 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
-    const s = { mode: 0, step: 1, session: { system: "XYZ", client: "100", user: "U", language: "EN" }, windows: [win({}), win({ index: 1, modal: true, title: "Confirm", elements: [el({ name: "LINE", text: q }), el({ kind: "button", name: "ANSWER", text: answer, fcode: "OPT1", input: true, row: 4 })] })] } as DiagScreen;
+    const s = { mode: 0, step: 1, session: { system: "XYZ", client: "100", user: "U", language }, windows: [win({}), win({ index: 1, modal: true, title: "Confirm", elements: [...all(q).map((text, i) => el({ name: `LINE${i}`, text, row: i + 1 })), el({ kind: "button", name: "ANSWER", text: answer, fcode: "OPT1", input: true, row: 4 })] })] } as DiagScreen;
     const a = { do: "press", id: "{OPT1}" };
     return assessDiag(s, a, resolveTarget(s, a));
   };
-  const webdynpro = (q: string, answer: string): Assessment => {
+  const webdynpro = (q: string | string[], answer: string, language = "EN"): Assessment => {
     const ctl = (kind: WdaKind, dom: string, label: string): WdaControl => ({ sid: "", dom, kind, label, states: [] });
-    return assessWda(normalizeAction({ do: "press", id: "popup1/btn[0]" }), { windows: [{ name: "main", title: "Display Test Order", controls: [] }, { name: "popup1", title: "Confirm", controls: [ctl("text", "A1", q), ctl("button", "A2", answer)] }], ms: 1 }, { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" });
+    return assessWda(normalizeAction({ do: "press", id: "popup1/btn[0]" }), { windows: [{ name: "main", title: "Display Test Order", controls: [] }, { name: "popup1", title: "Confirm", controls: [...all(q).map((l, i) => ctl("text", `A1${i}`, l)), ctl("button", "A2", answer)] }], ms: 1 }, { language, app: "/ZTEST/ORDER", title: "Display Test Order" });
   };
-  test.each([["SAP GUI", sapgui], ["Web GUI", webgui], ["DIAG", diag], ["Web Dynpro", webdynpro]] as [string, (q: string, answer: string) => Assessment][])("%s", (_, answered) => {
+  const ANSWERED: [string, Answered][] = [["SAP GUI", sapgui], ["Web GUI", webgui], ["DIAG", diag], ["Web Dynpro", webdynpro]];
+  test.each(ANSWERED)("%s", (_, answered) => {
     const a = { do: "press", id: "x" };
     const off = policyFromEnv({ SAP_WRITE: "off" });
     // Leaves the popup: it runs with writes off.
@@ -241,5 +244,33 @@ describe("one rule for the answers to a log-off question (guard/popup-questions.
     }
     // Writes too: refused under every policy.
     for (const [q, answer] of [[SAVES, "Yes"], [SAVES, "Confirm"], [PLAIN, "Discard and Post"], ["Confirm the goods receipt before you log off?", "Yes"]] as const) expect(() => answered(q, answer), `${q} ${answer}`).toThrow("and log off at once");
+  });
+  test.each(ANSWERED)("%s: an answer that drops the save is refused where the popup also asks another write, in any order", (_, answered) => {
+    const WRITES = [
+      "Save the changes and post document 4711 before you log off?",
+      "Post document 4711 and save the changes before you log off?",
+      ["Save the changes before you log off?", "Post document 4711?"],
+      ["Post document 4711?", "Save the changes before you log off?"],
+      ["Save the document before you log off?", "Cancel document 4711?"],
+      ["Cancel document 4711?", "Save the document before you log off?"],
+    ];
+    const a = { do: "press", id: "x" };
+    for (const q of WRITES) {
+      for (const answer of ["Don't Save", "Discard", "Continue without saving", "Yes"]) expect(() => answered(q, answer), `${q} ${answer}`).toThrow("and log off at once");
+      const no = answered(q, "No");
+      expect([q, no.closes, decide(on, a, no).run, decide(allowed, a, no).run]).toEqual([q, true, false, true]);
+    }
+    for (const answer of ["Don't Save", "Discard", "Continue without saving"]) expect([answer, answered(["Save the changes", "before you log off?"], answer).closes]).toEqual([answer, true]);
+  });
+  test.each(ANSWERED)("%s: an answer that says it leaves SAP or closes its sessions logs off; Close with anything else is refused", (_, answered) => {
+    const a = { do: "press", id: "x" };
+    const offAllowed = policyFromEnv({ SAP_WRITE: "off", SAP_ALLOW_LOGOFF: "on" });
+    const LOSS = ["Unsaved data will be lost.", "Do you want to log off?"];
+    for (const [answer, language] of [["Exit SAP", "EN"], ["Exit System", "EN"], ["Exit the System", "EN"], ["Close Session", "EN"], ["Close All Sessions", "EN"], ["Exit SAP without saving", "EN"], ["Yes, exit", "EN"], ["System verlassen", "DE"], ["Alle Sitzungen schließen", "DE"], ["Quitter le système", "FR"], ["Cerrar todas las sesiones", "ES"]] as const) {
+      const r = answered(LOSS, answer, language);
+      expect([answer, r.risk, r.closes, decide(policyFromEnv({ SAP_WRITE: "off" }), a, r).run, decide(on, a, r).run, decide(offAllowed, a, r).run]).toEqual([answer, "commit", true, false, false, true]);
+    }
+    for (const answer of ["Close Period", "Close Session and Period", "Close System Order", "Exit SAP and Settle", "Close Session & Post"]) expect(() => answered(LOSS, answer), answer).toThrow("and log off at once");
+    expect(() => answered("Save the changes before you log off?", "Exit SAP")).toThrow("would save and log off at once");
   });
 });

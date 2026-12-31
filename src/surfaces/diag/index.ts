@@ -231,11 +231,11 @@ function logoffAsked(s: DiagScreen, ctx: DiagContext = {}): (LogoffQuestion & { 
   const said = logoffQuestion(p);
   if (said) return said;
   const lang = s.session.language;
-  const also = logoffAlso(p);
+  const besides = logoffAlso(p);
   const overMenu = s.windows.length === 2 && menuMain(s);
   const followed = ctx.after === "menu-leave" && overMenu;
-  if (!followed && !(overMenu && !also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
-  return { text: clean([w.title, ...popupLines(w)].join(" ")), ...(also ? { also } : {}), taken: true };
+  if (!followed && !(overMenu && !besides.also && twoWay(w, lang)) && !lossUnclear(w, lang)) return undefined;
+  return { text: clean([w.title, ...popupLines(w)].join(" ")), ...besides, taken: true };
 }
 
 /** Where an answer to a log-off question is: the popup, as the refusal names it. */
