@@ -12,12 +12,14 @@ import type { BrowserContext, Frame, Page } from "playwright-core";
 import { ActionError } from "../../../src/core/types.js";
 import { STILL_WORKING, webguiView } from "../../../src/surfaces/webgui/index.js";
 import { SURE_START_MS } from "../../../src/surfaces/webgui/controls.js";
-import { act, assess, look, nothingSent, VALUE_HELP_MS, vkey } from "../../../src/surfaces/webgui/reader.js";
+import { assess, look, nothingSent, vkey } from "../../../src/surfaces/webgui/reader.js";
 import { inPageOutcome } from "../../../src/surfaces/webgui/keys.js";
 import { extractEnded, WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { concurrentTests } from "../../helpers/concurrent.js";
 import { openTestPage, sharedChrome } from "../../helpers/shared-chrome.js";
 import { topWindowOpen } from "../../../src/surfaces/webgui/page/popups.js";
+import { act } from "../../../src/surfaces/webgui/act.js";
+import { VALUE_HELP_MS } from "../../../src/surfaces/webgui/actions/fields.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 const sid = (id: string, type: string, modal = 0) => `{ModalNo:${modal},SID:'${id}',Type:'${type}'}`;

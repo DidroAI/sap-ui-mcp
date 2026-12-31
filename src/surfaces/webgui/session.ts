@@ -490,7 +490,7 @@ export class WebGuiSession {
   timing: Timing = noTiming();
   /** The last action's timing as one line (`timingText`). */
   timingText: string | undefined;
-  /** The last action sent SAP nothing, and its answer said so (reader.ts `act`, Driver `stayedInPage`). */
+  /** The last action sent SAP nothing, and its answer said so (act.ts `act`, Driver `stayedInPage`). */
   stayedInPage = false;
   /** Which popups a value help (F4) opened: judged in reader.ts `assess`, told each act (guard/value-help.ts). */
   readonly valueHelp = new ValueHelpTrail();

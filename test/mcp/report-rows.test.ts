@@ -17,9 +17,9 @@ import { readRows } from "../../src/view/rows.js";
 import { type Action, ActionError, type Assessment, type LookOptions, type SurfaceName } from "../../src/core/types.js";
 import { createServer } from "../../src/mcp/server.js";
 import { STILL_WORKING } from "../../src/surfaces/webgui/index.js";
-import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/reader.js";
 import { type ListFixture, listSource, listView, stock } from "../fixtures/lists.js";
 import { type FakeSession, FakeSurface } from "../helpers/fakes.js";
+import { lingeredNote, UNSETTLED_NOTE } from "../../src/surfaces/webgui/act.js";
 
 const SELECTION = ["TRANSACTION ZSTK  PROGRAM ZSTOCK  SCREEN 1000  SYSTEM XYZ (100)", 'WINDOW wnd[0]  "Stock list: selection"', 'ctxtZPLANT  field  Plant = ""  (edit)', "chkZTEST  checkbox  [x] Test run", "btn[8]  button  Execute (F8)"].join("\n");
 

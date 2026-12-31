@@ -11,10 +11,10 @@ import { resolveId } from "../../../src/core/ids.js";
 import { ActionError } from "../../../src/core/types.js";
 import { webguiLookInFrame } from "../../../src/surfaces/webgui/index.js";
 import { behindPopup, cancelAsked, closedByMessage, hitListHint, popupName, showOnlyHint, statusMessage, terminationIn, topPopup } from "../../../src/surfaces/webgui/popups.js";
-import { act } from "../../../src/surfaces/webgui/reader.js";
 import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { fastWebGuiSession, openTestPage } from "../../helpers/shared-chrome.js";
 import { markControl, normalizeLsdata } from "../../../src/surfaces/webgui/page/control.js";
+import { act } from "../../../src/surfaces/webgui/act.js";
 
 const VIEW = [
   "TRANSACTION VL01N  PROGRAM SAPMV50A  SCREEN 1000",

@@ -31,7 +31,7 @@ export interface TreeRead {
  * The nodes tree `sid` holds in the page, drawn or not, in their order, and
  * how many lines the tree has (its scrollbar's count; the nodes held when it
  * has none). For a walk down a path of node texts and for what an expand
- * showed (reader.ts). A text when there is no such tree.
+ * showed (actions/nodes-and-rows.ts). A text when there is no such tree.
  */
 export function treeRows(a: { sid: string }): TreeRead | string {
   // The same reading as extractLook's (each page function closes over nothing).

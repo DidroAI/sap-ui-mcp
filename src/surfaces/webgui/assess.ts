@@ -19,7 +19,7 @@
  * A control the view does not show cannot be ruled safe either.
  *
  * A key is judged as what it triggers: on a popup the button the reader
- * presses for it (reader.ts, "key"), elsewhere the button or menu entry that
+ * presses for it (actions/commands.ts `key`), elsewhere the button or menu entry that
  * carries it. Closing the logon (/nex, Log Off) is flagged `closes`: the guard
  * treats it on its own (guard/guard.ts).
  *
@@ -236,7 +236,7 @@ const bareCode = (s: string) => s.trim().toUpperCase().replace(/^D?BTN(?=[&%])/,
 const buttonName = (id: string) => lastSegment(id).replace(/^d?btn/, "");
 
 /**
- * The buttons of a toolbar that a "toolbar" action may name, as the reader presses them (reader.ts): `button` as an id
+ * The buttons of a toolbar that a "toolbar" action may name, as the reader presses them (actions/buttons.ts): `button` as an id
  * under the toolbar `id`; else, of that toolbar's own buttons, those whose function code it is, with or without "btn"
  * and "&" (DETAIL, &DETAIL, btn&DETAIL), or those whose text it is (Find); else `button` as an id anywhere. One hit
  * names a button; several name none (toolbarButton). The toolbar `id` may be the handle the compact view writes for it,
@@ -429,7 +429,7 @@ export interface Meant {
 
 /**
  * The action a call means where it names a control in another form than the one the reader takes, on the screen `view`
- * shows (bench M5: about 40 failed calls). assessAction judges this action and the reader runs it (reader.ts actTimed),
+ * shows (bench M5: about 40 failed calls). assessAction judges this action and the reader runs it (act.ts actTimed),
  * so the action judged is the action run, and its risk is that of the action run:
  * - a table control's column by its field, with "row" (`ctxtRV45A-MABNR`, row 0): that table's cell ({id: table, col});
  * - press or click on a table control with "row": the row selected; with "col" the cursor on that cell (as SAP GUI);
@@ -1261,7 +1261,7 @@ function assessFocus(scene: Scene, ctx: AssessContext, what: string, key: string
 
 /**
  * The button of a popup that a key presses, as the reader presses it
- * (reader.ts `run`, "key"): for a key number N, or Enter (0), the popup's
+ * (actions/commands.ts `key`): for a key number N, or Enter (0), the popup's
  * toolbar button btn[N]. On a value help, Enter in a restriction field is its
  * search button, and Enter elsewhere with a row of the hit list selected is its
  * Copy button (hitListCopy), as in SAP GUI. Enter on a popup without btn[0] whose answers sit
@@ -1501,7 +1501,7 @@ function screenCode(value: string, scene: Scene, a: Assessment): Assessment {
 /**
  * Does this action reach SAP as F2? SAP takes a double-click on a field, a label, a button, a list line or a
  * table control's cell as F2, and the reader double-clicks such a cell for "dblclick" and "grid" with "row"
- * (reader.ts rowCellAction: on a list for every "how" but "cell", on a table for all but "select" and "cell").
+ * (actions/cells.ts rowCellAction: on a list for every "how" but "cell", on a table for all but "select" and "cell").
  * A grid's cell and a tree's node have double-click events of their own; a menu entry, a link of an HTML
  * viewer and the status bar are not SAP fields.
  */
@@ -1719,13 +1719,13 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       }
       const control = findControl(windows, id);
       if (!control) {
-        // Typing, ticking and value help fail on their own when the control is not a field (reader.ts checks the control itself).
+        // Typing, ticking and value help fail on their own when the control is not a field (the act checks the control itself).
         if (!acts) return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
         return commit(`${action.do} on ${quote(id)}, which is not on the screen the server read, so what it does is unknown${lineCellsText(windows, id)}`);
       }
       // The x in the title of the popup in front, which the view lists when it has no button: the reader clicks it, as it
-      // does for F12 there (reader.ts "key"). Judged as that F12, not by the words of its line ("Close (the x in …)").
-      // A click on it is its press, as on any button (reader.ts). Only an id the reader resolves to that x (screen.ts
+      // does for F12 there (actions/commands.ts `key`). Judged as that F12, not by the words of its line ("Close (the x in …)").
+      // A click on it is its press, as on any button (actions/run.ts). Only an id the reader resolves to that x (screen.ts
       // resolveIn): wnd[0]/close fits it here by its tail alone.
       if ((action.do === "press" || action.do === "click") && control.window > 0 && control.window === topOf(windows)?.number && control.id === `wnd[${control.window}]/close` && namesExactly(windows, id, control.id))
         return assessKey("F12", scene, `press ${control.id} (the x in the popup's title, which is F12 there)`, ctx);
@@ -1733,7 +1733,7 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
       // its cell (select, focus), which stays in the page until the next step. Judged as that cell, not as the list.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "check" || action.do === "focus"))
         return { risk: BASE_RISK[action.do] ?? "navigate", reason: "" };
-      // A select, click or press on a line of a classic list is one click on that line's cell (reader.ts rowCellAction).
+      // A select, click or press on a line of a classic list is one click on that line's cell (actions/cells.ts rowCellAction).
       // A hotspot there runs as a double-click does, and the view does not say which cell is one: each is judged as F2
       // (SM37, field test 2026-12-16), so the three get the same answer.
       if (control.kind === "list" && action.row !== undefined && action.row !== null && (action.do === "select" || action.do === "click" || action.do === "press")) {
@@ -1747,7 +1747,7 @@ function judgeAction(action: Action, rawView: string, rawMenus: MenuEntry[], ctx
         return a.risk === "commit" ? a : NAVIGATE;
       }
       // A click on an HTML viewer itself lands on whatever its page shows in the middle: a button, a link, Log off.
-      // The reader refuses it (reader.ts `viewerClick`); the viewer's elements are pressed by their own ids.
+      // The reader refuses it (actions/html.ts `viewerClick`); the viewer's elements are pressed by their own ids.
       // No write is meant there and none can be handed over (field test 2026-12-17: SE80's viewer pressed with
       // "button": "Input Help"): the refusal names the element to press instead of asking the user to press the viewer.
       if (acts && control.kind === "html-viewer") {

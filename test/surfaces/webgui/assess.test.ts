@@ -540,7 +540,7 @@ describe("assess: popups", () => {
   });
 
   // M5 check 2026-12-25 (SAP-24): the x of a popup with no button, as the view lists it, was refused for the words of
-  // its own line ("close" with another word), while F12 there clicks that same x (reader.ts "key") and runs.
+  // its own line ("close" with another word), while F12 there clicks that same x (actions/commands.ts `key`) and runs.
   const X = "wnd[1]/close  button  Close  (the x in the title of this window: it has no other button)";
   const X_POPUP = [...EDIT.split("\n"), 'WINDOW wnd[1]  "Performance Assistant"', X].join("\n");
   const OFF = policyFromEnv({ SAP_WRITE: "off" });

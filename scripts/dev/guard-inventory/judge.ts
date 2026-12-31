@@ -349,12 +349,12 @@ export function webguiItems(input: WebguiInput): Item[] {
           enabled: !m.disabled,
           ...(menus.some((x) => x.sid.startsWith(`${m.sid}/`)) ? { opensSubmenu: true } : {}),
           action,
-          // reader.ts selectMenu: an entry the page greys out (or one below a greyed menu) is refused before any click.
+          // actions/menus.ts chooseMenu: an entry the page greys out (or one below a greyed menu) is refused before any click.
           // Proxy menus too: SAP GUI's menu tree of the same screen carries the same GUI status (Changeable false for
           // the functions it excludes). The live Web GUI pages of 2026-12-16 grey the same entries on the same screens
           // (SU01 Rename, SE11 Add to Pool of Inactive Objects, KO03 Add to Transport, CO03 Deallocate...).
           ...(menus.some((g) => g.disabled && (g.sid === m.sid || m.sid.startsWith(`${g.sid}/`)))
-            ? { outcome: "refused-before-guard" as const, error: `menu entry ${m.sid} "${m.text}" is greyed out${input.menusLive ? "" : " in the SAP GUI capture of this screen"}: the act refuses it (reader.ts)` }
+            ? { outcome: "refused-before-guard" as const, error: `menu entry ${m.sid} "${m.text}" is greyed out${input.menusLive ? "" : " in the SAP GUI capture of this screen"}: the act refuses it (actions/menus.ts)` }
             : webguiJudge(view, menus, language, action)),
           basis: input.menusLive ? "live" : "proxy",
           notes,

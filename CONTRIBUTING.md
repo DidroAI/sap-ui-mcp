@@ -99,7 +99,7 @@ in `surfacesFromEnv`.
 | `src/surfaces/browser/`, `extension/`, `native-host/` | the three browser modes; the Chrome extension and its helper |
 | `src/surfaces/sapgui/` | SAP GUI for Windows through scripting; `ps/` is the PowerShell host |
 | `src/surfaces/diag/`, `src/surfaces/diag/decoder/` | SAP GUI without scripting: the local SAProuter and input through PowerShell; the DIAG decoder, which works without the rest |
-| `src/surfaces/webgui/`, `src/surfaces/webdynpro/`, `src/surfaces/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself |
+| `src/surfaces/webgui/`, `src/surfaces/webdynpro/`, `src/surfaces/fiori/` | Web GUI, Web Dynpro and Fiori in Chrome; what runs inside the page is in `page/` (Web Dynpro: `page.ts`): each function there is sent to the browser as text, so it uses nothing from outside itself. Web GUI: `reader.ts` reads, `act.ts` acts, with one file for each kind of action in `actions/` |
 | `src/record/` | record, replay, repair, export |
 | `src/sdk/`, `src/runner/`, `src/trace/` | the SDK, the test runner, the trace page |
 | `src/mcp/` | the MCP server: its tools, their answers, and the stdio and local Streamable HTTP transports |

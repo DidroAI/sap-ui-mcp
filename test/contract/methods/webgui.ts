@@ -11,11 +11,12 @@
 import type { Page } from "playwright-core";
 import type { Action, Driver, SessionInfo } from "../../../src/core/types.js";
 import { webguiView } from "../../../src/surfaces/webgui/index.js";
-import { act, assess } from "../../../src/surfaces/webgui/reader.js";
+import { assess } from "../../../src/surfaces/webgui/reader.js";
 import { WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { fastWebGuiSession, sharedChrome } from "../../helpers/shared-chrome.js";
 import type { MethodFixture, Opened } from "../contract.js";
 import type { Field, Items, Place, Scenario } from "../scenario.js";
+import { act } from "../../../src/surfaces/webgui/act.js";
 
 export const CHROME = process.env.SAP_TEST_CHROME;
 

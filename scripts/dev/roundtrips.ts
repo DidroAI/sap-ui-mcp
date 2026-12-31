@@ -21,9 +21,10 @@
 import { chromium, type Page } from "playwright-core";
 import type { Action } from "../../src/core/types.js";
 import { webguiView } from "../../src/surfaces/webgui/index.js";
-import { act, assess } from "../../src/surfaces/webgui/reader.js";
+import { assess } from "../../src/surfaces/webgui/reader.js";
 import { WebGuiSession } from "../../src/surfaces/webgui/session.js";
 import { extractFacts } from "../../src/surfaces/webgui/page/control.js";
+import { act } from "../../src/surfaces/webgui/act.js";
 
 const exe = process.env.SAP_TEST_CHROME;
 if (!exe) throw new Error("set SAP_TEST_CHROME to a Chrome or chrome-headless-shell");

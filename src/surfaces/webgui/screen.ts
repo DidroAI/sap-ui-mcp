@@ -442,7 +442,7 @@ export async function lookRead(session: WebGuiSession, ended = false, gridRows?:
     if (r.facts) session.identity = identityOf(r.facts);
     session.shown = r.shown ?? {};
     session.unsaved.seen(r.text);
-    // The user's date format, for an ISO date typed later (reader.ts "set").
+    // The user's date format, for an ISO date typed later (actions/fields.ts `set`).
     const date = dateFormatOf(r.text);
     if (date) session.dateFormat = date;
   }

@@ -18,10 +18,11 @@ import { keepFocused } from "../../../src/surfaces/browser/tab.js";
 import { connect } from "../../../src/sdk/index.js";
 import { ledgerWithTestSurfaces } from "../../../src/sdk/session.js";
 import { webguiView } from "../../../src/surfaces/webgui/index.js";
-import { act, assess } from "../../../src/surfaces/webgui/reader.js";
+import { assess } from "../../../src/surfaces/webgui/reader.js";
 import { frozenAt, TabFrozen, WebGuiSession } from "../../../src/surfaces/webgui/session.js";
 import { fastWebGuiFrame, openTestPage } from "../../helpers/shared-chrome.js";
 import { tempDirs } from "../../helpers/tmp.js";
+import { act } from "../../../src/surfaces/webgui/act.js";
 
 const tmp = tempDirs();
 

@@ -20,11 +20,12 @@ import { resolve } from "../../src/surfaces/sapgui/resolve.js";
 import { assessWda, type WdaJudgeContext } from "../../src/surfaces/webdynpro/assess.js";
 import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/surfaces/webdynpro/page.js";
 import { assessAction } from "../../src/surfaces/webgui/assess.js";
-import { act as webAct, assess as webAssess } from "../../src/surfaces/webgui/reader.js";
+import { assess as webAssess } from "../../src/surfaces/webgui/reader.js";
 import { WebGuiSession } from "../../src/surfaces/webgui/session.js";
 import * as guardScreens from "../helpers/guard-screens.js";
 import { fastWebGuiSession, openTestPage } from "../helpers/shared-chrome.js";
 import { type Fake, fakeDriver, sent } from "../surfaces/diag/fake-driver.js";
+import { act as webAct } from "../../src/surfaces/webgui/act.js";
 
 // SAP-208 (GitHub #236): F4 on VA21's sold-to or ship-to party, with the search help "Customers by Address Attributes",
 // opens a plain popup before the hit list: "Kunden nach Adreßattributen suchen" / "Cust. search using addr. attrib.",
