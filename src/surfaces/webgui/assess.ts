@@ -28,12 +28,13 @@
  */
 import { buttonText, normalizeKey } from "../../guard/action.js";
 import { endsWithId, isTableCell, lastSegment, menuSid, names, parentId, resolveId, writtenLast } from "../../core/ids.js";
-import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing, yesText } from "../../guard/assess-helpers.js";
+import { buttonKey, closes, commit, editingScreen, fieldChoiceRows, listRow, savesVariant, SCREEN_CODE, UNCLASSIFIED, ending, namesExecute, notSafe, outweighed, sapName, withEditing } from "../../guard/assess-helpers.js";
 import { actsIn, changesWhatItNames, changeVerb, codeDecides, exitWord, maintainsSelection, namesEnter, namesF2, namesF8, namesSetting, onlyTranslates, runsReport, safeTexts, SELECTION_SCREEN_ID, switchesMode, TRANSLATION_TARGET_FIELD, withoutExits } from "../../guard/safe-text.js";
 import { ActionError, type Action, type Assessment } from "../../core/types.js";
 import { wantsOn } from "../../core/tick.js";
-import { actWord, alvTotals, asksLogoff, asksToDisplay, locksDisplayOnly, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitBesides, commitCode, commitWord, screenCommitWord, continuesOrConfirms, quitsEditing, debuggerCommand, debuggerCommandRefusal, deletesLines, discardsInput, displayPopupTitle, displayScreen, displayTitle, documentKey, dropsSave, logoffAnswerWrites, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, safeWord, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible, besidesLogoff } from "../../guard/words.js";
+import { actWord, alvTotals, withoutReleaseSettings, bareTcode, changeTitle, CLOSES_SESSIONS, commitCode, commitWord, screenCommitWord, continuesOrConfirms, debuggerCommand, debuggerCommandRefusal, deletesLines, displayPopupTitle, displayScreen, displayTitle, documentKey, draftDocument, draftEdit, itemViewButton, endsLogon, isGotoMenu, languageCovered, layoutMenu, MENU_PROGRAMS, screenFunctionCode, monitorButton, okcodeKind, opensObject, outputListEdit, optionDialog, removesViewCriterion, SAFE_VKEYS, SAFE_WORDS, safeCode, safeMeaning, searchButton, selectButton, SAVE_VKEYS, showsOnly, statusField, transactionButton, updateRunReason, viewDialog, visible, besidesLogoff } from "../../guard/words.js";
 import { codeRun, type Invoked } from "../../guard/code-runner.js";
+import { asksOnlyToDisplay, commitQuestion, declines, discardQuestion, hitList, IMG_ACTIVITY_CELL, leavesPopup, logoffAnswer, type LogoffQuestion, logoffQuestion, opensLockedData, type PopupAnswer, type PopupFacts } from "../../guard/popup-questions.js";
 import { addressSearch, type Popup } from "../../guard/value-help.js";
 import { controlOfMac, vkey, vkeyNumber } from "./keys.js";
 import { shortcutText, withoutShortcuts } from "./labels.js";
@@ -625,44 +626,51 @@ function bareText(t: string): string {
 }
 const INPUT_KINDS = new Set(["field", "dropdown", "checkbox", "radio", "table", "grid", "tree", "text-editor"]);
 
-/** The question of the topmost popup, when it asks whether to save, post, delete...: its question, shortened. */
+/** Answer buttons in a popup's body (Yes, No), and list lines or a grid in it. */
+const answersIn = (w: ViewWindow) => w.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"));
+const listIn = (w: ViewWindow) => w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || c.kind === "grid");
 
-/** A value help's hit list in a popup: list lines or a grid, and no button of its own in its body. */
-function hitList(w: ViewWindow): boolean {
-  const usrButton = w.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"));
-  return !usrButton && w.controls.some((c) => /\/lbl\[\d+,\d+\]$/.test(c.id) || c.kind === "grid");
-}
+/** Does the window offer Save, not greyed out? */
+const offersSave = (w: ViewWindow) =>
+  w.controls.some((c) => {
+    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
+    const key = buttonKey(c.id);
+    const sc = shortcutOf(c.text);
+    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
+  });
 
-function commitQuestion(windows: ViewWindow[], language?: string): string | undefined {
+/** The topmost popup, as the shared rules read it (guard/popup-questions.ts); undefined with no popup open. */
+function popupFacts(windows: ViewWindow[], language?: string): PopupFacts | undefined {
   const top = topOf(windows);
   if (!top || top.number === 0) return undefined;
-  // A value-help hit list (list lines or a grid, no button of its own) is not a question, whatever its entries say.
-  if (hitList(top)) return undefined;
-  const usrButton = top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"));
-  const choices = new Set(top.controls.filter((c) => c.kind === "checkbox" || c.kind === "radio").map((c) => c.text));
-  // A popup titled like the main window ("Customer Create: Initial Screen" over XD01) carries the transaction's
-  // name, not a question: its title then asks nothing.
-  const own = top.title.trim() !== (windows.find((w) => w.number === 0)?.title ?? "").trim();
-  // A question the reader merged into the name of a field below it (field-labels.ts keeps such labels; any other reader may not).
-  const asking = top.controls.filter((c) => c.kind === "field").map((c) => c.text.split(' = "')[0]?.trim() ?? "").filter((t) => t.endsWith("?"));
+  const of = (kind: string) => top.controls.filter((c) => c.kind === kind);
+  const choices = [...of("checkbox"), ...of("radio")].map((c) => c.text);
   // A dialog that only changes how a list looks (Change Layout, Filter, Sort: viewDialog) lists the list's columns in
   // its tables ("Reverse Clearing", "Payment block" in FBL5N's field list): those cells name columns, they ask nothing.
   const view = viewDialog(language, top.title);
-  const asks = (c: ViewControl) => c.kind === "label" && !choices.has(c.text) && !(view && isTableCell(c.id));
-  const whole = [own ? top.title : "", ...top.controls.filter(asks).map((c) => c.text), ...asking, ...viewerText(top)].join(" ");
-  // The title alone can ask ("Save Data"). Otherwise a question is text with answer buttons in the popup body
-  // (Yes / No of POPUP_TO_CONFIRM): a popup whose only buttons sit in its toolbar is a dialog, and a checkbox
-  // label such as MM03's "Create views selected" asks nothing.
-  const asked = own && commitWord(top.title) ? top.title : usrButton && commitWord(whole) ? whole : undefined;
-  if (!asked) return undefined;
-  // "Cancel Customer / Data will be lost. Do you want to cancel processing?": "cancel" followed by a word
-  // reads as "cancel a document" (a reversal), but a popup that says the input will be lost asks whether to
-  // stop editing, and Yes discards. A real commit word in it (save, post) still makes it a commit question.
-  // So does "Cancel Entry / Restrictions are obligatory. Exit editing?" (SM30's work area, OVA2; field test 2026-12-16):
-  // Yes leaves the entry without saving (quitsEditing).
-  if (commitWord(asked) === "cancel a document" && commitWord(whole) === "cancel a document" && (discardsInput(whole) || quitsEditing(whole))) return undefined;
-  return asked;
+  const main = windows.find((w) => w.number === 0)?.title;
+  return {
+    title: top.title,
+    ...(main !== undefined ? { screenTitle: main } : {}),
+    texts: of("label").filter((c) => !choices.includes(c.text) && !(view && isTableCell(c.id))).map((c) => c.text),
+    // The reader merges the label before a field into its line (field-labels.ts): `Label = "value"`.
+    other: ["field", "dropdown", "text-editor", "group", "tab"].flatMap(of).filter((c) => !(view && isTableCell(c.id)) && !IMG_ACTIVITY_CELL.test(c.id)).flatMap((c) => [c.text.split(' = "')[0] ?? "", / = "(.*)"/.exec(c.text)?.[1] ?? ""]).filter(Boolean),
+    choices,
+    viewer: viewerText(top),
+    answers: answersIn(top),
+    list: listIn(top),
+    saves: offersSave(top),
+  };
 }
+
+const commitAsked = (windows: ViewWindow[], language?: string): string | undefined => {
+  const p = popupFacts(windows, language);
+  return p && commitQuestion(p);
+};
+const logoffAsked = (windows: ViewWindow[]): LogoffQuestion | undefined => {
+  const p = popupFacts(windows);
+  return p && logoffQuestion(p);
+};
 
 /** The html[n] element of a viewer that the action names by its text ("button": "Input Help"), as a hint: `, such as {"do":"press","id":"html[3]"} ("Input Help")`. */
 function viewerElementNamed(view: string, action: Action): string {
@@ -676,10 +684,9 @@ function viewerElementNamed(view: string, action: Action): string {
 }
 
 /**
- * Yes in the body of the top popup in ST05 (DISPLAY_QUESTION_TRANSACTIONS), when the popup's only question asks to
- * display something (asksToDisplay), the screen behind it only displays (isDisplayScreen) and the popup offers no Save.
- * Only there: a popup's other sentences may say that Yes writes in words the lists do not hold ("The documents are then
- * posted."), so elsewhere Yes stays refused.
+ * Where Yes to a popup whose only question asks to display something runs (asksOnlyToDisplay), over a screen that only
+ * displays (isDisplayScreen): ST05. Only there: a popup's other sentences may say that Yes writes in words the lists do
+ * not hold ("The documents are then posted."), so elsewhere Yes stays refused.
  */
 const DISPLAY_QUESTION_TRANSACTIONS: ReadonlySet<string> = new Set(["ST05"]);
 /** Programs whose popup lists table fields to choose (SE16's "Select Fields for Selection", SAPLSETB): see popupSays. */
@@ -693,81 +700,20 @@ const fieldChoiceProgram = (scene: Scene): boolean => {
   return FIELD_CHOICE_PROGRAMS.has(program) || (scene.transaction.trim().toUpperCase() === "SE16" && /^\/1BCDWB\/DB[A-Z0-9_/]+$/.test(program));
 };
 
-/**
- * Yes in the body of the top popup that says another session locked the data, so it can be displayed only, and asks
- * only whether to display it (guard/words.ts locksDisplayOnly: view maintenance's "Locked Data"). Yes opens the data in
- * display mode, whatever the screen behind. The popup's title names nothing that writes or acts, and it offers no Save.
- */
-function lockedDataYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
-  const top = topOf(scene.windows);
-  if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button" || !control.id.includes("/usr/")) return false;
-  if (!yesText().test(bareText(text).trim()) || commitWord(top.title) || actWord(top.title)) return false;
-  const says = [...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
-  if (!locksDisplayOnly(ctx.language, says)) return false;
-  return !top.controls.some((c) => {
-    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
-    const key = buttonKey(c.id);
-    const sc = shortcutOf(c.text);
-    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
-  });
-}
-function displayQuestionYes(control: ViewControl, text: string, scene: Scene, ctx: AssessContext): boolean {
-  if (!DISPLAY_QUESTION_TRANSACTIONS.has(scene.transaction.trim().toUpperCase())) return false;
-  const top = topOf(scene.windows);
-  if (!top || top.number === 0 || control.window !== top.number || control.kind !== "button" || !control.id.includes("/usr/")) return false;
-  if (!yesText().test(bareText(text).trim())) return false;
-  const says = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
-  if (!asksToDisplay(ctx.language, says) || !isDisplayScreen(scene, ctx)) return false;
-  return !top.controls.some((c) => {
-    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
-    const key = buttonKey(c.id);
-    const sc = shortcutOf(c.text);
-    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
-  });
-}
-
 /** The text an HTML viewer of a popup shows (POPUP_TO_CONFIRM writes its question there), as one text. */
 const viewerText = (w: ViewWindow): string[] => w.controls.filter((c) => c.kind === "html-viewer").flatMap((c) => c.lines ?? []);
-
-/**
- * The topmost popup, when it asks whether to throw unsaved input away ("Data
- * will be lost. Do you want to cancel processing?") and nothing else: no
- * commit question (commitQuestion), answers in its body. Each answer either
- * discards the input or goes back to it; none writes.
- */
-function discardQuestion(windows: ViewWindow[], language?: string): string | undefined {
-  const top = topOf(windows);
-  if (!top || top.number === 0 || commitQuestion(windows, language)) return undefined;
-  if (!top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) return undefined;
-  const whole = [top.title, ...top.controls.filter((c) => c.kind === "label").map((c) => c.text), ...viewerText(top)].join(" ");
-  return discardsInput(whole) || quitsEditing(whole) ? whole : undefined;
-}
-
-/**
- * The question of the popup in front when it asks whether to log off, under any title ("Log Off", "Confirmer" /
- * "Voulez-vous vous déconnecter ?"): guard/words.ts asksLogoff, the rule of every surface. The text of an HTML viewer
- * asks too where the popup has answers in its body, as in commitQuestion: help shown in a popup without them asks nothing.
- */
-function logoffAsked(windows: ViewWindow[]): string | undefined {
-  const top = topOf(windows);
-  if (!top || top.number === 0) return undefined;
-  const lines = [top.title, ...top.controls.filter((c) => c.kind === "label" || c.kind === "field").map((c) => c.text.split(' = "')[0] ?? "")];
-  if (top.controls.some((c) => c.kind === "button" && c.id.includes("/usr/"))) lines.push(...viewerText(top));
-  const whole = lines.join(" ").replace(/\s+/g, " ").trim();
-  return asksLogoff(...lines, whole) ? whole : undefined;
-}
 
 /** The keys that leave a log-off popup without an answer, or only ask for help. */
 const NOT_ANSWERS = new Set(["F12", "ESCAPE", "F3", "SHIFT_F3", "F1", "F4"]);
 
-/** Does this button of a popup decline what the popup asks? Cancel by its id, or No, Cancel, Back... by its text. */
-function declines(control: ViewControl, text: string, ctx: AssessContext): boolean {
+/** The keys Web GUI names for Back, Cancel and Exit. */
+const LEAVE_VKEYS: Record<string, number> = { F3: 3, F12: 12, ESCAPE: 12, SHIFT_F3: 15 };
+
+/** The button pressed, as the shared rules read it: its key is its id's, else the one its text names. */
+function answerOf(control: ViewControl, text: string, ctx: AssessContext): PopupAnswer {
   const key = buttonKey(control.id);
-  if (key === 12 || key === 3 || key === 15) return true;
-  const sc = shortcutOf(text);
-  if (sc === "F12" || sc === "ESCAPE" || sc === "F3" || sc === "SHIFT_F3") return true;
-  const means = safeWord(ctx.language, withoutShortcuts(text));
-  return means === "no" || means === "cancel" || means === "back" || means === "exit" || means === "help" || means === "display";
+  const byText = LEAVE_VKEYS[shortcutOf(text) ?? ""];
+  return { language: ctx.language, texts: [withoutShortcuts(text)], key: leavesPopup(key) ? key : (byText ?? key) };
 }
 
 /**
@@ -918,13 +864,8 @@ function displayPopupEnter(control: ViewControl, text: string, scene: Scene, ctx
   if (!isDisplayScreen(scene, ctx, choice)) return false;
   // What the popup says: a question in its body ("Do you want to post the document?", "Reverse document 185?") is no
   // header to read on, whatever its Enter is called. A field's label names the field; its value and the rest count.
-  if (commitQuestion(scene.windows, ctx.language) || popupSays(top, scene).some((t) => commitWord(t) || actWord(t))) return false;
-  return !top.controls.some((c) => {
-    if (c.kind !== "button" || /\(greyed out\b/.test(c.text)) return false;
-    const key = buttonKey(c.id);
-    const sc = shortcutOf(c.text);
-    return (key !== undefined && SAVE_VKEYS.has(key)) || (sc !== undefined && SAVE_KEYS.has(sc));
-  });
+  if (commitAsked(scene.windows, ctx.language) || popupSays(top, scene).some((t) => commitWord(t) || actWord(t))) return false;
+  return !offersSave(top);
 }
 
 /**
@@ -996,7 +937,7 @@ function mainTwin(text: string, scene: Scene): ViewControl | undefined {
  */
 function enterNamesHold(win: ViewWindow | undefined, scene: Scene, ctx: AssessContext): boolean {
   if (!win || win.number === 0) return false;
-  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList(win) || displayPopupTitle(ctx.language, win.title) || valueHelpAddressSearch(win, scene, ctx);
+  return viewDialog(ctx.language, win.title) || optionDialog(ctx.language, win.title) || isValueHelp(win) || hitList({ answers: answersIn(win), list: listIn(win) }) || displayPopupTitle(ctx.language, win.title) || valueHelpAddressSearch(win, scene, ctx);
 }
 
 /**
@@ -1093,14 +1034,13 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   const saveKey = (key !== undefined && SAVE_VKEYS.has(key)) || (!!sc && SAVE_KEYS.has(sc));
   // A popup that asks to log off, whatever its title: every answer but No, Cancel, Back... logs off (surfaces/sapgui/assess.ts).
   // No to "Save the changes before you log off?" logs off too, without saving; an answer that also saves is refused.
-  const off = control && control.window > 0 && control.window === topOf(scene.windows)?.number ? logoffAsked(scene.windows) : undefined;
-  if (off && control) {
-    const where = `${named} on the popup ${quote(off)}`;
-    // No, "Don't Save" or "Discard" to "Save the changes before you log off?" logs off without saving.
-    const drops = dropsSave(text) || (declines(control, text, ctx) && safeWord(ctx.language, withoutShortcuts(text)) === "no");
-    if (drops && (!declines(control, text, ctx) || commitBesides(["log off", "confirm"], off))) return closes(where);
-    if (!declines(control, text, ctx)) return ending(where, logoffAnswerWrites(text, off) ?? (saveKey ? "save" : undefined));
-  }
+  const inPopup = !!control && control.window > 0 && control.window === topOf(scene.windows)?.number;
+  const popup = inPopup ? popupFacts(scene.windows, ctx.language) : undefined;
+  const answer = control ? answerOf(control, text, ctx) : undefined;
+  const declined = answer && declines(answer);
+  const off = popup && logoffQuestion(popup);
+  const ends = off && logoffAnswer(off, [text], declined, saveKey ? "save" : undefined);
+  if (off && ends) return ending(`${named} on the popup ${quote(off.text)}`, ends.writes);
   // Ending the logon, before Save keys and function codes: a button that both saves and logs off ("Save and Log Off",
   // or btn[11] / Ctrl+S labelled Log Off) is refused under both SAP_WRITE=off and SAP_ALLOW_LOGOFF=off (ending).
   if (endsLogon(text)) {
@@ -1125,8 +1065,9 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // stay refused.
   if (control && control.kind === "link" && VIEWER_ELEMENT.test(control.id) && control.window === 0 && topOf(scene.windows)?.number === 0 && showsOnly(ctx.language, text) && !commitWord(withoutReleaseSettings(text)) && isDisplayScreen(scene, ctx))
     return navigate(`${named} of an HTML viewer shows something on a screen that only displays`);
-  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (lockedDataYes).
-  if (control && lockedDataYes(control, text, scene, ctx)) return navigate(`${named} opens data another session locked, for display only`);
+  // Yes to "The data is locked by user X and can be displayed only. Do you want to display locked data?" (opensLockedData).
+  const inBody = control?.kind === "button" && control.id.includes("/usr/");
+  if (popup && answer && inBody && opensLockedData(popup, answer)) return navigate(`${named} opens data another session locked, for display only`);
   // "Remove filter criterion (F6)" in ALV's Filter dialog: the criterion leaves the list's view, nothing is deleted in SAP.
   if (control && control.window > 0 && viewDialog(ctx.language, win?.title) && removesViewCriterion(ctx.language, text)) return navigate(`${named} takes a criterion out of the list's view`);
   // An item function of a new document that was never saved (draftScreen): delete, add, copy or block a line
@@ -1138,17 +1079,17 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // FB03's "Document Header" popup: its Enter, "Continue/Confirm (Enter)", goes on from a popup over a screen that only
   // displays (field test 2026-12-16): "Confirm" there is the name of Enter, as on a message popup.
   if (control && continuesOrConfirms(bareText(text)) && displayPopupEnter(control, text, scene, ctx)) return navigate(`${named} goes on from a popup over a screen that only displays`);
-  // Yes on a popup whose only question asks to display something, over a screen that only displays (asksToDisplay:
+  // Yes on a popup whose only question asks to display something, over a screen that only displays (asksOnlyToDisplay:
   // ST05's "Do you want to display the available trace records?").
-  if (control && displayQuestionYes(control, text, scene, ctx)) return navigate(`${named} answers a question that only asks to display, over a screen that only displays`);
+  if (popup && answer && inBody && DISPLAY_QUESTION_TRANSACTIONS.has(scene.transaction.trim().toUpperCase()) && asksOnlyToDisplay(popup, answer) && isDisplayScreen(scene, ctx)) return navigate(`${named} answers a question that only asks to display, over a screen that only displays`);
   if (commitWord(text)) return commit(named);
   if (control && control.window > 0 && control.kind === "button") {
-    const asked = commitQuestion(scene.windows, ctx.language);
+    const asked = commitAsked(scene.windows, ctx.language);
     // "Delete the item?" on the first popup over a new, unsaved document: the answer deletes a line of that
     // document in memory (deletesLines names a line; a template or a variant is saved on its own and stays a write).
-    if (asked && !declines(control, text, ctx) && control.window === 1 && topOf(scene.windows)?.number === 1 && deletesLines(ctx.language, popupText(win)) && draftScreen(scene, ctx))
+    if (asked && !declined && control.window === 1 && topOf(scene.windows)?.number === 1 && deletesLines(ctx.language, popupText(win)) && draftScreen(scene, ctx))
       return navigate(`${named} on the popup ${quote(asked)} deletes a line of the new document, which is not saved yet`);
-    if (asked && !declines(control, text, ctx)) {
+    if (asked && !declined) {
       const where = `${named} on the popup ${quote(asked)}`;
       return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);
     }
@@ -1202,7 +1143,7 @@ function assessFunction(what: string, text: string, control: ViewControl | undef
   // A search button by its SAP name (BP's locator "Start", btnBUS_LOCA_SRCH01-GO), unless its text says it acts.
   if (control && control.kind === "button" && searchButton(control.id) && !actWord(withoutShortcuts(text).trim().replace(/^start$/i, ""))) return navigate(`${named} starts a search`);
   // An answer to "Data will be lost..." (discardQuestion) discards the input or keeps it.
-  if (control && control.window > 0 && control.kind === "button" && control.window === topOf(scene.windows)?.number && discardQuestion(scene.windows, ctx.language))
+  if (popup && control?.kind === "button" && discardQuestion(popup))
     return navigate(`${named} on a popup that asks whether to discard unsaved input`);
   // Where the button sits can say it writes nothing (each rule above its function). These rules lean on the
   // commit words to keep "Delete from personal list" or a "Post" pushbutton a commit, so they hold only where
@@ -1450,11 +1391,11 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
     // A key that is no button of a log-off popup but Cancel, Back, Exit or help answers it (surfaces/sapgui/assess.ts).
     const off = !hit?.control && !hit?.focused && /^(ENTER|(SHIFT_|CTRL_|CTRL_SHIFT_)?F\d+)$/.test(name) && !NOT_ANSWERS.has(name) ? logoffAsked(windows) : undefined;
     // Which answer the key gives is not known: one that may also save ("Save the changes before you exit?") is refused.
-    if (off) return ending(`${what} on the popup ${quote(off)}`, commitBesides(["log off", "confirm"], off));
+    if (off) return ending(`${what} on the popup ${quote(off.text)}`, off.also);
     if (hit?.asksDefault) {
       // Enter on Yes / No without the focus on an answer: SAP would press the popup's default answer, which
       // the page does not tell. The reader refuses it and lists the answers; for the guard it may be any of them.
-      const asked = commitQuestion(windows, ctx.language);
+      const asked = commitAsked(windows, ctx.language);
       if (asked) {
         const where = `${what} (Enter) would press the default answer of the popup ${quote(asked)}, which the server cannot tell`;
         return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);
@@ -1470,7 +1411,7 @@ function assessKey(asked: unknown, scene: Scene, what: string, ctx: AssessContex
   }
   // Enter on a popup presses its default button.
   if (name === "ENTER" && top > 0) {
-    const asked = commitQuestion(windows, ctx.language);
+    const asked = commitAsked(windows, ctx.language);
     if (asked) {
       const where = `${what} (Enter) answers the popup ${quote(asked)}`;
       return endsLogon(asked) ? ending(where, besidesLogoff(true, asked)) : commit(where);

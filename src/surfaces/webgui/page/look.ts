@@ -392,7 +392,7 @@ export function extractLook(limits: {
   /**
    * The row label a field or dropdown with no label of its own takes (rowName), or "": only a read-only one, not a
    * cell ([col,row]), and not one whose tooltip asks ("...?"): the guard reads a popup's question from its fields' names
-   * (assess.ts commitQuestion). A label drawn apart right before it still names it (field-labels.ts).
+   * (guard/popup-questions.ts). A label drawn apart right before it still names it (field-labels.ts).
    * A field whose tooltip says something else than the row label is not that label's description: it keeps its
    * tooltip (VA03: "Net value [9.018,00] [USD]", the currency is "SD Document Currency", not "Net value"; MM03's
    * description "Material Description" stays "Material"). Same rule as SAP GUI scripting (surfaces/sapgui/format.ts ownLabels):

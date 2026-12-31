@@ -13,6 +13,7 @@ import { asksLogoff } from "../../src/guard/words.js";
 import type { DiagElement, DiagScreen, DiagWindow } from "../../src/surfaces/diag/decoder/index.js";
 import { assessAction as fioriAssess } from "../../src/surfaces/fiori/risk.js";
 import { assessDiag, resolveTarget } from "../../src/surfaces/diag/index.js";
+import { assess as guiAssess } from "../../src/surfaces/sapgui/assess.js";
 import { assessWda } from "../../src/surfaces/webdynpro/assess.js";
 import type { WdaControl, WdaKind, WdaPage, WdaWindow } from "../../src/surfaces/webdynpro/page.js";
 import { assessAction as webguiAssess } from "../../src/surfaces/webgui/assess.js";
@@ -200,5 +201,45 @@ describe("review: every answer and key on every surface", () => {
       expect(() => assessWda(a, page(SAVE_Q), ctx)).toThrow("would save and log off at once");
     }
     expect(assessWda(normalizeAction({ do: "press", id: "popup1/btn[1]" }), page(SAVE_Q), ctx)).toMatchObject({ risk: "commit", closes: true });
+  });
+});
+
+describe("one rule for the answers to a log-off question (guard/popup-questions.ts)", () => {
+  const PLAIN = "Do you want to exit the system?";
+  const SAVES = "Save the changes before you exit the system?";
+  const sapgui = (q: string, answer: string): Assessment =>
+    guiAssess(
+      { transaction: "ZT02", program: "SAPLSPO1", screen: "100", language: "EN", activeWindow: "wnd[1]", windows: [{ id: "wnd[0]", title: "Change Synthetic Order", controls: [] }, { id: "wnd[1]", title: "Confirm", controls: [{ id: "wnd[1]/usr/txtLINE", type: "GuiTextField", name: "LINE", text: q, tip: "" }, { id: "wnd[1]/usr/btnANSWER", type: "GuiButton", name: "ANSWER", text: answer, tip: "" }] }] },
+      { do: "press", id: "wnd[1]/usr/btnANSWER" },
+      { id: "wnd[1]/usr/btnANSWER", type: "GuiButton", name: "ANSWER", text: answer, tip: "" },
+    );
+  const webgui = (q: string, answer: string): Assessment =>
+    webguiAssess({ do: "press", id: "wnd[1]/usr/btnANSWER" }, ["TRANSACTION ZT02  PROGRAM ZPROG  SCREEN 200  SYSTEM XYZ (100) host", 'WINDOW wnd[0]  "Change Synthetic Order"', 'WINDOW wnd[1]  "Confirm"', `wnd[1]/usr/txtLINE  label  ${q}`, `wnd[1]/usr/btnANSWER  button  ${answer}`].join("\n"), [], { language: "EN" });
+  const diag = (q: string, answer: string): Assessment => {
+    const el = (e: Partial<DiagElement>) => ({ kind: "field", name: "", text: "", row: 1, col: 2, width: 40, input: false, hidden: false, path: [], etype: 130, ...e }) as DiagElement;
+    const win = (over: Partial<DiagWindow>) => ({ index: 0, modal: false, title: "Change Synthetic Order", program: "ZPROG", dynpro: "0200", guiStatus: "", guiStatusProgram: "", size: { rows: 20, cols: 156 }, menus: [], toolbar: [], keys: [], elements: [], tabstrips: [], tables: [], controls: [], containers: [], ...over }) as DiagWindow;
+    const s = { mode: 0, step: 1, session: { system: "XYZ", client: "100", user: "U", language: "EN" }, windows: [win({}), win({ index: 1, modal: true, title: "Confirm", elements: [el({ name: "LINE", text: q }), el({ kind: "button", name: "ANSWER", text: answer, fcode: "OPT1", input: true, row: 4 })] })] } as DiagScreen;
+    const a = { do: "press", id: "{OPT1}" };
+    return assessDiag(s, a, resolveTarget(s, a));
+  };
+  const webdynpro = (q: string, answer: string): Assessment => {
+    const ctl = (kind: WdaKind, dom: string, label: string): WdaControl => ({ sid: "", dom, kind, label, states: [] });
+    return assessWda(normalizeAction({ do: "press", id: "popup1/btn[0]" }), { windows: [{ name: "main", title: "Display Test Order", controls: [] }, { name: "popup1", title: "Confirm", controls: [ctl("text", "A1", q), ctl("button", "A2", answer)] }], ms: 1 }, { language: "EN", app: "/ZTEST/ORDER", title: "Display Test Order" });
+  };
+  test.each([["SAP GUI", sapgui], ["Web GUI", webgui], ["DIAG", diag], ["Web Dynpro", webdynpro]] as [string, (q: string, answer: string) => Assessment][])("%s", (_, answered) => {
+    const a = { do: "press", id: "x" };
+    const off = policyFromEnv({ SAP_WRITE: "off" });
+    // Leaves the popup: it runs with writes off.
+    for (const [q, answer] of [[PLAIN, "No"], [PLAIN, "Cancel"], [SAVES, "Cancel"]] as const) {
+      const r = answered(q, answer);
+      expect([q, answer, r.closes, decide(off, a, r).run]).toEqual([q, answer, undefined, true]);
+    }
+    // Ends the logon, and nothing else.
+    for (const [q, answer] of [[PLAIN, "Yes"], [PLAIN, "Confirm"], [SAVES, "No"], [SAVES, "Don't Save"], [SAVES, "Discard"]] as const) {
+      const r = answered(q, answer);
+      expect([q, answer, r.risk, r.closes, decide(off, a, r).run, decide(on, a, r).run, decide(allowed, a, r).run]).toEqual([q, answer, "commit", true, false, false, true]);
+    }
+    // Writes too: refused under every policy.
+    for (const [q, answer] of [[SAVES, "Yes"], [SAVES, "Confirm"], [PLAIN, "Discard and Post"], ["Confirm the goods receipt before you log off?", "Yes"]] as const) expect(() => answered(q, answer), `${q} ${answer}`).toThrow("and log off at once");
   });
 });

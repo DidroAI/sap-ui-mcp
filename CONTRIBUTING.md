@@ -91,7 +91,7 @@ in `surfacesFromEnv`.
 | --- | --- |
 | `src/core/` | what everything needs, with no rule about what SAP does: the `Surface` and `Driver` types, ids, keys, notation, files, the per-session queue |
 | `src/mask/` | `SAP_MASK_FIELDS`: which values are hidden in what goes out |
-| `src/guard/` | whether an action may run: its normal form (`action.ts`), the commit and safe words, what the surfaces' `assess` functions share, the policy (`guard.ts`) |
+| `src/guard/` | whether an action may run: its normal form (`action.ts`), the commit and safe words, what the surfaces' `assess` functions share (what a popup asks: `popup-questions.ts`), the policy (`guard.ts`) |
 | `src/view/` | a screen as text and as facts, on every surface: shortened, compared, searched, read by rows; its controls, grids and buttons; the recording's file format and an action as code |
 | `src/session/` | the registry of sessions, SAP's own help, a session that stopped answering |
 | `src/act/` | what surrounds an action, for the MCP server, the SDK and a replay alike: batches, late changes, OData reads and the action ledger |
