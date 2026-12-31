@@ -1214,7 +1214,7 @@ export async function replay(driver: Driver, policy: Policy, recorded: SapTest, 
   // PREPARED stays on the write screen: its input is what the person saves.
   if (failed && !stays && !result.prepared && (options.leaveOnFailure ?? true) && info.surface !== "webdynpro") {
     // Fiori: the popup it stopped on is closed, and the app left for the launchpad's home page. Input the launchpad knows of
-    // keeps the app open (its question is answered Cancel, fiori/driver.ts open), and a draft stays on the server.
+    // keeps the app open (its question is answered Cancel, fiori/opener.ts open), and a draft stays on the server.
     if (info.surface === "fiori")
       await readNow()
         .then((s) => closeFioriPopups(s, () => {}))

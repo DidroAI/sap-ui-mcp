@@ -33,7 +33,7 @@ export const STUCK_MIN_MS = 15_000;
 const VIEW_SAYS: [Dead, RegExp][] = [
   // Web GUI's lock (webgui/index.ts STILL_WORKING), Web Dynpro's and DIAG's pending step.
   ["busy", /^NOTE SAP is still working on a step/m],
-  // fiori/driver.ts blankPageNote and FRAME_NOT_LOADED; webdynpro/view.ts.
+  // fiori/open.ts blankPageNote and FRAME_NOT_LOADED; webdynpro/view.ts.
   ["blank", /^NOTE the page shows nothing yet/m],
   ["blank", /^NOTE the screen could not be read \(still loading\?\)/m],
   ["blank", /^FRAME Web Dynpro app[^\n]*: its frame has not loaded yet/m],

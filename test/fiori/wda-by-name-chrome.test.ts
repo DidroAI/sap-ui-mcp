@@ -68,7 +68,7 @@ interface Launchpad {
 
 describe.skipIf(!process.env.SAP_TEST_CHROME)("Fiori: a Web Dynpro application opened by its name (SAP-139)", () => {
   // Each test has a launchpad of its own (a context, a page, a driver), so the tests run at once. Each at an address
-  // of its own: the names SAP said are no transaction are kept for the process, by launchpad address (driver.ts NO_TCODE).
+  // of its own: the names SAP said are no transaction are kept for the process, by launchpad address (open.ts NO_TCODE).
   let launchpads = 0;
   const { test, current: S } = concurrentTests(
     async (): Promise<Launchpad> => {
