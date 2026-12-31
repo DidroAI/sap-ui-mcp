@@ -309,6 +309,23 @@ describe("ui5Control facts: review round 3, verifier", () => {
     expect(read(false)).toMatchObject({ buttons: ["Save", "Cancel", "Close"], hidden: [0, 1] });
     expect(read(true)?.hidden).toBeUndefined();
   });
+  test("a popover's or a dialog's buttons in its content, by their labels; none listed where it has buttons of its own", () => {
+    for (const type of ["sap.m.Popover", "sap.m.Dialog"]) {
+      const b = (id: string, props: Record<string, unknown>, tooltip = "") => new FakeControl({ type: "sap.m.Button", id, isA: ["sap.m.Button"], props, tooltip });
+      const [close, cancel, icon] = [b("__close4", { text: "Close" }), b("__cancel4", { text: "Cancel" }), b("__help4", { text: "" }, "Help")];
+      const own: FakeControl[] = [];
+      const pop = new FakeControl({ type, id: "__popup4", isA: [type], props: { title: "" }, methods: { getButtons: () => own } as never });
+      close.spec.parent = pop;
+      if (pop.dom) pop.dom.querySelectorAll = ((sel: string) => (sel === ".sapMBtn" ? [close.dom, cancel.dom, icon.dom] : [])) as never;
+      installPage([pop, close, cancel, icon]);
+      const read = () => ui5Control({ handle: "__close4", op: "facts" }).facts?.dialog;
+      expect(read()?.buttons).toBeUndefined();
+      expect(read()?.contentButtons).toEqual(["Close", "Cancel", "Help"]);
+      own.push(close);
+      expect(read()).toMatchObject({ buttons: ["Close"] });
+      expect(read()?.contentButtons).toBeUndefined();
+    }
+  });
   test("the popup around a dialog: a ViewSettingsDialog by its dialog's id, a SelectDialog by its parent", () => {
     const vsd = new FakeControl({ type: "sap.m.ViewSettingsDialog", id: "app--vsd", hidden: true });
     const inner = new FakeControl({ type: "sap.m.Dialog", id: "app--vsd-dialog", isA: ["sap.m.Dialog"], props: { title: "" } });

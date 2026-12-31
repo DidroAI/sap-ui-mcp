@@ -473,8 +473,9 @@ in display mode, and one with a draft is not opened. It fails closed there too:
   Next, the emphasized one). Known to be safe: a message that only tells,
   a value help, a filter bar, and a sort, filter or settings dialog known
   by its class, by the button that opened it, or by a title over a text
-  that says nothing else. Close beside a Cancel or a No is what the
-  dialog asks about, so it is judged as its OK ("Close order 4711?");
+  that says nothing else. Close beside a Cancel, a No or a
+  "Keep Open" is what the dialog asks about, so it is judged as its OK
+  ("Close order 4711?");
 - the OK of a table's settings dialog (columns, sort, filter, group)
   changes the view only where the table keeps its settings in a view you
   save (variant management) or on the page: there it runs, the view shows

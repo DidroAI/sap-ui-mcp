@@ -436,6 +436,14 @@ export function ui5Control(a: ControlRequest, match = matchNamed): ControlResult
         if (btns.length) f.dialog.buttons = btns.map((b) => text(prop(b, "text") ?? "") || text(b.getTooltip_AsString?.()));
         // A popover's buttons in its content (the draft's Discard; an app's own question): how many.
         else if (d && isA(p, "sap.m.Popover")) f.dialog.buttonCount = d.querySelectorAll(".sapMPopoverCont .sapMBtn").length;
+        // A dialog's or a popover's with none of its own: the labels of those drawn anywhere in it, in order.
+        if (d && !btns.length && (isA(p, "sap.m.Popover") || isA(p, "sap.m.Dialog"))) {
+          const drawn = Array.from(d.querySelectorAll(".sapMBtn")).map((e) => {
+            const b = byId(e.id);
+            return text(prop(b, "text") ?? "") || text(b?.getTooltip_AsString?.()) || text((e as HTMLElement).innerText);
+          });
+          if (drawn.length) f.dialog.contentButtons = drawn;
+        }
         // Those the app does not show now, by their place: the Cancel of a dialog in display mode declines nothing.
         const hidden = btns.flatMap((b, i) => (prop(b, "visible") === false ? [i] : []));
         if (hidden.length) f.dialog.hidden = hidden;

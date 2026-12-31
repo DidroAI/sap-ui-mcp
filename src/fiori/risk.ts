@@ -191,24 +191,29 @@ const DECLINES = new Set(["no", "cancel", "back", "exit", "help", "display"]);
 const declines = (f: ControlFacts, ctx: RuleContext) => DECLINES.has(safeWord(ctx.language, f.text) ?? "") && safeText(f, ctx);
 /** "Close" or "Exit" and no more than a part of the screen, in any language the rules know, whatever the page's language. */
 const closeLabel = (text: string) => (exitWord(text) !== undefined ? closesView(text) : /^(?:fechar|chiudi|sluiten)$/iu.test(text.trim()));
-/** A Cancel or a No, in any language the rules know, whatever the page's language. */
-const cancelLabel = (text: string) => /^(?:annulla|annuleren|não|nee)$/iu.test(text.trim()) || ["no", "cancel"].includes(safeWord("en", text) ?? "");
+/** A label that starts with No ("No, keep open", "Nein, nicht schließen"), or is a Cancel the word table does not know. */
+const NO_LABEL = /^(?:no|nein|non|não|nee|dismiss)(?![\p{L}\p{N}])|^(?:cancel|abbrechen|annuler|cancelar|annulla|annuleren)(?:\s+(?:esc|escape|échap|f12))?$/iu;
+/** "Do not close", "Don't close", "Auftrag nicht schließen", "Ne pas fermer": the label says what is not done. */
+const NOT_LABEL = /(?<![\p{L}\p{N}])(?:not|don['’´`]?t|nicht|ne\s+pas|niet)(?![\p{L}\p{N}])/iu;
+/** "Keep Open", "Stay", "Leave open", "Offen lassen", "Laisser ouvert": it stays as it is. "Open Order" is none. */
+const KEEP_LABEL =
+  /^(?:keep|stay|remain|garder|conserver|rester|mantener|conservar|permanecer|quedarse)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?:behalten|beibehalten|bleiben|(?:offen|geöffnet)\s+(?:lassen|halten))$|^(?:leave\s(?:.*\s)?open|laisser\s(?:.*\s)?ouverte?s?|dejar\s(?:.*\s)?abiert[oa]s?)$/iu;
+/** A Cancel, a No, or another label that leaves things as they are, whatever the page's language. Only for closeActs: it makes no button safe. */
+const cancelLabel = (text: string) => {
+  const t = text.replace(/\s*\([^()]*\)\s*$/u, "").trim();
+  return NO_LABEL.test(t) || NOT_LABEL.test(t) || KEEP_LABEL.test(t) || ["no", "cancel"].includes(safeWord("en", text) ?? "");
+};
 /**
  * Close is what its dialog asks about: another button the dialog shows is a Cancel or a No, so Close does not decline
  * ("Close order 4711?" Close, Cancel). It is judged as the dialog's OK. Not in a value help or a settings dialog, nor a
- * Close that is no button of the dialog's own. Where the reader could not list the buttons (a popover's, in its content),
- * the end of its text says them.
+ * Close that is no button of the dialog's own. Where the dialog has no buttons of its own, those in its content count.
  */
 const closeActs = (f: ControlFacts, ctx: RuleContext) => {
   const d = f.dialog;
   if (!d || !BUTTON_LIKE.test(f.type) || isLink(f) || !closeLabel(f.text) || safeDialog(f, ctx)) return false;
   if (!DIALOG_LIKE.test(d.type) && !asks(f, ctx)) return false;
-  if (d.buttons) return (d.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && d.buttons.some((b, i) => !d.hidden?.includes(i) && cancelLabel(b));
-  const own = f.text.trim();
-  const said = bodyOf(d).trim();
-  const beside = said.endsWith(own) ? said.slice(0, -own.length).trim() : said;
-  const last = /[\p{L}\p{N}]+$/u.exec(beside)?.[0] ?? "";
-  return said.includes(own) && cancelLabel(last);
+  if (!d.buttons) return (d.contentButtons ?? []).some(cancelLabel);
+  return (d.buttons.includes(f.text) || STRONG_TYPE.test(f.buttonType ?? "")) && d.buttons.some((b, i) => !d.hidden?.includes(i) && cancelLabel(b));
 };
 const isLink = (f: ControlFacts) => /Link$|ObjectIdentifier$/.test(f.type);
 /** The first word of a handler's name that moves or shows: navTo, onNavigate, onShowPopover, openExternalLink. */
@@ -615,7 +620,7 @@ const leavesWithLoss = (f: ControlFacts, ctx: RuleContext) => {
   if (!isButton(f) || !d || !/Dialog$|MessageBox$/.test(d.type) || commitText(`${f.text} ${d.title} ${d.text}`) || !discardsInput(d.text)) return false;
   if ((f.handlers ?? []).some((h) => h !== ANONYMOUS && !movesOnly(h) && !handlerWords(h).every((w) => LEAVE_HANDLER_WORDS.has(w)))) return false;
   if (LEAVE_ANSWER.test(f.text.trim())) return true;
-  if (closeActs(f, ctx)) return LEAVE_WORDS.test(`${d.title} ${d.text}`) && onlyAsksToLeave({ ...d, text: bodyWithoutButtons(d) });
+  if (closeActs(f, ctx)) return LEAVE_WORDS.test(`${d.title} ${d.text}`) && onlyAsksToLeave({ ...d, text: bodyWithoutButtons({ ...d, buttons: d.buttons ?? d.contentButtons ?? [] }) });
   if (!agrees(f, ctx) && !YES_TEXT.test(f.text.trim()) && !/^(proceed|fortfahren)$/i.test(f.text.trim())) return false;
   return LEAVE_WORDS.test(`${d.title} ${d.text}`) && onlyAsksToLeave(d);
 };
