@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
-## 0.9.3 (2026-12-30)
+## 0.9.3 (2026-12-31)
 
 ### Added
 
