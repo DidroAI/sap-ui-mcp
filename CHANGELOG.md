@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Changed
+
+- SAP GUI scripting reads screens faster: SAP GUI's objects are read by
+  compiled C# that keeps the members' numbers, instead of asking SAP GUI for
+  them on every read. Each read says the same as before. Where Windows does
+  not let PowerShell compile C#, screens are read as before, and `doctor`
+  says so ([FAQ](docs/faq.md#sap-gui-s-message-boxes-can-be-read)).
+
 ## 0.9.3 (2026-12-31)
 
 ### Added

@@ -369,7 +369,7 @@ describe("sapgui doctor", () => {
     const engine: DoctorEngine = { engine: true, connections: [{ description: "DEM", disabledByServer: false, sessions: 1 }] };
     const settings = { UserScripting: on, WarnOnAttach: off, WarnOnConnection: off };
     const failed = await doctor(host({ languageMode: "FullLanguage", processes: ["saplogon"], settings, boxReader: "Add-Type: compile failed." }, engine));
-    expect(failed.find((c) => c.check === "SAP GUI's message boxes can be read")).toMatchObject({ ok: false, detail: "no (Add-Type: compile failed), so a connection SAP dropped is not seen" });
+    expect(failed.find((c) => c.check === "SAP GUI's message boxes can be read")).toMatchObject({ ok: false, detail: "no (Add-Type: compile failed), so a connection SAP dropped is not seen, and screens are read more slowly" });
     const fine = await doctor(host({ languageMode: "FullLanguage", processes: ["saplogon"], settings }, engine));
     expect(fine.some((c) => c.check === "SAP GUI's message boxes can be read")).toBe(false);
   });

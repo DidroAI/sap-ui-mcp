@@ -25,8 +25,11 @@
 # running object table (Get-SapGui). No setting or environment variable can
 # point it at anything else.
 #
-# Every COM call is late bound through IDispatch (InvokeMember), which needs no
-# type library and works on the object SAP GUI registers as "SAPGUI".
+# Every COM call is late bound through IDispatch, which needs no type library and
+# works on the object SAP GUI registers as "SAPGUI". Reads go through compiled C#
+# that keeps the members' numbers (SapUiCom, in Box-Api), or through InvokeMember
+# where Windows PowerShell may not compile; methods without a result and property
+# writes always go through InvokeMember.
 
 $ErrorActionPreference = 'Stop'
 
@@ -88,16 +91,22 @@ $CALL = $BF::InvokeMethod
 $PUT = $BF::SetProperty
 $COM = [System.__ComObject]
 
+# Reads go through SapUiCom (Box-Api sets this once it has compiled); $false: through InvokeMember, three to four
+# times slower, with the same answers.
+$script:fastCom = $false
+
 # Property or method with arguments; throws when SAP GUI refuses.
 # Flags as VBScript sends them, the client SAP GUI scripting is written for:
 # property-or-method for a value, method for a statement.
 function G($o, [string]$name, $a) {
+  if ($script:fastCom) { return , [SapUiCom]::Get($o, $name, $a) }
   $r = $COM.InvokeMember($name, $GET, $null, $o, $a)
   if ($r -is [System.DBNull]) { return , $null }
   , $r
 }
 # The same, $null when the object has no such member or SAP GUI refuses.
 function T($o, [string]$name, $a) {
+  if ($script:fastCom) { return , [SapUiCom]::Try($o, $name, $a) }
   try {
     $r = $COM.InvokeMember($name, $GET, $null, $o, $a)
     if ($r -is [System.DBNull]) { return , $null }
@@ -202,6 +211,8 @@ function Get-Engine {
   $eng = T $rot 'GetScriptingEngine'
   if ($null -eq $eng) { throw 'NO_ENGINE: SAP GUI did not give its scripting engine (scripting is switched off in the SAP GUI options)' }
   $script:eng = $eng
+  # Compiled here, once per host, before the first read needs it.
+  [void](Box-Api)
   Share-Engine
   , $eng
 }
@@ -243,6 +254,8 @@ function Drop-Engine {
   if ($script:engCookie) { try { [SapUiNative]::Unshare($script:engCookie) } catch { } }
   $script:engCookie = 0
   $script:eng = $null
+  # The SAP GUI that comes next may be another version, with other member numbers.
+  if ($script:fastCom) { [SapUiCom]::Forget() }
 }
 
 # How the read threads reach the engine: "git" (the Global Interface Table), "bind" (each asks SAP GUI, with why),
@@ -481,11 +494,12 @@ function Rel([string]$id) {
   $id
 }
 
-# ---- Windows message boxes, and the engine for the read threads ------------------------
+# ---- the host's C#: Windows message boxes, the engine for the read threads, fast COM reads --------
 # SAP GUI says that SAP dropped the connection ("connection to partner '...' broken") only in a Windows dialog box:
 # scripting still answers with the screen from before and takes keys that reach nothing (live, 2026-12-08). The
 # dialogs (class #32770) of SAP GUI's process are read with Windows' own calls; src/surfaces/sapgui/dropped.ts judges them.
-# The same C# puts the engine in COM's Global Interface Table for the read threads (Share-Engine).
+# The same C# puts the engine in COM's Global Interface Table for the read threads (Share-Engine), and reads SAP GUI's
+# objects for G and T (SapUiCom): one compilation, as each costs about 0.3 s.
 $script:boxApi = $null
 $script:boxError = ''
 function Box-Api {
@@ -493,7 +507,7 @@ function Box-Api {
     $script:boxApi = $false
     try {
       Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.Runtime.InteropServices; using System.Text;
+using System; using System.Collections.Generic; using System.Runtime.CompilerServices; using System.Runtime.InteropServices; using System.Text;
 public static class SapUiBoxes {
   delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
@@ -581,10 +595,114 @@ public static class SapUiNative {
     try { Marshal.ThrowExceptionForHR(Slot<RevokeFn>(t, 4)(t, cookie)); } finally { Marshal.Release(t); }
   }
 }
+[ComImport, Guid("00020400-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface SapUiDispatch {
+  [PreserveSig] int GetTypeInfoCount(out int n);
+  [PreserveSig] int GetTypeInfo(int i, int lcid, out IntPtr info);
+  [PreserveSig] int GetIDsOfNames([In] ref Guid none, [In, MarshalAs(UnmanagedType.LPArray, ArraySubType = UnmanagedType.LPWStr)] string[] names, int n, int lcid, [Out, MarshalAs(UnmanagedType.LPArray)] int[] ids);
+  [PreserveSig] int Invoke(int id, [In] ref Guid none, int lcid, ushort flags, [In] ref System.Runtime.InteropServices.ComTypes.DISPPARAMS p, IntPtr result, IntPtr excep, IntPtr argErr);
+}
+// What G and T read: as Type.InvokeMember (the same flags and language, the same values and errors, on the calling
+// thread), without asking SAP GUI for a member's number (its DISPID) on every read: InvokeMember asks each time, and
+// each question is a call to SAP GUI's process. An object's numbers hold as long as the object does (COM's rule), so
+// they are kept with it. The controls of one type share them, once their type is known (As): a screen's controls are
+// many objects read once each. A name an object does not have is asked again each time, never kept for its type.
+public static class SapUiCom {
+  const int English = 0x0409, UnknownName = unchecked((int)0x80020006), Excepted = unchecked((int)0x80020009);
+  // False once a control's Id or Type had a number of its own (As): then each object is asked for its own numbers.
+  public static bool Share = true;
+  static ConditionalWeakTable<object, Dictionary<string, int>> ids = new ConditionalWeakTable<object, Dictionary<string, int>>();
+  static readonly Dictionary<string, Dictionary<string, int>> types = new Dictionary<string, Dictionary<string, int>>();
+  // Id and Type, which every control has under one number: what is read before a control's type is known.
+  static Dictionary<string, int> common = new Dictionary<string, int>();
+
+  public static void Forget() {
+    types.Clear(); common = new Dictionary<string, int>(); ids = new ConditionalWeakTable<object, Dictionary<string, int>>();
+  }
+  static void Use(object o, Dictionary<string, int> table) { ids.Remove(o); ids.Add(o, table); }
+  // For a control whose type is not known yet: only its Id and Type are read before As.
+  public static void Common(object o) { if (Share && o != null) Use(o, common); }
+  // The control is of this type. The first of each type, and every shell (a grid, a tree and an editor are all
+  // "GuiShell"), says its own numbers of Id and Type. False when they are not the common ones: what was read of it is
+  // wrong and is to be read again, and nothing is shared from then on.
+  public static bool As(object o, string type) {
+    if (!Share || o == null) return true;
+    Dictionary<string, int> table;
+    if (types.TryGetValue(type, out table)) { Use(o, table); return true; }
+    table = new Dictionary<string, int>();
+    bool sure = type != "" && !type.EndsWith("Shell");
+    foreach (var c in common) {
+      int id, hr = Number(o, c.Key, out id);
+      if (hr == 0 ? id != c.Value : hr == UnknownName) { Share = false; Use(o, new Dictionary<string, int>()); return false; }
+      if (hr == 0) table[c.Key] = id; else sure = false;
+    }
+    Use(o, table);
+    if (sure) types[type] = table;
+    return true;
+  }
+  // The items of a collection whose items are all of one kind and have no Type (a dropdown's entries, a table's columns).
+  public static void Kin(object o, string kind) {
+    if (!Share || o == null) return;
+    Dictionary<string, int> table;
+    if (!types.TryGetValue(kind, out table)) types[kind] = table = new Dictionary<string, int>();
+    Use(o, table);
+  }
+
+  static int Number(object o, string name, out int id) {
+    var d = o as SapUiDispatch; var got = new int[1]; var none = Guid.Empty;
+    int hr = d.GetIDsOfNames(ref none, new[] { name }, 1, English, got);
+    id = got[0];
+    return hr;
+  }
+  static Exception Error(int hr, string said) {
+    if (string.IsNullOrEmpty(said)) said = Marshal.GetExceptionForHR(hr, new IntPtr(-1)).Message;
+    return new COMException(said, hr);
+  }
+  // Null when the object has no such member or SAP GUI refuses.
+  public static object Try(object o, string name, object[] args) {
+    try { return Get(o, name, args); } catch { return null; }
+  }
+  public static object Get(object o, string name, object[] args) {
+    var d = o as SapUiDispatch;
+    if (d == null) throw new MissingMemberException("Method 'System.__ComObject." + name + "' not found.");
+    var table = ids.GetOrCreateValue(o);
+    int id, hr;
+    if (!table.TryGetValue(name, out id)) {
+      hr = Number(o, name, out id);
+      if (hr != 0) throw Error(hr, null);
+      table[name] = id;
+    }
+    // VARIANTs, last argument first, then the result; then EXCEPINFO, eight pointers long.
+    int size = IntPtr.Size == 8 ? 24 : 16, word = IntPtr.Size, n = args == null ? 0 : args.Length;
+    IntPtr mem = Marshal.AllocCoTaskMem(size * (n + 1) + 8 * word), res = At(mem, size * n), ex = At(res, size);
+    for (int i = 0; i < size * (n + 1) + 8 * word; i += 4) Marshal.WriteInt32(mem, i, 0);
+    try {
+      for (int i = 0; i < n; i++) Marshal.GetNativeVariantForObject(args[n - 1 - i], At(mem, size * i));
+      var p = new System.Runtime.InteropServices.ComTypes.DISPPARAMS { rgvarg = n == 0 ? IntPtr.Zero : mem, cArgs = n };
+      var none = Guid.Empty;
+      // DISPATCH_METHOD | DISPATCH_PROPERTYGET, as G and T say it.
+      hr = d.Invoke(id, ref none, English, 3, ref p, res, ex, IntPtr.Zero);
+      if (hr == Excepted) { int code = Marshal.ReadInt32(ex, 7 * word); throw Error(code != 0 ? code : hr, Text(Marshal.ReadIntPtr(ex, 2 * word))); }
+      if (hr != 0) throw Error(hr, null);
+      var value = Marshal.GetObjectForNativeVariant(res);
+      return value is DBNull ? null : value;
+    }
+    finally {
+      for (int i = 0; i <= n; i++) VariantClear(At(mem, size * i));
+      for (int i = 1; i <= 3; i++) Marshal.FreeBSTR(Marshal.ReadIntPtr(ex, i * word));
+      Marshal.FreeCoTaskMem(mem);
+    }
+  }
+  static string Text(IntPtr bstr) { return bstr == IntPtr.Zero ? null : Marshal.PtrToStringBSTR(bstr); }
+  static IntPtr At(IntPtr p, int by) { return new IntPtr(p.ToInt64() + by); }
+  [DllImport("oleaut32.dll")] static extern int VariantClear(IntPtr v);
+}
 '@
+      $script:fastCom = $true
       $script:boxApi = $true
     }
-    # Where Windows PowerShell may not compile (constrained language mode), no box is read; doctor-local says why.
+    # Where Windows PowerShell may not compile (constrained language mode, no temporary folder), no box is read and G
+    # and T stay with InvokeMember; doctor-local says why.
     catch { $script:boxError = Error-Text $_ }
   }
   $script:boxApi
@@ -1418,11 +1536,15 @@ $CELL_TYPES = @{ txt = 'GuiTextField'; ctxt = 'GuiCTextField'; pwd = 'GuiPasswor
 $CELL_ID = [regex]'/(txt|ctxt|pwd|chk|rad|cmb|btn|lbl)([^/\[]+)\[\d+,\d+\]$'
 
 function Walk($o, $list) {
-  $id = Rel ([string](T $o 'Id'))
-  $cm = $CELL_ID.Match($id)
-  $cell = $cm.Success -and $id.Contains('/tbl')
-  if ($cell) { $t = $CELL_TYPES[$cm.Groups[1].Value]; $nm = $cm.Groups[2].Value }
-  else { $t = [string](T $o 'Type'); $nm = [string](T $o 'Name') }
+  # Once, or a second time where SapUiCom finds that this control's Id and Type have numbers of their own.
+  do {
+    if ($script:fastCom) { [SapUiCom]::Common($o) }
+    $id = Rel ([string](T $o 'Id'))
+    $cm = $CELL_ID.Match($id)
+    $cell = $cm.Success -and $id.Contains('/tbl')
+    if ($cell) { $t = $CELL_TYPES[$cm.Groups[1].Value] } else { $t = [string](T $o 'Type') }
+  } until (-not $script:fastCom -or [SapUiCom]::As($o, $t))
+  if ($cell) { $nm = $cm.Groups[2].Value } else { $nm = [string](T $o 'Name') }
   $n = @{ id = $id; type = $t; name = $nm }
   # A table control and its first row's cells say where they are: the view tells the columns scrolled out of view.
   if ($t -eq 'GuiTableControl' -or ($cell -and $id.EndsWith(',0]'))) {
@@ -1487,7 +1609,7 @@ function Walk($o, $list) {
     if (-not $n.id.EndsWith(']') -and [bool](T $o 'Required')) { $n.required = $true }
     $entries = New-List
     try {
-      foreach ($e in (Items (G $o 'Entries'))) { [void]$entries.Add(@([string](G $e 'Key'), [string](G $e 'Value'))) }
+      foreach ($e in (Items (G $o 'Entries'))) { if ($script:fastCom) { [SapUiCom]::Kin($e, 'entry') }; [void]$entries.Add(@([string](G $e 'Key'), [string](G $e 'Value'))) }
     } catch { }
     $n.entries = $entries
   }
@@ -1507,7 +1629,7 @@ function Walk($o, $list) {
     if ($null -ne $sb) { $p = T $sb 'Position'; if ($null -ne $p) { $n.firstRow = [int]$p } }
     $titles = New-List
     try {
-      foreach ($c in (Items (G $o 'Columns'))) { [void]$titles.Add([string](T $c 'Title')) }
+      foreach ($c in (Items (G $o 'Columns'))) { if ($script:fastCom) { [SapUiCom]::Kin($c, 'column') }; [void]$titles.Add([string](T $c 'Title')) }
     } catch { }
     $n.columns = $titles
     # Rows a person selects by the row selector at their left (MM01's "Select View(s)"): said as on Web GUI, with the
@@ -1523,6 +1645,7 @@ function Walk($o, $list) {
         $first = 0; if ($null -ne $n.firstRow) { $first = [int]$n.firstRow }
         for ($r = 0; $r -lt $cnt; $r++) {
           $row = G $rows 'ElementAt' @($r)
+          if ($script:fastCom) { [SapUiCom]::Kin($row, 'row') }
           if ([bool](T $row 'Selected')) { [void]$picked.Add($first + $r) }
         }
       } catch { }
@@ -2218,7 +2341,8 @@ function Op-DoctorLocal {
   $procs = @(Sap-Processes)
   $res = @{ processes = $procs; settings = @{}; languageMode = [string]$ExecutionContext.SessionState.LanguageMode }
   foreach ($name in 'UserScripting', 'WarnOnAttach', 'WarnOnConnection') { $res.settings[$name] = Sap-Setting $name }
-  # The box reader (Box-Api): when it does not compile, a dropped connection is not seen; doctor says so.
+  # The host's C# (Box-Api): when it does not compile, a dropped connection is not seen and screens are read slower;
+  # doctor says so.
   if (-not (Box-Api)) { $res.boxReader = [string]$script:boxError }
   $res
 }

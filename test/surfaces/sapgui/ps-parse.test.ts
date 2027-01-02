@@ -171,3 +171,163 @@ describe("host-lib.ps1: SAP GUI's amodal windows", () => {
     expect(r.status).toBe(0);
   }, 60_000);
 });
+
+/**
+ * Reads of SAP GUI's objects through compiled C# that keeps the members' numbers (host-lib.ps1 SapUiCom): three to
+ * four times faster than InvokeMember, and nothing else may differ. What the guard judges is read this way, so a number
+ * kept for the wrong kind of control would be a wrong screen. Runs on Windows; the whole host, with and without it,
+ * on the fake SAP GUI is in test/surfaces/sapgui/e2e.mjs.
+ */
+describe("host-lib.ps1: compiled reads (SapUiCom)", () => {
+  const run = (script: string) => {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'; ${script}`, "utf16le").toString("base64")], { encoding: "utf8", input: "" });
+    return r.stdout.trim().split(/\r?\n/).concat(r.status ? [r.stderr] : []);
+  };
+
+  test.skipIf(!onWindows)("a value, null and every refusal are InvokeMember's, and no reference stays behind", () => {
+    const out = run(String.raw`
+. (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1')
+$dict = New-Object -ComObject Scripting.Dictionary; $dict.Add('a', 1); $dict.Add('null', [DBNull]::Value); $dict.Add('on', $true)
+$files = New-Object -ComObject Scripting.FileSystemObject; $dict.Add('o', $files)
+$calls = @(@($dict, 'Count', $null), @($dict, 'Item', @('a')), @($dict, 'Item', @('null')), @($dict, 'Item', @('on')), @($dict, 'Keys', $null), @($dict, 'Nope', $null), @($dict, 'Item', $null),
+  @($dict, 'Add', @('a', 2)), @($dict, 'Count', @(1, 2)), @($files, 'BuildPath', @('x', 'y')), @($files, 'GetFile', @('C:\no-such-file')), @($files, 'GetFolder', @('C:\Windows')), @($null, 'Id', $null))
+function Said([scriptblock]$read) {
+  try { $v = & $read; if ($null -eq $v) { 'null' } else { "$($v.GetType().Name) $v" } }
+  catch { $x = $_.Exception; while ($null -ne $x.InnerException) { $x = $x.InnerException }; "error $($x.HResult) $($x.Message)" }
+}
+$before = foreach ($c in $calls) { (Said { G $c[0] $c[1] $c[2] }) + ' / ' + (Said { T $c[0] $c[1] $c[2] }) }
+if (-not (Box-Api) -or -not $script:fastCom) { "no Box-Api: $script:boxError"; exit 1 }
+$after = foreach ($c in $calls) { (Said { G $c[0] $c[1] $c[2] }) + ' / ' + (Said { T $c[0] $c[1] $c[2] }) }
+for ($i = 0; $i -lt $calls.Count; $i++) { if ($before[$i] -cne $after[$i]) { "$($calls[$i][1]): $($before[$i]) is now $($after[$i])" } }
+"$($calls.Count) calls, $(@($before | Where-Object { $_ -like 'error*' }).Count) refused"
+function Refs { $p = [Runtime.InteropServices.Marshal]::GetIUnknownForObject($files); [Runtime.InteropServices.Marshal]::Release($p) }
+$had = Refs; for ($i = 0; $i -lt 200; $i++) { [void](G $dict 'Item' @('o')) }; "references: $((Refs) - $had) more"
+`);
+    expect(out).toEqual(["13 calls, 6 refused", "references: 0 more"]);
+  }, 60_000);
+
+  // A SAP GUI written in C#, whose types number their members differently (as SAP GUI's do beyond Id and Type), and
+  // which logs the names asked for and the members read. "plain" is the same walk with the values taken directly.
+  const STAND_IN = String.raw`
+public class Node : SapUiDispatch {
+  public static List<string> Asked = new List<string>(), Read = new List<string>();
+  static Dictionary<string, List<string>> numbers = new Dictionary<string, List<string>>();
+  public string Kind; public int Shift; public Hashtable Has = new Hashtable(); public List<Node> Kids = new List<Node>(); public bool Gone;
+  public static void Clear() { Asked.Clear(); Read.Clear(); numbers.Clear(); }
+  List<string> Mine() { List<string> l; if (!numbers.TryGetValue(Kind, out l)) numbers[Kind] = l = new List<string>(); return l; }
+  public object Value(string name, object[] a) {
+    if (Kind == "collection") { if (name == "Count") return Kids.Count; if (name == "ElementAt") return Kids[(int)a[0]]; return null; }
+    if (name == "Children") return Kids.Count == 0 ? null : new Node { Kind = "collection", Kids = Kids };
+    return Has[name];
+  }
+  public int GetTypeInfoCount(out int n) { n = 0; return 0; }
+  public int GetTypeInfo(int i, int l, out IntPtr t) { t = IntPtr.Zero; return unchecked((int)0x80004001); }
+  public int GetIDsOfNames(ref Guid g, string[] names, int n, int l, int[] ids) {
+    var k = names[0]; Asked.Add(Kind + "." + k);
+    if (Gone) return unchecked((int)0x80010108);
+    if (Kind == "collection" ? k != "Count" && k != "ElementAt" : k != "Children" && !Has.ContainsKey(k)) { ids[0] = -1; return unchecked((int)0x80020006); }
+    if (k == "Id" || k == "Type") { ids[0] = (k == "Id" ? 1 : 2) + Shift; return 0; }
+    var m = Mine(); if (!m.Contains(k)) m.Add(k);
+    ids[0] = 10 + m.IndexOf(k); return 0;
+  }
+  public int Invoke(int id, ref Guid g, int l, ushort f, ref System.Runtime.InteropServices.ComTypes.DISPPARAMS p, IntPtr res, IntPtr ex, IntPtr ae) {
+    if (Gone) return unchecked((int)0x80010108);
+    id -= id < 10 ? Shift : 0;
+    var m = Mine(); var name = id == 1 ? "Id" : id == 2 ? "Type" : id >= 10 && id - 10 < m.Count ? m[id - 10] : null;
+    if (name == null) return unchecked((int)0x80020003);
+    Read.Add(Kind + "." + name);
+    var a = p.cArgs == 0 ? new object[0] : Marshal.GetObjectsForNativeVariants(p.rgvarg, p.cArgs); Array.Reverse(a);
+    Marshal.GetNativeVariantForObject(Value(name, a), res); return 0;
+  }
+}`;
+  const WALK = String.raw`
+. (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1')
+$standIn = [Console]::In.ReadToEnd()
+function Add-Type { param([string[]]$ReferencedAssemblies, [string]$TypeDefinition) Microsoft.PowerShell.Utility\Add-Type -ReferencedAssemblies $ReferencedAssemblies -TypeDefinition ($TypeDefinition + $standIn) }
+if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }
+$script:prefix = ''; $script:maxGridRows = 120; $script:maxTreeNodes = 300
+function Node([string]$type, [string]$id, [hashtable]$has, $kids) {
+  $n = New-Object Node; $n.Kind = $type; $n.Has['Id'] = $id; $n.Has['Type'] = $type; $n.Has['Name'] = $id.Substring($id.LastIndexOf('/') + 1)
+  foreach ($k in $has.Keys) { $n.Has[$k] = $has[$k] }
+  foreach ($k in $kids) { $n.Kids.Add($k) }
+  $n
+}
+$compiled = @{ G = ${"$"}{function:G}; T = ${"$"}{function:T} }
+function Plain($w) {
+  ${"$"}{function:script:G} = { param($o, [string]$name, $a) if ($name -ne 'Count' -and $name -ne 'ElementAt' -and $name -ne 'Children' -and -not $o.Has.ContainsKey($name)) { throw 'Unknown name.' }; , $o.Value($name, $a) }
+  ${"$"}{function:script:T} = { param($o, [string]$name, $a) if ($null -eq $o -or $o.Gone) { return $null }; , $o.Value($name, $a) }
+  $script:fastCom = $false
+  try { Read-Walk $w } finally { $script:fastCom = $true; ${"$"}{function:script:G} = $compiled.G; ${"$"}{function:script:T} = $compiled.T }
+}
+function Read-Walk($w) { $l = New-List; Walk $w $l; $sb = New-Object System.Text.StringBuilder; Write-Json $l $sb; $sb.ToString() }
+function Fast($w) { [Node]::Clear(); [SapUiCom]::Forget(); Read-Walk $w }
+function Same([string]$what, $w) { $f = Fast $w; $p = Plain $w; if ($f -ceq $p) { "$what the same" } else { "$what differs: $f / $p" } }
+`;
+  const walk = (script: string) => {
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(`$ProgressPreference = 'SilentlyContinue'; ${WALK}${script}`, "utf16le").toString("base64")], { encoding: "utf8", input: STAND_IN });
+    return r.stdout.trim().split(/\r?\n/).concat(r.status ? [r.stderr] : []);
+  };
+  const SCREEN = String.raw`
+$lab = Node 'GuiLabel' 'l' @{ Text = 'Order' } @()
+$entry = { param($k, $v) $e = New-Object Node; $e.Kind = 'entry'; $e.Has['Key'] = $k; $e.Has['Value'] = $v; $e }
+$entries = New-Object Node; $entries.Kind = 'collection'; $entries.Kids.Add((& $entry 'A' 'First')); $entries.Kids.Add((& $entry 'B' 'Second'))
+$field = @{ Text = '4711'; Tooltip = 'Order number'; Changeable = $true; LeftLabel = $lab; Required = $true }
+$check = @{ Changeable = $false; Selected = $true; Tooltip = 'Tick'; Text = 'Test Run' }
+$keys = New-Object Node; $keys.Kind = 'collection'
+$w = Node 'GuiMainWindow' 'wnd[0]' @{ Text = 'Title'; Tooltip = ''; Changeable = $true } @(
+  (Node 'GuiTextField' 'wnd[0]/usr/txtA' $field @()), (Node 'GuiTextField' 'wnd[0]/usr/txtB' $field @()), (Node 'GuiTextField' 'wnd[0]/usr/txtC' $field @()),
+  (Node 'GuiCheckBox' 'wnd[0]/usr/chkD' $check @()), (Node 'GuiCheckBox' 'wnd[0]/usr/chkE' $check @()),
+  (Node 'GuiPasswordField' 'wnd[0]/usr/pwdF' @{ Text = 'never read'; Tooltip = 'Password'; Changeable = $true } @()),
+  (Node 'GuiTextField' 'wnd[0]/usr/tblT/txtCOL[0,1]' $field @()), (Node 'GuiPasswordField' 'wnd[0]/usr/tblT/pwdCOL[1,1]' @{ Text = 'never read'; Changeable = $false } @()),
+  (Node 'GuiComboBox' 'wnd[0]/usr/cmbG' @{ Text = 'First'; Tooltip = ''; Key = 'A'; Changeable = $true; Entries = $entries } @()),
+  (Node 'GuiShell' 'wnd[0]/usr/shell' @{ SubType = 'TextEdit'; Text = 'a note' } @()),
+  (Node 'GuiShell' 'wnd[0]/usr/shell[1]' @{ SubType = 'Toolbar'; Text = 'not read'; ButtonCount = 0 } @()),
+  (Node 'GuiStatusbar' 'wnd[0]/sbar' @{ Text = 'Saved'; MessageType = 'S' } @()))
+`;
+
+  test.skipIf(!onWindows)("a walk gives the same facts, asks a type's numbers once, and never reads a password field's text", () => {
+    const out = walk(
+      SCREEN +
+        String.raw`
+Same 'screen:' $w
+"Text asked: $(@([Node]::Asked | Where-Object { $_ -eq 'GuiTextField.Text' }).Count), read: $(@([Node]::Read | Where-Object { $_ -eq 'GuiTextField.Text' }).Count)"
+"entry Key asked: $(@([Node]::Asked | Where-Object { $_ -eq 'entry.Key' }).Count), SubType asked: $(@([Node]::Asked | Where-Object { $_ -eq 'GuiShell.SubType' }).Count)"
+"password: $((@([Node]::Asked) + @([Node]::Read) | Where-Object { $_ -eq 'GuiPasswordField.Text' }).Count), Changeable read: $(@([Node]::Read | Where-Object { $_ -eq 'GuiPasswordField.Changeable' }).Count)"
+`,
+    );
+    // A shell's subtypes are other objects under one type: each says its own numbers.
+    expect(out).toEqual(["screen: the same", "Text asked: 1, read: 4", "entry Key asked: 1, SubType asked: 2", "password: 0, Changeable read: 2"]);
+  }, 60_000);
+
+  test.skipIf(!onWindows)("a control that went away, a member one control lacks, and a type that numbers Id itself spoil no other control", () => {
+    const out = walk(
+      SCREEN +
+        String.raw`
+$w.Kids[0].Gone = $true
+Same 'first field gone:' $w
+$w.Kids[0].Gone = $false
+$w.Kids[3].Has.Remove('Tooltip')
+Same 'first tick without a tooltip:' $w
+$w.Kids[3].Has['Tooltip'] = 'Tick'
+foreach ($i in 3, 4) { $w.Kids[$i].Shift = 2 }
+Same 'ticks with numbers of their own:' $w
+"shared after it: $([SapUiCom]::Share)"
+`,
+    );
+    expect(out).toEqual(["first field gone: the same", "first tick without a tooltip: the same", "ticks with numbers of their own: the same", "shared after it: False"]);
+  }, 60_000);
+
+  // Without the C# the host reads as before: on any system the source says so, as the C# runs on Windows only.
+  test("G and T keep InvokeMember for a PowerShell that may not compile; a method without a result and a write never go through the C#", () => {
+    const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
+    const fn = (name: string) => new RegExp(String.raw`^function ${name}\(.*?(?:\}$|^\}$)`, "ms").exec(lib)?.[0] ?? "";
+    for (const name of ["G", "T"]) expect(lib.slice(lib.indexOf(`function ${name}($o`), lib.indexOf("\n}\n", lib.indexOf(`function ${name}($o`)))).toContain("$COM.InvokeMember($name, $GET, $null, $o, $a)");
+    for (const name of ["M", "S"]) {
+      expect(fn(name)).toContain("$COM.InvokeMember($name, ");
+      expect(fn(name)).not.toContain("SapUiCom");
+    }
+    // Set once the C# has compiled, and nowhere else.
+    expect(lib.match(/\$script:fastCom = .+/g)).toEqual(["$script:fastCom = $false", "$script:fastCom = $true"]);
+    expect(lib.indexOf("$script:fastCom = $true")).toBeGreaterThan(lib.indexOf("public static class SapUiCom"));
+  });
+});
