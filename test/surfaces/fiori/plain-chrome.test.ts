@@ -7,7 +7,7 @@ import type { BrowserContext } from "playwright-core";
 import { decide, policyFromEnv } from "../../../src/guard/guard.js";
 import { Masker, setMasker } from "../../../src/mask/mask.js";
 import { FioriDriver } from "../../../src/surfaces/fiori/driver.js";
-import { drawsItsOwn, plainPart } from "../../../src/surfaces/fiori/plain.js";
+import { drawsItsOwn, plainPart, plainText } from "../../../src/surfaces/fiori/plain.js";
 import { normalizeAction } from "../../../src/guard/action.js";
 import { assessAction } from "../../../src/surfaces/fiori/risk.js";
 import { openTestPage } from "../../helpers/shared-chrome.js";
@@ -19,6 +19,8 @@ describe("Fiori: which page draws its own content", () => {
   test("a PAGE line alone, without an app of the launchpad and not at its address", () => {
     expect(drawsItsOwn("PAGE Stock - Story - SAP Analytics Cloud ()\n", "https://sac.test/sap/fpa/ui/app.html")).toBe(true);
     expect(drawsItsOwn("PAGE Stock (#/story&/s/AB12)", "https://sac.test/sap/fpa/ui/app.html")).toBe(true);
+    expect(drawsItsOwn('PAGE Stock (#;mode=embed)\nSCROLL shown 0-726 of 756 px, more below: {"do":"scroll","how":"down"}', "https://sac.test/x")).toBe(true);
+    expect(drawsItsOwn('PAGE Stock ()\nButton #ok "OK"\nSCROLL shown 0-726 of 756 px, more below: {"do":"scroll","how":"down"}', "https://sac.test/x")).toBe(false);
     expect(drawsItsOwn("PAGE  (#Supplier-manageLineItems)", "https://flp.test/x")).toBe(false);
     expect(drawsItsOwn("PAGE Home (#Shell-home, the launchpad home: #A-b was asked for and has not opened)", "https://flp.test/x")).toBe(false);
     expect(drawsItsOwn("PAGE Home ()", "https://flp.test/sap/bc/ui2/flp")).toBe(false);
@@ -27,9 +29,10 @@ describe("Fiori: which page draws its own content", () => {
   });
 
   test("nothing to read is said, and is no blank app (session/stuck.ts)", () => {
-    const none = plainPart({ lines: [], more: 0, pictures: 1, w: 900, h: 600 }, false);
+    const none = plainPart({ lines: [], more: 0, cut: false, pictures: 1, w: 900, h: 600 }, false);
     expect(none).toStartWith("NOTE this page shows no SAPUI5 control and no text");
     expect(none).toContain("as a picture");
+    expect(plainPart({ lines: [], more: 0, cut: true, pictures: 0, w: 900, h: 600 }, false)).toContain("its text could not be read");
   });
 });
 
@@ -154,5 +157,34 @@ describe.skipIf(!exe)("Fiori: a story drawn without SAPUI5 controls", () => {
     expect(view).toContain('text "line 149"');
     expect(view).not.toContain('text "line 150"');
     expect(view).toContain("(20 more lines are not shown)");
+  }, 30_000);
+
+  test("a story longer than the screen, with a SCROLL line", async () => {
+    const view = await (await open(`<div style="height:600px;overflow-y:auto"><p>Total stock</p><div style="height:900px"></div></div>`, true)).look({ compact: true });
+    expect(view).toContain("SCROLL shown 0-600 of ");
+    expect(view).toContain('  text "Total stock"');
+  }, 30_000);
+
+  test("one element that cannot be read does not take the page's text with it", async () => {
+    const view = await (await open(`<form><input name="getAttribute"></form><p>Total stock</p>`, false)).look({ compact: true });
+    expect(view).toContain('  text "Total stock"');
+  }, 30_000);
+
+  test("a page whose text cannot be read says so", async () => {
+    const d = await open(`<p>Total stock</p>`, false);
+    await contexts.at(-1)!.pages()[0]!.evaluate(() => void (Array.from(document.querySelectorAll("p")) as HTMLElement[]).forEach((e) => (e.getAttribute = () => { throw new Error("no"); })));
+    expect(await d.look({ compact: true })).toContain("its text could not be read");
+  }, 30_000);
+
+  test("a page too large to read in time gives its first part, and says so", async () => {
+    await open(`${"<p>row</p>".repeat(20)}<p id="slow">late</p><p>after</p>`, false);
+    const r = await contexts.at(-1)!.pages()[0]!.evaluate((src) => {
+      const slow = document.getElementById("slow")!;
+      slow.getBoundingClientRect = () => { const t = Date.now() + 400; while (Date.now() < t); return new DOMRect(0, 0, 9, 9); };
+      return new Function(`return (${src})({ max: 150, ms: 300 })`)();
+    }, plainText.toString());
+    expect(r.cut).toBe(true);
+    expect(JSON.stringify(r.lines)).not.toMatch(/late|after/);
+    expect(plainPart(r, false)).toContain("only its first part was read");
   }, 30_000);
 });

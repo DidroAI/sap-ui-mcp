@@ -497,11 +497,11 @@ describe("a cell typed by row and col, named another way than in the list", () =
   ])("list %s", async (list, view, id, col) => {
     const s = await serverOn(list, view);
     await s.call("sap_record", { op: "start", name: "cell" });
-    for (const value of ["777,45", "8q"]) expect((await s.call("sap_act", { action: { do: "set", id, row: 0, col, value } })).error).toBe(false);
+    for (const value of ["777,45", "8,q"]) expect((await s.call("sap_act", { action: { do: "set", id, row: 0, col, value } })).error).toBe(false);
     await s.call("sap_record", { op: "code" });
     await s.call("sap_record", { op: "stop" });
-    expect([...s.said, ...s.progress, await s.files("ledger"), await s.files("rec")].join("\n")).not.toMatch(/777,45|8q/);
-    expect(s.surface.acts().map((a) => a.value)).toEqual(["777,45", "8q"]);
+    expect([...s.said, ...s.progress, await s.files("ledger"), await s.files("rec")].join("\n")).not.toMatch(/777,45|8,q/);
+    expect(s.surface.acts().map((a) => a.value)).toEqual(["777,45", "8,q"]);
   });
   test("another column of the same table stays", () => {
     const k = m("VBAP-NETPR");

@@ -7,11 +7,15 @@ import { isLaunchpadUrl } from "../browser/classify.js";
 
 /** The most lines of such a page in one view. */
 export const PLAIN_MAX = 150;
+/** How long the page is read for, at most: a large story has tens of thousands of elements. */
+export const PLAIN_MS = 2000;
 
 export interface PlainText {
   lines: string[];
   /** Lines left out past the most asked for. */
   more: number;
+  /** The read stopped at its time limit: the lines are those read until then. */
+  cut: boolean;
   /** Large pictures (canvas) on screen: what they show is in no line. */
   pictures: number;
   /** The page's own size, in CSS pixels. */
@@ -20,16 +24,22 @@ export interface PlainText {
 }
 
 /**
- * May this part of a view be such a page: its PAGE line alone, and no page of the launchpad? A launchpad's app that
- * is still blank is said by blankPageNote (driver.ts).
+ * May this part of a view be such a page: its PAGE line, with no line of a control, and no page of the launchpad? A
+ * page longer than the screen has a SCROLL line too. A launchpad's app that is still blank is said by blankPageNote
+ * (driver.ts).
  */
 export function drawsItsOwn(part: string, url: string): boolean {
-  const t = part.trimEnd();
+  const t = part.trimEnd().replace(/\nSCROLL [^\n]*$/, "");
   return /^PAGE [^\n]*$/.test(t) && !/\(#[\w.]+-[\w.]+[^\n]*\)$/.test(t) && !isLaunchpadUrl(url);
 }
 
+/** In place of the text when the page did not give it. */
+export const PLAIN_FAILED =
+  "NOTE this page shows no SAPUI5 control, and its text could not be read. Look again in a few seconds; sap_screenshot may show it. Ask the user to do the steps in it.";
+
 /** The lines of such a page in the view. `masked`: a mask list is set, and fields without a known name cannot be held to it. */
 export function plainPart(p: PlainText, masked: boolean): string {
+  if (!p.lines.length && p.cut) return PLAIN_FAILED;
   if (!p.lines.length)
     return `NOTE this page shows no SAPUI5 control and no text: it is still loading${p.pictures ? ", or draws its content as a picture" : ", or has nothing to read"}. Look again in a few seconds; sap_screenshot may show it.`;
   const why = "NOTE this page draws its own controls, not SAPUI5's";
@@ -37,20 +47,26 @@ export function plainPart(p: PlainText, masked: boolean): string {
   return [
     `${why}: its text is below, to read only. Nothing in it has an id or can be acted on; ask the user to do the steps in it.`,
     ...p.lines.map((l) => `  ${l}`),
-    ...(p.more ? [`  (${p.more} more lines are not shown)`] : []),
+    ...(p.more ? [`  (${p.cut ? "at least " : ""}${p.more} more lines are not shown)`] : p.cut ? ["  (the page is large: only its first part was read)"] : []),
     ...(p.pictures ? [`  (${p.pictures} picture${p.pictures === 1 ? "" : "s"} on screen, such as a chart: not read; sap_screenshot may show ${p.pictures === 1 ? "it" : "them"})`] : []),
   ].join("\n");
 }
 
 /** Runs in the page, so it uses nothing from outside. Reads, changes nothing. */
-export function plainText(max: number): PlainText {
+export function plainText({ max, ms }: { max: number; ms: number }): PlainText {
+  const until = Date.now() + ms;
+  let cut = false;
+  const late = (): boolean => (cut ||= Date.now() > until);
   const norm = (s: unknown) =>
     String(s ?? "")
       .replace(/\s+/g, " ")
       .trim();
-  const cut = (s: string) => (s.length > 200 ? `${s.slice(0, 199)}…` : s);
-  const q = (s: string) => `"${cut(s)}"`;
+  const short = (s: string) => (s.length > 200 ? `${s.slice(0, 199)}…` : s);
+  const q = (s: string) => `"${short(s)}"`;
   const lines: string[] = [];
+  /** A line read past the time limit may be half read: not given. */
+  const say = (l: string): void => void (late() || lines.push(l));
+  let failed = 0;
   let pictures = 0;
   const NATIVE: Record<string, string> = { BUTTON: "button", SELECT: "combobox", TEXTAREA: "textbox", SUMMARY: "button", H1: "heading", H2: "heading", H3: "heading", H4: "heading", H5: "heading", H6: "heading", TABLE: "table" };
   const INPUT: Record<string, string> = { checkbox: "checkbox", radio: "radio", button: "button", submit: "button", reset: "button", image: "button", range: "slider", search: "searchbox" };
@@ -79,6 +95,7 @@ export function plainText(max: number): PlainText {
   const SKIP = /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|IFRAME|HEAD)$/;
   /** The text shown in an element, also in its shadow trees; never what a field holds. */
   const textOf = (n: Node): string => {
+    if (late()) return "";
     if (n.nodeType === 3) return n.textContent ?? "";
     if (n.nodeType !== 1) return "";
     const e = n as Element;
@@ -125,12 +142,21 @@ export function plainText(max: number): PlainText {
   };
   const cell = (c: Element): string => {
     const field = c.querySelector("input, select, textarea");
-    return cut(norm(textOf(c)) || norm(c.getAttribute("aria-label")) || (field ? valueOf(field) : ""));
+    return short(norm(textOf(c)) || norm(c.getAttribute("aria-label")) || (field ? valueOf(field) : ""));
   };
+  // An element that fails (a form whose field is named "getAttribute" hides the method) is left out, not the page.
   const walk = (n: Node): void => {
+    if (late()) return;
+    try {
+      read(n);
+    } catch {
+      failed++;
+    }
+  };
+  const read = (n: Node): void => {
     if (n.nodeType === 3) {
       const t = norm(n.textContent);
-      if (t && n.parentElement && onScreen(n.parentElement)) lines.push(`text ${q(t)}`);
+      if (t && n.parentElement && onScreen(n.parentElement)) say(`text ${q(t)}`);
       return;
     }
     if (n.nodeType !== 1) return;
@@ -143,7 +169,7 @@ export function plainText(max: number): PlainText {
     }
     if (e.tagName.toLowerCase() === "svg") {
       const said = norm(e.getAttribute("aria-label"));
-      if (said && onScreen(e)) lines.push(`img ${q(said)}`);
+      if (said && onScreen(e)) say(`img ${q(said)}`);
       return;
     }
     const role = roleOf(e);
@@ -151,12 +177,12 @@ export function plainText(max: number): PlainText {
       const rows = under(e, ["row"]).filter((r) => drawn(r) && onScreen(r));
       if (rows.length) {
         const name = nameOf(e, false);
-        lines.push(`${role}${name ? ` ${q(name)}` : ""}`);
+        say(`${role}${name ? ` ${q(name)}` : ""}`);
         for (const r of rows) {
           const cells = under(r, ["gridcell", "cell", "columnheader", "rowheader"]);
           const heads = cells.length > 0 && cells.every((c) => (roleOf(c) || (c.tagName === "TH" ? "columnheader" : "")) === "columnheader");
           const said = cells.map(cell);
-          if (said.some(Boolean)) lines.push(`  ${heads ? "columns" : "row"}: ${said.join(" | ")}`);
+          if (said.some(Boolean)) say(`  ${heads ? "columns" : "row"}: ${said.join(" | ")}`);
         }
         return;
       }
@@ -166,7 +192,7 @@ export function plainText(max: number): PlainText {
         const field = FIELDS.includes(role);
         const name = nameOf(e, !field);
         const value = field ? valueOf(e) : "";
-        if (name || value) lines.push(`${role}${name ? ` ${q(name)}` : ""}${field ? ` = ${q(value)}` : ""}${state(e)}`);
+        if (name || value) say(`${role}${name ? ` ${q(name)}` : ""}${field ? ` = ${q(value)}` : ""}${state(e)}`);
       }
       // A menu or a list that opened inside its button, and the branches of a tree.
       for (const k of Array.from(e.querySelectorAll("[role='menu'], [role='listbox'], [role='group']"))) if (k.parentElement?.closest("[role='menu'], [role='listbox'], [role='group']") === e.closest("[role='menu'], [role='listbox'], [role='group']")) walk(k);
@@ -175,7 +201,8 @@ export function plainText(max: number): PlainText {
     for (const k of kids(e)) walk(k);
   };
   if (document.body) walk(document.body);
+  if (!lines.length && failed) throw new Error("not read");
   // The same text twice in a row (a label and its tooltip) is said once.
   const all = lines.filter((l, i) => l !== lines[i - 1] || /^ {2}row: /.test(l));
-  return { lines: all.slice(0, max), more: Math.max(0, all.length - max), pictures, w: innerWidth, h: innerHeight };
+  return { lines: all.slice(0, max), more: Math.max(0, all.length - max), cut, pictures, w: innerWidth, h: innerHeight };
 }
