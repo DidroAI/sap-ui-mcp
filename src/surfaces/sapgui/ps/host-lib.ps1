@@ -45,9 +45,10 @@ $parser.MaxJsonLength = [int]::MaxValue
 
 # ---- JSON out ---------------------------------------------------------------
 # Written by hand: PowerShell wraps values in PSObject, which the .NET
-# serializers cannot write.
+# serializers cannot write. SapUiJson (Box-Api) writes the same text in compiled code, where that compiled.
 
 function Write-Json($v, [System.Text.StringBuilder]$sb) {
+  if ($script:fastCom) { [SapUiJson]::Write($v, $sb); return }
   if ($null -eq $v) { [void]$sb.Append('null'); return }
   if ($v -is [string]) { [void]$sb.Append([System.Web.HttpUtility]::JavaScriptStringEncode([string]$v, $true)); return }
   if ($v -is [bool]) { if ($v) { [void]$sb.Append('true') } else { [void]$sb.Append('false') }; return }
@@ -506,8 +507,9 @@ function Box-Api {
   if ($null -eq $script:boxApi) {
     $script:boxApi = $false
     try {
-      Add-Type -TypeDefinition @'
-using System; using System.Collections.Generic; using System.Runtime.CompilerServices; using System.Runtime.InteropServices; using System.Text;
+      Add-Type -ReferencedAssemblies System.Web -TypeDefinition @'
+using System; using System.Collections; using System.Collections.Generic; using System.Globalization; using System.Management.Automation; using System.Management.Automation.Internal;
+using System.Runtime.CompilerServices; using System.Runtime.InteropServices; using System.Text;
 public static class SapUiBoxes {
   delegate bool Each(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr l);
@@ -696,6 +698,33 @@ public static class SapUiCom {
   static string Text(IntPtr bstr) { return bstr == IntPtr.Zero ? null : Marshal.PtrToStringBSTR(bstr); }
   static IntPtr At(IntPtr p, int by) { return new IntPtr(p.ToInt64() + by); }
   [DllImport("oleaut32.dll")] static extern int VariantClear(IntPtr v);
+}
+// Write-Json, character for character.
+public static class SapUiJson {
+  static string Quoted(string s) { return System.Web.HttpUtility.JavaScriptStringEncode(s, true); }
+  public static void Write(object v, StringBuilder sb) {
+    if (v == AutomationNull.Value) v = null;
+    var wrapped = v as PSObject; if (wrapped != null) v = wrapped.BaseObject;
+    if (v == null) { sb.Append("null"); return; }
+    if (v is string) { sb.Append(Quoted((string)v)); return; }
+    if (v is bool) { sb.Append((bool)v ? "true" : "false"); return; }
+    if (v is int || v is long || v is double || v is decimal || v is float || v is short || v is byte) { sb.Append(((IConvertible)v).ToString(CultureInfo.InvariantCulture)); return; }
+    var map = v as IDictionary; var first = true;
+    if (map != null) {
+      sb.Append('{');
+      foreach (var k in map.Keys) { if (!first) sb.Append(','); first = false; sb.Append(Quoted(Said(k))).Append(':'); Write(map[k], sb); }
+      sb.Append('}'); return;
+    }
+    var list = v as IEnumerable;
+    if (list != null) {
+      sb.Append('[');
+      foreach (var x in list) { if (!first) sb.Append(','); first = false; Write(x, sb); }
+      sb.Append(']'); return;
+    }
+    sb.Append(Quoted(Said(v)));
+  }
+  // PowerShell's [string].
+  static string Said(object v) { return (string)LanguagePrimitives.ConvertTo(v, typeof(string), CultureInfo.InvariantCulture); }
 }
 '@
       $script:fastCom = $true

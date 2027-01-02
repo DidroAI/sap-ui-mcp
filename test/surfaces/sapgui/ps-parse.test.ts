@@ -317,6 +317,20 @@ Same 'ticks with numbers of their own:' $w
     expect(out).toEqual(["first field gone: the same", "first tick without a tooltip: the same", "ticks with numbers of their own: the same", "shared after it: False"]);
   }, 60_000);
 
+  test.skipIf(!onWindows)("the answers are written as PowerShell wrote them, character for character", () => {
+    const out = run(String.raw`
+. (Resolve-Path 'src/surfaces/sapgui/ps/host-lib.ps1')
+function Nothing { }
+$list = New-List; foreach ($x in 'x', $null, @('k', 'v'), (Write-Output 'piped'), [uint32]7, [char]'c') { [void]$list.Add($x) }
+$v = @{ s = "a${"`"}"b\<>&'${"`"}r${"`"}n${"`"}t$([char]0x2028)$([char]0xE9)$([char]1)"; none = $null; no = (Nothing); empty = @(); i = 1; l = [long]5e10; d = 1.5; f = [single]2.5; m = [decimal]1.10; b = $true; y = [byte]3; h = [int16]-4; list = $list; map = @{ 1 = 'x'; z = @{} }; e = [DayOfWeek]1; db = [DBNull]::Value }
+$a = New-Object System.Text.StringBuilder; Write-Json $v $a
+if (-not (Box-Api)) { "no Box-Api: $script:boxError"; exit 1 }
+$b = New-Object System.Text.StringBuilder; Write-Json $v $b
+if ($a.ToString() -ceq $b.ToString()) { 'the same' } else { "$a"; "$b" }
+`);
+    expect(out).toEqual(["the same"]);
+  }, 60_000);
+
   // Without the C# the host reads as before: on any system the source says so, as the C# runs on Windows only.
   test("G and T keep InvokeMember for a PowerShell that may not compile; a method without a result and a write never go through the C#", () => {
     const lib = readFileSync(join(import.meta.dir, "../../../src/surfaces/sapgui/ps/host-lib.ps1"), "utf8");
