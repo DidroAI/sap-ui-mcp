@@ -86,7 +86,11 @@ function onFreePoint(session: WebGuiSession, loc: Locator): Locator {
   const click = loc.click.bind(loc);
   const dblclick = loc.dblclick.bind(loc);
   loc.click = async (options) => click(await at(options));
-  loc.dblclick = async (options) => dblclick(await at(options));
+  loc.dblclick = async (options) => {
+    const where = await at(options);
+    await session.doubleClickReady();
+    await dblclick(where);
+  };
   return loc;
 }
 
@@ -292,11 +296,11 @@ export async function setTokenField(session: WebGuiSession, c: MarkedControl, va
   if (value) throw new ActionError(`${c.sid} did not open for typing. Look at the screen.`);
 }
 
-/** Above this many characters a text editor's text is put in at once: typed key by key, 300 characters took 4.8 s (measured on ECC). */
+/** A longer text is not typed again key by key: 300 characters took 4.8 s (measured on ECC). */
 const TYPE_KEYS_MAX = 120;
 
 /**
- * Types a value into a field as a person does: select all, delete, type.
+ * Puts a value into a field as a person's paste does: select all, insert.
  * A line break is never the Enter key (Enter would send the screen). In a
  * control that has lines (`lines`: a text editor) the text goes in with its
  * line breaks; in a field that has one line each becomes a space. Then the
@@ -310,30 +314,40 @@ export async function typeInto(session: WebGuiSession, loc: Locator, value: stri
   const text = lines ? value.replace(/\r\n?/g, "\n") : single.text;
   await session.closeSuggestions();
   await loc.focus({ timeout: 10000 });
-  if (cell) {
-    // In a grid cell Ctrl+A selects every row and column of the grid, and Delete can be the grid's own
-    // function (measured on ECC): the cell's text is selected in the page and taken away with Backspace.
-    if (await loc.inputValue({ timeout: 1000 }).catch(() => "")) {
-      await loc.selectText({ timeout: 3000 });
-      await loc.press("Backspace");
+  const clear = async (then: string) => {
+    if (cell) {
+      // In a grid cell Ctrl+A selects every row and column of the grid, and Delete can be the grid's own
+      // function (measured on ECC): the cell's text is selected in the page and taken away with Backspace.
+      if (await loc.inputValue({ timeout: 1000 }).catch(() => "")) {
+        await loc.selectText({ timeout: 3000 });
+        await loc.press("Backspace");
+      }
+      return;
     }
-  } else {
-    // Select all: Ctrl+A, or Cmd+A when the browser runs on macOS.
+    // Select all: Ctrl+A, or Cmd+A when the browser runs on macOS. What is put in next takes the selection's place.
     await loc.press("ControlOrMeta+A");
-    await loc.press("Delete");
-  }
-  // With line breaks, or long: inserted as text, as a paste is (no key is pressed, so no Enter).
-  if (lines && (text.includes("\n") || text.length > TYPE_KEYS_MAX)) await session.keyboard((k) => k.insertText(text));
-  else if (text) await loc.pressSequentially(text, { delay: session.uiScale === 1 ? 15 : 0 });
+    if (!then) await loc.press("Delete");
+  };
+  const read = () => loc.inputValue({ timeout: 1000 }).then((v) => v.replace(/\r\n?/g, "\n"), () => undefined);
+  const same = (v: string) => v.replace(/\s+$/, "").toLowerCase() === text.replace(/\s+$/, "").toLowerCase();
+  // Put in at once, as a paste is: no key is pressed, so no Enter either.
+  await clear(text);
+  if (text) await session.keyboard((k) => k.insertText(text));
   await session.waitIdle(session.quietMs, true, session.leadMs, "typing");
   await session.closeSuggestions();
+  let held = await read();
+  // A field that takes keys only (it builds its value itself) holds neither the text nor its start: typed key by key.
+  if (text && !text.includes("\n") && text.length <= TYPE_KEYS_MAX && held !== undefined && !same(held) && !(held && text.toLowerCase().startsWith(held.toLowerCase()))) {
+    await loc.focus({ timeout: 10000 });
+    await clear("");
+    await loc.pressSequentially(text, { delay: session.uiScale === 1 ? 15 : 0 });
+    await session.waitIdle(session.quietMs, true, session.leadMs, "typing");
+    await session.closeSuggestions();
+    held = await read();
+  }
   const notes: string[] = [];
   if (!lines && single.had) notes.push(ONE_LINE_NOTE);
-  const held = await loc.inputValue({ timeout: 1000 }).then(
-    (v) => v.replace(/\r\n?/g, "\n"),
-    () => undefined,
-  );
-  const differs = held !== undefined && held.replace(/\s+$/, "").toLowerCase() !== text.replace(/\s+$/, "").toLowerCase();
+  const differs = held !== undefined && !same(held);
   if (differs) notes.push(heldNote(text, held as string));
   return notes.length ? ` (${notes.join("; ")})` : "";
 }
