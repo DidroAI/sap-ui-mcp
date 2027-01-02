@@ -70,7 +70,8 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
         if (then) window.UCF_System.oLS.oSemanticEventHandlerObject.enqueueEvent({ sEvName: 'RequestData', post: then });
       });
   }
-  // Web GUI's event queue, as with SAP Screen Personas on: a step waits 300 ms in it before it is sent.
+  // Web GUI's event queue, as with SAP Screen Personas on: a step waits 300 ms in it before it is sent. queueMs: another
+  // wait, which the server leaves as it is.
   window.makeQueue = function () {
     var q = [], timer = null;
     var owner = {
@@ -81,7 +82,7 @@ const PAGE = `<!doctype html><html lang="en"><head><title>Synthetic</title></hea
         // the queue, its page not locked yet. The sign goes when SAP's answer is in.
         if (window.signWhileQueued) document.getElementById('progressText').style.display = 'block';
         q.push(ev);
-        if (!timer) timer = setTimeout(function () { owner.processEventQueue(true); }, 300);
+        if (!timer) timer = setTimeout(function () { owner.processEventQueue(true); }, window.queueMs || 300);
       },
       // dropQueued: the queue is emptied and nothing leaves (a step that never reaches SAP).
       processEventQueue: function () { timer = null; var ev; while ((ev = q.shift())) if (ev.post && !window.dropQueued) post(ev.post, ev.then); }
@@ -539,20 +540,79 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
 
   const posted = () => current().page.evaluate(() => (window as unknown as { posted: string[] }).posted);
 
-  test("a step Web GUI holds 300 ms in its event queue is waited for, never answered as nothing sent", async () => {
+  test("a step Web GUI holds in its event queue is waited for, never answered as nothing sent", async () => {
     const { page, session } = await open();
-    await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
+    await page.evaluate(() => {
+      (window as unknown as { queueMs: number }).queueMs = 290;
+      (window as unknown as { makeQueue: () => void }).makeQueue();
+    });
     for (let i = 0; i < 3; i++) {
       const r = await timed(() => act(session, { do: "key", key: 0, timing: true }));
       expect(r.note).toBe("key Enter");
       expect(session.started).toBe(true);
-      // The request left 300 ms after the key: "start" is the wait for it, and the request is the step's (one the late
+      // The request left 290 ms after the key: "start" is the wait for it, and the request is the step's (one the late
       // watch caught would count none). "start" counts from when the key was handed to the page, which can take 130 ms
       // on a loaded machine.
       expect(session.timing.posts).toBe(1);
       expect(session.timing.start).toBeGreaterThanOrEqual(100);
     }
     expect(await posted()).toEqual(["vkey/0", "vkey/0", "vkey/0"]);
+  });
+
+  test("Personas' 300 ms in the queue are left out for the server's input, not for the user's", async () => {
+    const { page, session } = await open();
+    await page.evaluate(() => (window as unknown as { makeQueue: () => void }).makeQueue());
+    await act(session, { do: "key", key: 0 });
+    const sentAfter = (prompt: boolean) =>
+      page.evaluate(async (prompt) => {
+        const w = window as unknown as { posted: string[]; UCF_System: { oLS: { oSemanticEventHandlerObject: { enqueueEvent(e: unknown): void; sapGuiMcpWatch: { prompt: number } } } } };
+        const owner = w.UCF_System.oLS.oSemanticEventHandlerObject;
+        // The time in which an input of the server's comes: now, or long past.
+        owner.sapGuiMcpWatch.prompt = prompt ? Date.now() + 1000 : 0;
+        const timer = window.setTimeout;
+        w.posted.length = 0;
+        owner.enqueueEvent({ sEvName: "Hotkey", post: "vkey/8" });
+        const same = window.setTimeout === timer;
+        await new Promise((r) => setTimeout(r, 100));
+        const sent = w.posted.length;
+        await new Promise((r) => setTimeout(r, 500));
+        return { same, sent, then: w.posted.length };
+      }, prompt);
+    expect(await sentAfter(true)).toEqual({ same: true, sent: 1, then: 1 });
+    expect(await sentAfter(false)).toEqual({ same: true, sent: 0, then: 1 });
+  });
+
+  test("the double-click gate holds up a double-click only", async () => {
+    const { page, session } = await open();
+    await page.evaluate(() => {
+      (window as unknown as { makeQueue: () => void }).makeQueue();
+      const calls = (window as unknown as { UCF_JsUtil: { mDelayedCalls: Record<string, unknown> } }).UCF_JsUtil.mDelayedCalls;
+      calls.g = { sMethodName: "openDelayedDoubleClickGate" };
+      const w = window as unknown as { opened: number; clicked: number };
+      document.getElementById("F1")!.addEventListener("dblclick", () => (w.clicked = Date.now()));
+      setTimeout(() => {
+        delete calls.g;
+        w.opened = Date.now();
+      }, 300);
+    });
+    await act(session, { do: "dblclick", id: "ctxtZ-ORDER" });
+    expect(await page.evaluate(() => (window as unknown as { opened: number; clicked: number }).clicked - (window as unknown as { opened: number }).opened)).toBeGreaterThanOrEqual(0);
+  });
+
+  test("a value is put in at once; a field that takes keys only gets it key by key", async () => {
+    const { page, session } = await open();
+    await page.evaluate(() => ((document.getElementById("F1") as HTMLInputElement).value = "old"));
+    const keys = () => page.evaluate(() => (window as unknown as { keys: string[] }).keys.splice(0).filter((k) => /^\d$/.test(k)).length);
+    await act(session, { do: "set", id: "ctxtZ-ORDER", value: "4711" });
+    expect(await page.locator("#F1").inputValue()).toBe("4711");
+    expect(await keys()).toBe(0);
+    await page.evaluate(() => {
+      const f = document.getElementById("F1") as HTMLInputElement;
+      f.addEventListener("beforeinput", (e) => (e as InputEvent).data && (e as InputEvent).data!.length > 1 && e.preventDefault());
+    });
+    await act(session, { do: "set", id: "ctxtZ-ORDER", value: "4812" });
+    expect(await page.locator("#F1").inputValue()).toBe("4812");
+    expect(await keys()).toBe(4);
   });
 
   // Live 2026-12-25 (ECC with SAP Screen Personas, the first command after a fresh logon): Web GUI showed its loading
@@ -562,7 +622,7 @@ describe.skipIf(!exe)("waits of a Web GUI action", () => {
     const { page, session } = await open();
     await page.evaluate((drop) => {
       (window as unknown as { makeQueue: () => void }).makeQueue();
-      Object.assign(window, { signWhileQueued: true, dropQueued: drop });
+      Object.assign(window, { signWhileQueued: true, dropQueued: drop, queueMs: 290 });
     }, drop);
     // The page was loaded seconds before the agent's first call, as after a logon: no traffic of its own is left.
     await page.waitForTimeout(400);
