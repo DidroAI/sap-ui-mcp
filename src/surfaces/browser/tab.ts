@@ -67,3 +67,52 @@ export function keepFocused(page: Page): Promise<boolean> {
   return asked;
 }
 
+
+/** How long a tab goes on being drawn at full rate after the last action in it. */
+export const DRAWN_MS = 15_000;
+
+type Cdp = Awaited<ReturnType<ReturnType<Page["context"]>["newCDPSession"]>>;
+
+/** Tabs drawn at full rate: the session that keeps them so, and the timer that ends it. */
+const drawn = new WeakMap<Page, { cdp: Cdp; end: ReturnType<typeof setTimeout> }>();
+
+/**
+ * Makes Chrome draw a tab in the background at full rate, for `ms` after the last call. It draws one frame a second
+ * of a tab nobody sees, focus emulation or not, and hands input to the page with a frame, so each step there took up
+ * to a second longer. A tab whose picture is asked for is drawn as one in front: a screencast, as small as it gets
+ * (16 px) and hardly ever sent (one frame in 1000), its pictures thrown away. It ends by itself, so a tab the agent
+ * has left costs the user no battery. True when Chrome took it; the caller then asks again how fast the tab draws.
+ */
+export async function drawFully(page: Page, ms = DRAWN_MS): Promise<boolean> {
+  const stop = (cdp: Cdp) =>
+    setTimeout(() => {
+      drawn.delete(page);
+      void cdp.send("Page.stopScreencast").catch(() => {}).finally(() => cdp.detach().catch(() => {}));
+    }, ms).unref();
+  const on = drawn.get(page);
+  if (on) {
+    clearTimeout(on.end);
+    on.end = stop(on.cdp);
+    return true;
+  }
+  let cdp: Cdp | undefined;
+  const start = async () => {
+    cdp = await page.context().newCDPSession(page);
+    const c = cdp;
+    c.on("Page.screencastFrame", (e) => void c.send("Page.screencastFrameAck", { sessionId: e.sessionId }).catch(() => {}));
+    await c.send("Page.startScreencast", { format: "jpeg", quality: 1, maxWidth: 16, maxHeight: 16, everyNthFrame: 1000 });
+    return true;
+  };
+  if (await within(start(), FOCUS_MS, false)) {
+    drawn.set(page, { cdp: cdp!, end: stop(cdp!) });
+    return true;
+  }
+  // Refused, or no answer: nothing is left behind. Not awaited, as in keepFocused.
+  void cdp?.detach().catch(() => {});
+  return false;
+}
+
+/** Keeps a tab that is drawn at full rate so for longer; does nothing for any other. */
+export function keepDrawn(page: Page): void {
+  if (drawn.has(page)) void drawFully(page);
+}

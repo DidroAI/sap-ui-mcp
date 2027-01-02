@@ -265,8 +265,10 @@ tab and log on; its address contains `/sap/bc/gui/sap/its/webgui`.
 
 - **Background tabs.** Chrome draws a tab that is not in front about once a
   second, and hands it clicks and keys just as slowly. The server notices
-  and waits longer (two to three seconds per action instead of one). It
-  works, but a tab in front, or a window of its own, is faster.
+  and asks Chrome to draw the tab at full rate while the agent works in it,
+  and for 15 seconds after. It does so with a 16-pixel screencast, whose
+  pictures are thrown away. Where Chrome refuses, the server waits longer
+  (two to three seconds per action instead of one).
 - **Files.** Web GUI keeps a file that SAP writes "to a local file" (List →
   Export → Local File) inside the browser. The server copies it to
   `SAP_DOWNLOAD_DIR` (default: `downloads` in `SAP_RECORD_DIR` when that is
@@ -413,7 +415,6 @@ its fix: [FAQ and troubleshooting](../faq.md#troubleshooting-chrome-web-gui-and-
 - A new server process cannot connect to Chrome while one of its tabs does
   not answer: the connection waits for every tab. In the SAP window and with
   an http `SAP_CHROME_CDP`, the error names that tab.
-- Web GUI in a background tab is slower (see above).
 - Lists scroll down and up, not sideways: a grid wider than the screen
   shows the columns SAP has drawn.
 - Web GUI draws only the tree nodes in view; a node further down is reached

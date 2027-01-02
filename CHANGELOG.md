@@ -8,6 +8,9 @@ change the tools or the view format.
 
 ### Changed
 
+- Web GUI in a background tab works at about the speed of one in front:
+  Chrome is asked to draw the tab at full rate while the agent works in it,
+  and for 15 s after.
 - SAP GUI scripting reads screens faster: SAP GUI's objects are read by
   compiled C# that keeps the members' numbers, instead of asking SAP GUI for
   them on every read. Each read says the same as before. Where Windows does

@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { Page } from "playwright-core";
-import { keepFocused, within } from "../../../src/surfaces/browser/tab.js";
+import { drawFully, keepDrawn, keepFocused, within } from "../../../src/surfaces/browser/tab.js";
 
 describe("within: an answer, or the fallback after a set time", () => {
   test("the answer when it comes in time, the fallback when it fails or is late", async () => {
@@ -77,5 +77,55 @@ describe("keepFocused: one focus emulation per tab", () => {
     expect(await keepFocused(page)).toBe(false);
     expect(state.sessions).toBe(2);
     expect(state.detached).toBe(2);
+  });
+});
+
+describe("drawFully: a background tab drawn at full rate while the agent works in it", () => {
+  function fakePage(refuse = false) {
+    const state = { sessions: 0, sent: [] as string[], detached: 0 };
+    const page = {
+      context: () => ({
+        newCDPSession: async () => {
+          state.sessions++;
+          return {
+            on: () => {},
+            send: async (method: string) => {
+              state.sent.push(method);
+              if (refuse) throw new Error("not allowed");
+            },
+            detach: async () => void state.detached++,
+          };
+        },
+      }),
+    } as unknown as Page;
+    return { page, state };
+  }
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+  test("one small screencast, which ends by itself after the last action", async () => {
+    const { page, state } = fakePage();
+    expect(await drawFully(page, 80)).toBe(true);
+    await wait(50);
+    expect(await drawFully(page, 80)).toBe(true);
+    await wait(50);
+    expect(state.sent).toEqual(["Page.startScreencast"]);
+    await wait(80);
+    expect(state.sent).toEqual(["Page.startScreencast", "Page.stopScreencast"]);
+    expect(state).toMatchObject({ sessions: 1, detached: 1 });
+    // The next action in it starts one again.
+    expect(await drawFully(page, 10)).toBe(true);
+    expect(state.sessions).toBe(2);
+  });
+
+  test("a browser that refuses leaves no session behind, and the caller is told", async () => {
+    const { page, state } = fakePage(true);
+    expect(await drawFully(page)).toBe(false);
+    expect(state.detached).toBe(1);
+  });
+
+  test("keepDrawn starts nothing in a tab that is not drawn so", () => {
+    const { page, state } = fakePage();
+    keepDrawn(page);
+    expect(state.sessions).toBe(0);
   });
 });
