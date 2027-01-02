@@ -8,6 +8,11 @@ change the tools or the view format.
 
 ### Changed
 
+- SAP GUI scripting reads screens faster: SAP GUI's objects are read by
+  compiled C# that keeps the members' numbers, instead of asking SAP GUI for
+  them on every read. Each read says the same as before. Where Windows does
+  not let PowerShell compile C#, screens are read as before, and `doctor`
+  says so ([FAQ](docs/faq.md#sap-gui-s-message-boxes-can-be-read)).
 - Web GUI actions are faster: with SAP Screen Personas on, a step is sent at
   once instead of 300 ms later; a value is put into its field at once, not
   key by key; and only a double-click waits for Web GUI's double-click pause.

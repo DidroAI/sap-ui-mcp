@@ -47,9 +47,9 @@ export async function doctor(host: Transport, policy: () => Promise<PowershellPo
   }
   if (!allowed && local.languageMode && local.languageMode !== "FullLanguage")
     out.push({ ok: false, check: "PowerShell may run the host", detail: `no, PowerShell runs in ${local.languageMode} mode`, fix: `${POLICY_HELP}.` });
-  // Constrained mode is said above; otherwise a box reader that does not compile hides a connection SAP dropped.
+  // Constrained mode is said above; otherwise C# that does not compile hides a connection SAP dropped and slows each read.
   if (local.boxReader !== undefined && (!local.languageMode || local.languageMode === "FullLanguage"))
-    out.push({ ok: false, check: "SAP GUI's message boxes can be read", detail: `no (${local.boxReader.replace(/\.$/, "") || "no reason given"}), so a connection SAP dropped is not seen`, fix: "Let Windows PowerShell compile C# (Add-Type); until then, check SAP GUI for a message when an action seems to do nothing." });
+    out.push({ ok: false, check: "SAP GUI's message boxes can be read", detail: `no (${local.boxReader.replace(/\.$/, "") || "no reason given"}), so a connection SAP dropped is not seen, and screens are read more slowly`, fix: "Let Windows PowerShell compile C# (Add-Type); until then, check SAP GUI for a message when an action seems to do nothing." });
   const running = local.processes.length > 0;
   out.push(running ? { ok: true, check: "SAP GUI is running", detail: `yes (${local.processes.join(", ")})` } : { ok: false, check: "SAP GUI is running", detail: "no", fix: "Start SAP Logon and log on to a system." });
 

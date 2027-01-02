@@ -67,6 +67,12 @@ built from the same world file. `e2e.mjs` runs that host on
 `"stopped"` that answers no call for 30 s, the new debugger's session and
 a classic debugger's.
 
+The shipped host reads through C# it compiles at the start (`SapUiCom`),
+which keeps the members' numbers for the controls of one type. In the
+fake, a name has one number whatever the type; `ps-parse.test.ts` tests
+types that differ on a stand-in written in C#. `SAPGUI_MCP_FAKE_COMPILE=refused` is a PC that does not let
+PowerShell compile: `e2e.mjs` compares its answers with the compiled ones.
+
 The shipped host asks SAP GUI for its scripting engine once and keeps it,
 because a SAP system can make SAP GUI ask the person on every
 `GetScriptingEngine` call (`sapgui/user_scripting_force_notification`). Its

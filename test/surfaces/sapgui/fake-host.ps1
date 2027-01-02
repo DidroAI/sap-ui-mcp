@@ -28,6 +28,9 @@ if ($env:SAPGUI_MCP_FAKE_THREADS -eq '1') { $script:gitOn = $false }
 # A table that hands nothing to a thread (SAPGUI_MCP_FAKE_GIT=broken): Share-Engine's first take fails, the threads bind.
 if ($env:SAPGUI_MCP_FAKE_GIT -eq 'broken') { $TAKE_ENGINE = { throw 'fake: the table gave this thread nothing' } }
 
+# A Windows that does not let PowerShell compile C# (SAPGUI_MCP_FAKE_COMPILE=refused): the host reads without it.
+if ($env:SAPGUI_MCP_FAKE_COMPILE -eq 'refused') { function Add-Type { throw 'fake: this PC does not let PowerShell compile' } }
+
 function Get-SapGui {
   if ($null -eq $script:fake) {
     $script:fake = [System.Runtime.InteropServices.Marshal]::BindToMoniker('script:' + (Join-Path $PSScriptRoot 'fake-sapgui.wsc'))
