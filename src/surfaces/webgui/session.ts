@@ -318,10 +318,12 @@ const underWay = (st: Pick<PageState, "busy" | "locked">): boolean => st.locked 
  * Nor does the double-click gate (`openDelayedDoubleClickGate`, 300 ms after
  * a click): only a double-click waits for it (`gateOpen`).
  *
- * The 300 ms are Personas' pause for a person's hand. For PROMPT_MS after
- * `watch` is asked for (an input of the server's comes next) the queue's
- * timer runs at once, as it does without Personas; after that, and for what
- * the user does in the tab, it is as it was.
+ * The 300 ms are Personas' pause for a person's hand. Before an input of the
+ * server's that sends the screen, `promptMs` makes the queue's timer run at
+ * once for that long, as it does without Personas. Not for typing: a value
+ * put into a field queues an event too, and sent at once each field waited
+ * for a request of its own (ECC: six fields 2.1 s, else 1.1 s). After that,
+ * and for what the user does in the tab, it is as it was.
  */
 export function pageState(arg: { busy: string; watch: boolean; maxMs: number; promptMs: number }): PageState {
   const shown = (e: Element) => {
@@ -401,12 +403,12 @@ export function pageState(arg: { busy: string; watch: boolean; maxMs: number; pr
           made.done = Date.now();
           return process.apply(this, a);
         };
-        made.prompt = Date.now() + arg.promptMs;
+        made.prompt = arg.promptMs ? Date.now() + arg.promptMs : 0;
         owner.sapGuiMcpWatch = made;
         // An event already in the queue is not known: this poll cannot say.
       } else if (watch) {
         const now = Date.now();
-        if (arg.watch) watch.prompt = now + arg.promptMs;
+        if (arg.watch) watch.prompt = arg.promptMs ? now + arg.promptMs : 0;
         const held = watch.at > 0 && now - watch.at < arg.maxMs;
         // Just processed: a Personas script may run before the request leaves (a timer of 1 ms).
         const justDone = now - watch.done < 50;
@@ -577,8 +579,8 @@ export class WebGuiSession {
    * queue where there is none yet: only before an input, never after it (an
    * event already in the queue would be missed).
    */
-  private state(watch = false, maxMs = QUEUE_MAX_MS): Promise<PageState> {
-    return this.evaluate(pageState, { busy: BUSY, watch, maxMs, promptMs: PROMPT_MS }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  private state(watch = false, maxMs = QUEUE_MAX_MS, promptMs = 0): Promise<PageState> {
+    return this.evaluate(pageState, { busy: BUSY, watch, maxMs, promptMs }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
   }
 
   /**
@@ -592,9 +594,9 @@ export class WebGuiSession {
     return st.busy || st.locked === true || st.queue === "waiting";
   }
 
-  /** Before an input: Web GUI's event queue is watched from here on (see `pageState`). */
+  /** Before an input that sends the screen: Web GUI's event queue is watched from here on, and sent at once (see `pageState`). */
   async watchQueue(): Promise<void> {
-    await this.state(true);
+    await this.state(true, QUEUE_MAX_MS, PROMPT_MS);
   }
 
   /** Before a double-click: Web GUI's gate for it is open again (`gateOpen`), GATE_MS at most. */
