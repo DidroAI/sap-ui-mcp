@@ -11,6 +11,7 @@ change the tools or the view format.
 - Web GUI in a background tab works at about the speed of one in front:
   Chrome is asked to draw the tab at full rate while the agent works in it,
   and for 15 s after.
+
 ### Fixed
 
 - `sap_look` gives the text of an embedded SAP Analytics Cloud story that is
