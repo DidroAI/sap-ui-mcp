@@ -43,6 +43,12 @@ const FULL_RATE_MS = 500;
 export const LEAVE_MS = 450;
 /** A step the queue has held for longer than this is no longer waited for: its timer is 300 ms at most. */
 const QUEUE_MAX_MS = 1500;
+/** How long after the server turned to the page Web GUI's queue is sent at once (`pageState`): an input comes next. */
+const PROMPT_MS = 3000;
+/** The longest wait for Web GUI's double-click gate, which shuts for 300 ms. */
+const GATE_MS = 400;
+/** The longest wait for a type-ahead list to close. */
+const LIST_GONE_MS = 150;
 /** A step still running when an action comes, for this long or more, makes the action stop: the screen it was chosen on is gone. */
 const BUSY_BEFORE_MS = 1000;
 /** After SAP opened another browser window: how long until this page, brought back to the front, takes keys again (measured on S/4HANA 2025, /n/UI2/FLP: not at once, within 1.5 s). */
@@ -311,8 +317,17 @@ const underWay = (st: Pick<PageState, "busy" | "locked">): boolean => st.locked 
  * scrolled puts its event in the queue 200 ms later (`fireScrollSync`). Two
  * of them never lead to a request and stay for seconds: the loading
  * animation (`show`) and the layout filter (`timedMassNotificationFilter`).
+ * Nor does the double-click gate (`openDelayedDoubleClickGate`, 300 ms after
+ * a click): only a double-click waits for it (`gateOpen`).
+ *
+ * The 300 ms are Personas' pause for a person's hand. Before an input of the
+ * server's that sends the screen, `promptMs` makes the queue's timer run at
+ * once for that long, as it does without Personas. Not for typing: a value
+ * put into a field queues an event too, and sent at once each field waited
+ * for a request of its own (ECC: six fields 2.1 s, else 1.1 s). After that,
+ * and for what the user does in the tab, it is as it was.
  */
-export function pageState(arg: { busy: string; watch: boolean; maxMs: number }): PageState {
+export function pageState(arg: { busy: string; watch: boolean; maxMs: number; promptMs: number }): PageState {
   const shown = (e: Element) => {
     const st = getComputedStyle(e);
     if (typeof (e as HTMLElement).checkVisibility === "function" && !(e as HTMLElement).checkVisibility()) return false;
@@ -336,6 +351,8 @@ export function pageState(arg: { busy: string; watch: boolean; maxMs: number }):
     at: number;
     /** When the queue was last processed. */
     done: number;
+    /** Until then the queue is sent at once: an input of the server's is under way. */
+    prompt: number;
   }
   interface QueueOwner {
     enqueueEvent?: (...a: unknown[]) => unknown;
@@ -359,7 +376,7 @@ export function pageState(arg: { busy: string; watch: boolean; maxMs: number }):
     if (owner && typeof owner.enqueueEvent === "function" && typeof owner.processEventQueue === "function") {
       const watch = owner.sapGuiMcpWatch;
       if (!watch && arg.watch) {
-        const made: QueueWatch = { at: 0, done: 0 };
+        const made: QueueWatch = { at: 0, done: 0, prompt: 0 };
         const enqueue = owner.enqueueEvent;
         const process = owner.processEventQueue;
         owner.enqueueEvent = function (this: unknown, ...a: unknown[]) {
@@ -371,31 +388,49 @@ export function pageState(arg: { busy: string; watch: boolean; maxMs: number }):
           } catch {
             // The watch must never break the page.
           }
-          return enqueue.apply(this, a);
+          if (Date.now() > made.prompt) return enqueue.apply(this, a);
+          // The queue's timer is set inside the call: for its length, a timer of 300 ms is one of 0 ms.
+          const own = Object.getOwnPropertyDescriptor(window, "setTimeout");
+          const timer = window.setTimeout;
+          try {
+            (window as unknown as { setTimeout: unknown }).setTimeout = (f: () => void, ms?: number, ...rest: unknown[]) => timer.call(window, f, ms === 300 ? 0 : ms, ...rest);
+            return enqueue.apply(this, a);
+          } finally {
+            if (own) Object.defineProperty(window, "setTimeout", own);
+            else delete (window as unknown as { setTimeout?: unknown }).setTimeout;
+          }
         };
         owner.processEventQueue = function (this: unknown, ...a: unknown[]) {
           made.at = 0;
           made.done = Date.now();
           return process.apply(this, a);
         };
+        made.prompt = arg.promptMs ? Date.now() + arg.promptMs : 0;
         owner.sapGuiMcpWatch = made;
         // An event already in the queue is not known: this poll cannot say.
       } else if (watch) {
         const now = Date.now();
+        if (arg.watch) watch.prompt = arg.promptMs ? now + arg.promptMs : 0;
         const held = watch.at > 0 && now - watch.at < arg.maxMs;
         // Just processed: a Personas script may run before the request leaves (a timer of 1 ms).
         const justDone = now - watch.done < 50;
         const calls = w.UCF_JsUtil?.mDelayedCalls;
         const names = calls ? Object.keys(calls).map((k) => String(calls[k]?.sMethodName ?? "")) : [];
-        const delayed = names.some((n) => !/^(show|timedMassNotificationFilter)$/.test(n));
+        const delayed = names.some((n) => !/^(show|timedMassNotificationFilter|openDelayedDoubleClickGate)$/.test(n));
         queue = held || justDone || delayed ? "waiting" : "idle";
-        calm = !held && !justDone && !names.some((n) => !/^(show|timedMassNotificationFilter|fireScrollSync)$/.test(n));
+        calm = !held && !justDone && !names.some((n) => !/^(show|timedMassNotificationFilter|openDelayedDoubleClickGate|fireScrollSync)$/.test(n));
       }
     }
   } catch {
     queue = undefined;
   }
   return { busy, locked, queue, calm };
+}
+
+/** Runs in the page: would Web GUI take a double-click now? Not while its gate is shut, 300 ms after a click. */
+export function gateOpen(): boolean {
+  const calls = (window as unknown as { UCF_JsUtil?: { mDelayedCalls?: Record<string, { sMethodName?: unknown } | undefined> } }).UCF_JsUtil?.mDelayedCalls ?? {};
+  return !Object.keys(calls).some((k) => calls[k]?.sMethodName === "openDelayedDoubleClickGate");
 }
 
 /** What closing a type-ahead list needs of the page. */
@@ -546,8 +581,8 @@ export class WebGuiSession {
    * queue where there is none yet: only before an input, never after it (an
    * event already in the queue would be missed).
    */
-  private state(watch = false, maxMs = QUEUE_MAX_MS): Promise<PageState> {
-    return this.evaluate(pageState, { busy: BUSY, watch, maxMs }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
+  private state(watch = false, maxMs = QUEUE_MAX_MS, promptMs = 0): Promise<PageState> {
+    return this.evaluate(pageState, { busy: BUSY, watch, maxMs, promptMs }).catch(unlessFrozen({ busy: false, locked: undefined, queue: undefined, calm: false }));
   }
 
   /**
@@ -561,9 +596,15 @@ export class WebGuiSession {
     return st.busy || st.locked === true || st.queue === "waiting";
   }
 
-  /** Before an input: Web GUI's event queue is watched from here on (see `pageState`). */
+  /** Before an input that sends the screen: Web GUI's event queue is watched from here on, and sent at once (see `pageState`). */
   async watchQueue(): Promise<void> {
-    await this.state(true);
+    await this.state(true, QUEUE_MAX_MS, PROMPT_MS);
+  }
+
+  /** Before a double-click: Web GUI's gate for it is open again (`gateOpen`), GATE_MS at most. */
+  async doubleClickReady(): Promise<void> {
+    const until = Date.now() + GATE_MS;
+    while (!(await this.evaluate(gateOpen).catch(unlessFrozen(true))) && Date.now() < until) await this.pause(this.pollMs);
   }
 
   /**
@@ -1014,7 +1055,10 @@ export class WebGuiSession {
       focused: () => this.evaluate(() => (document.activeElement as HTMLElement | null)?.id ?? "").catch(unlessFrozen("")),
       tab: async () => {
         await this.keyboard((k) => k.press("Tab"));
-        await this.pause(150);
+        // Until the list is gone: the page takes the focus away with it.
+        const until = Date.now() + LIST_GONE_MS;
+        do await this.pause(this.pollMs);
+        while (Date.now() < until && (await this.answer(list.count()).catch(unlessFrozen(0))) > 0);
       },
       focus: (id) =>
         this.evaluate((id) => {

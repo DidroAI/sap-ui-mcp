@@ -109,11 +109,12 @@ from the Start menu). The server looks for it under `%SystemRoot%\System32\Windo
 ### SAP GUI's message boxes can be read
 
 **Symptom.** `✗ SAP GUI's message boxes can be read: no (...), so a
-connection SAP dropped is not seen`.
+connection SAP dropped is not seen, and screens are read more slowly`.
 
 **Cause.** SAP GUI says that SAP dropped the connection only in a Windows
-message box. The server reads these boxes with a small C# class that
-PowerShell compiles on first use (`Add-Type`), and that did not compile.
+message box. The server reads these boxes, and SAP GUI's screens, with a
+little C# that PowerShell compiles on first use (`Add-Type`), and that did
+not compile. Screens are then read the slower way, with the same result.
 
 **Fix.** Let Windows PowerShell compile it (your IT team, if a policy
 stops it). Until then, the server works, but when an action seems to do

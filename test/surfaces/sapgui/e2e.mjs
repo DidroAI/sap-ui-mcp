@@ -467,6 +467,27 @@ WScript.Echo "key[" & NodeAtPath(tree, "3", False) & "][" & NodeAtPath(tree, "Sa
   check("engine: the host asked SAP GUI for its engine once, for every check above", engine.share?.asks === 1 && engine.share?.via === "none", JSON.stringify(engine.share));
   const fakeHost = (extra, options) =>
     new hosts.PsHost({ ...process.env, SAPGUI_MCP_FAKE_WORLD: join(here, "fixtures", "world.json"), ...extra }, { command: hosts.powershellExe(process.env), args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(here, "fake-host.ps1")] }, options);
+  // Where PowerShell may not compile C#, every screen is read as with it (host-lib.ps1 SapUiCom), and the host says why.
+  {
+    const fast = fakeHost({});
+    const plain = fakeHost({ SAPGUI_MCP_FAKE_COMPILE: "refused" });
+    try {
+      const both = async (op, params) => (await Promise.all([fast, plain].map((h) => h.request(op, params, 60_000)))).map((x) => JSON.stringify(x));
+      const [all] = await both("sessions");
+      const differ = [];
+      const ids = JSON.parse(all).connections.flatMap((c) => c.sessions.map((x) => x.id));
+      for (const session of ids) {
+        const [a, b] = await both("screen", { session });
+        if (a !== b) differ.push(session);
+      }
+      check("no C#: every session's screen is read the same", ids.length > 5 && !differ.length, `${ids.length} sessions ${differ.join(" ")}`);
+      const [yes, no] = await both("doctor-local");
+      check("no C#: the host says why, for doctor", JSON.parse(yes).boxReader === undefined && /does not let PowerShell compile/.test(JSON.parse(no).boxReader ?? ""), JSON.parse(no).boxReader);
+    } finally {
+      fast.close();
+      plain.close();
+    }
+  }
   // The read threads take the engine from COM's Global Interface Table: none asks SAP GUI again. The fake lives in
   // the host's thread, so this world has no session that answers no call (the debugger world, none stopped).
   {
