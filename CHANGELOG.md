@@ -11,6 +11,11 @@ change the tools or the view format.
 - Web GUI in a background tab works at about the speed of one in front:
   Chrome is asked to draw the tab at full rate while the agent works in it,
   and for 15 s after.
+### Fixed
+
+- `sap_look` gives the text of an embedded SAP Analytics Cloud story that is
+  longer than the screen, and says so when it could not read a page's text;
+  before, only the page's title was shown (#368).
 
 ## 0.9.3 (2026-12-31)
 
