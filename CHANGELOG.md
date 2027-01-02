@@ -11,6 +11,7 @@ change the tools or the view format.
 - Web GUI actions are faster: with SAP Screen Personas on, a step is sent at
   once instead of 300 ms later; a value is put into its field at once, not
   key by key; and only a double-click waits for Web GUI's double-click pause.
+
 ### Fixed
 
 - `sap_look` gives the text of an embedded SAP Analytics Cloud story that is
