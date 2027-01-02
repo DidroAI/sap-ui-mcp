@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Changed
+
+- Web GUI in a background tab works at about the speed of one in front:
+  Chrome is asked to draw the tab at full rate while the agent works in it,
+  and for 15 s after.
+
 ## 0.9.3 (2026-12-31)
 
 ### Added

@@ -10,7 +10,7 @@ import { Unsaved } from "./unsaved.js";
 import { ActionError } from "../../core/types.js";
 import { ValueHelpTrail } from "../../guard/value-help.js";
 import { isWebguiUrl } from "../browser/classify.js";
-import { keepFocused, within } from "../browser/tab.js";
+import { drawFully, keepDrawn, keepFocused, within } from "../browser/tab.js";
 import { answerWithin, frozenAt, MIN_ANSWER_MS, TabFrozen, tabAnswers, unlessFrozen } from "../browser/frozen.js";
 import { macKey, macPage } from "./keys.js";
 import { sentBeforeEnd } from "./running.js";
@@ -29,6 +29,8 @@ const QUIET_MS = 300;
 /** A background tab gets its input about once a second: the quiet period, and the wait for a request to start, must be longer. */
 const QUIET_SLOW_MS = 1300;
 const START_SLOW_MS = 2500;
+/** How long a background tab is given to draw at full rate once asked to: its first frame can still be up to a second away. */
+const FULL_RATE_MS = 500;
 /**
  * Where Web GUI's own event queue cannot be watched (see `watchQueue`): after
  * the page has handled a key or a click (two frames drawn), how long its
@@ -905,7 +907,10 @@ export class WebGuiSession {
       await this.page.bringToFront().catch(() => {});
       await this.pause(Math.max(this.frontMs - since, Math.min(300, this.frontMs)));
     } else if (await this.evaluate(() => document.visibilityState === "hidden").catch(unlessFrozen(false))) await this.page.bringToFront().catch(() => {});
+    keepDrawn(this.page);
     this.slow = this.uiScale === 1 ? await this.framesSlow() : false;
+    // In the background: drawn at full rate while the agent works in it. Where Chrome does not take that, the long waits.
+    if (this.slow && (await drawFully(this.page))) this.slow = !(await this.framesDrawn(FULL_RATE_MS, true));
     this.quietMs = this.slow ? QUIET_SLOW_MS : this.baseQuietMs;
     // The step before may still be running (it was given up on, or the user started one): input would be lost.
     // The same look starts the watch of Web GUI's event queue, before any input of this action.

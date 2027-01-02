@@ -795,6 +795,38 @@ describe.skipIf(!exe)("waits of a Web GUI action: a tab in front", () => {
       await context.close();
     }
   }, 60_000);
+
+  for (const refused of [false, true])
+    test(`one Chrome draws slowly is asked for at full rate${refused ? "; refused, its long waits stay" : ", and its long waits are not needed"}`, async () => {
+      const { context, page } = await openTestPage();
+      try {
+        await page.route("**/*", (r) => r.fulfill({ contentType: "text/html", body: PAGE }));
+        await page.goto(URL_);
+        const session = new WebGuiSession(page.mainFrame());
+        // Slow as a tab in the background, until the screencast runs.
+        session.framesSlow = async () => true;
+        const real = context.newCDPSession.bind(context);
+        let casts = 0;
+        context.newCDPSession = async (p) => {
+          const cdp = await real(p);
+          const send = cdp.send.bind(cdp) as (m: string, a?: unknown) => Promise<unknown>;
+          cdp.send = ((m: string, a?: unknown) => {
+            if (m !== "Page.startScreencast") return send(m, a);
+            casts++;
+            return refused ? Promise.reject(new Error("not allowed")) : send(m, a);
+          }) as typeof cdp.send;
+          return cdp;
+        };
+        await act(session, { do: "key", key: "Tab" });
+        expect(casts).toBe(1);
+        if (refused) expect(session.slow).toBe(true);
+        // A loaded machine can draw late once.
+        for (let i = 0; i < 5 && !refused && session.slow; i++) await act(session, { do: "key", key: "Tab" });
+        if (!refused) expect(session.slow).toBe(false);
+      } finally {
+        await context.close();
+      }
+    }, 60_000);
 });
 
 describe.skipIf(!exe)("a press on a tab that freezes after it sent its request", () => {
