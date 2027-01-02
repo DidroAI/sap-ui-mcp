@@ -11,7 +11,7 @@ import { frozenAt, notFrozen, TabFrozen, tabAnswers, unlessFrozen } from "../bro
 import { webdynproHas, webdynproLookInFrame } from "../webdynpro/index.js";
 import { closestFioriIds, noControl, viewHandles } from "./risk.js";
 import { masker } from "../../mask/mask.js";
-import { drawsItsOwn, PLAIN_MAX, plainPart, plainText } from "./plain.js";
+import { drawsItsOwn, PLAIN_FAILED, PLAIN_MAX, PLAIN_MS, plainPart, plainText } from "./plain.js";
 import { pageWatch } from "./watch.js";
 import { type ControlRequest, TARGET_ATTR } from "./page/types.js";
 import { ui5Control } from "./page/control.js";
@@ -279,8 +279,9 @@ export abstract class FioriReader extends FioriPage {
   /** The part of a frame's view, with the page's text when it runs SAPUI5 but draws its content with controls of its own (#368). */
   private async withPlain(f: Frame, part: string): Promise<string> {
     if (!drawsItsOwn(part, f.url()) || (f !== this.page.mainFrame() && !(await frameShown(f)))) return part;
-    const text = await this.phases.time("read", () => this.quickOf(f, () => f.evaluate(plainText, PLAIN_MAX).catch(() => undefined), 3000, undefined));
-    if (!text || text.w < FRAME_MIN.w || text.h < FRAME_MIN.h) return part;
+    const text = await this.phases.time("read", () => this.quickOf(f, () => f.evaluate(plainText, { max: PLAIN_MAX, ms: PLAIN_MS }).catch(() => undefined), PLAIN_MS + 2000, undefined));
+    if (!text) return `${part.trimEnd()}\n${PLAIN_FAILED}`;
+    if (text.w < FRAME_MIN.w || text.h < FRAME_MIN.h) return part;
     return `${part.trimEnd()}\n${plainPart(text, masker().on)}`;
   }
 

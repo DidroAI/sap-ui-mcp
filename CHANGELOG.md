@@ -4,6 +4,14 @@ All notable changes to this project are listed here. The project follows
 [Semantic Versioning](https://semver.org); before 1.0, a minor version may
 change the tools or the view format.
 
+## Unreleased
+
+### Fixed
+
+- `sap_look` gives the text of an embedded SAP Analytics Cloud story that is
+  longer than the screen, and says so when it could not read a page's text;
+  before, only the page's title was shown (#368).
+
 ## 0.9.3 (2026-12-31)
 
 ### Added
