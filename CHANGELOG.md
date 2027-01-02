@@ -13,6 +13,7 @@ change the tools or the view format.
   them on every read. Each read says the same as before. Where Windows does
   not let PowerShell compile C#, screens are read as before, and `doctor`
   says so ([FAQ](docs/faq.md#sap-gui-s-message-boxes-can-be-read)).
+
 ### Fixed
 
 - `sap_look` gives the text of an embedded SAP Analytics Cloud story that is
